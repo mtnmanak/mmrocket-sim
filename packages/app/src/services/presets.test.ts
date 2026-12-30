@@ -2067,10 +2067,17 @@ it('S7c-10 calls out a short row before its split decimal is mistaken for two fi
   expect(notes.join(' ')).toMatch(/row 2.*unquoted decimal comma/i);
 });
 
-it('S10b-b3 discloses the solid weight approximation for bored balsa transitions', () => {
-  const notes: string[] = [];
-  const tail: Preset = { kind: 'Transition', manufacturer: 'Fixture', partNo: 'Tail', filled: true,
-    description: 'Balsa tail cone bored for BT50', length: 0.09, foreOutsideDiameter: 0.04, aftOutsideDiameter: 0.026 };
-  expect(presetPatch('transition', tail, undefined, undefined, { notes })).toMatchObject({ filled: true });
-  expect(notes.join(' ')).toContain('weighed as solid balsa');
-});
+it.each([['transition', 'Transition'], ['nosecone', 'NoseCone']] as const)(
+  'S10b-b3 explains the solid balsa assumption for a bored %s only when computing its mass', (type, kind) => {
+    const cone: Preset = { kind, manufacturer: 'Fixture', partNo: 'Cone', filled: true,
+      description: 'Balsa cone bored for BT50', length: 0.09, outsideDiameter: 0.04,
+      foreOutsideDiameter: 0.04, aftOutsideDiameter: 0.026 };
+    const notes: string[] = [];
+    const measuredNotes: string[] = [];
+    expect(presetPatch(type, cone, undefined, undefined, { notes })).toMatchObject({ filled: true });
+    expect.soft(notes.join(' ')).toContain('computed mass assumes solid balsa');
+    expect(presetPatch(type, cone, { node: { type, overrideMass: 0.005, massOverridden: true }, presets: [] },
+      undefined, { notes: measuredNotes })).not.toHaveProperty('overrideMass');
+    expect(measuredNotes).toEqual([]);
+  },
+);

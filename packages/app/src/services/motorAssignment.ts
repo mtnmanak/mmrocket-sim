@@ -5,7 +5,7 @@ import { overrideFor } from './flightState.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { loadoutRefusalEvidence, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { motorMounts, primaryMountSelector } from '../tree/treeModel.js';
-import { adoptsRefPadMass, assignMotorRecord, sameMotorCaseSize } from './configSync.js';
+import { adoptsRefPadMass, assignMotorRecord, replacesExCase, sameMotorCaseSize } from './configSync.js';
 import { loadExMotorIdentities } from './exMotors.js';
 import { ignitionDefaultFor } from './ignitionDefault.js';
 import { attachedOf } from './importApply.js';
@@ -161,12 +161,13 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
     reconciliationTier: (reconciliation?.severity === 'warn' ? 'caution' : 'information') as NoteTier };
 }
 
-/** Re-derive the primary inside App's updater: two fetched picks can land in one flush. */
+/** Use the live loadout for both the weighing change and the receipt App displays. */
 export function assignMotorRecords(
   prev: Record<string, MountMotor>, tree: RocketTree, targetMountId: string,
-  plan: Pick<ReturnType<typeof planMotorAssignment>, 'fresh' | 'droppedRef' | 'remainingRefs'>,
+  plan: Pick<ReturnType<typeof planMotorAssignment>, 'fresh' | 'droppedRef' | 'remainingRefs'>
+    & Partial<Pick<ReturnType<typeof planMotorAssignment>, 'padMassNote' | 'padMassTier'>>,
 ): Record<string, MountMotor> {
-  return assignMotorRecord(prev, targetMountId, plan.fresh, {
+  const next = assignMotorRecord(prev, targetMountId, plan.fresh, {
     tree,
     // Only a dropped reference can satisfy a sentinel on the old primary.
     primaryMountId: plan.droppedRef ? primaryMountSelector(tree)(motorMounts(tree)
@@ -174,6 +175,13 @@ export function assignMotorRecords(
     droppedRef: plan.droppedRef,
     remainingRefs: plan.remainingRefs,
   });
+  if (replacesExCase(overrideFor(prev, targetMountId), plan.fresh)
+    && Object.entries(prev).some(([id, motor]) => motor.padMassKg !== undefined && next[id]?.padMassKg === undefined)) {
+    const note = `${noteField(mountedMotorName(plan.fresh))} has a different case size. Re-weigh the rocket with these motors installed.`;
+    plan.padMassNote = plan.padMassNote ? `${plan.padMassNote} ${note}` : note;
+    plan.padMassTier = 'caution';
+  }
+  return next;
 }
 
 /** Retire only this configuration's obsolete refusal, preserving the rest of the import note. */

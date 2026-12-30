@@ -1016,4 +1016,14 @@ describe('RecoverySizingPanel', () => {
     ]), recovery: { state: 'ok', mass: 8, multiStage: false } });
     expect(host.textContent).toContain('The drogue estimate leaves out the drag of Pilot.');
   });
+
+  it('S7b-g2 names the pilot with the shorter delay on the drogue’s trigger', async () => {
+    await mount({ tree: tree([
+      { name: 'Main', diameter: 0.9, deployEvent: 'apogee', deployDelay: 2 },
+      { name: 'Drogue', diameter: 0.6, deployEvent: 'apogee', deployDelay: 1 },
+      { name: 'Pilot', diameter: 0.4, deployEvent: 'apogee', deployDelay: 0 },
+    ]), recovery: { state: 'ok', mass: 8, multiStage: false } });
+    expect(host.textContent).toContain('The drogue estimate leaves out the drag of Pilot.');
+    expect(host.textContent).toMatch(/main estimate leaves out the drag of Drogue, Pilot,\s*which open earlier on the same trigger/);
+  });
 });

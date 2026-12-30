@@ -1199,7 +1199,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/NozzleField.tsx': reviewedCensus.app['components/NozzleField.tsx'] + 2 + 1, // Dec26:S3d-2: the spinner starts from the exact automatic exit.
     // Dec26:S3d-b5, S3d-b4: the spinners start from the exact computed values; Dec26:S7b-b8 names the models a nozzle warning applies to.
     'components/MeasuredMassBox.tsx': reviewedCensus.app['components/MeasuredMassBox.tsx'] + 2,
-    'services/nozzleCheck.ts': reviewedCensus.app['services/nozzleCheck.ts'] + 1,
+    // S7b-b8 adds one sentence that qualifies the correction for the model Auto uses. nozzleCheck.test covers the copy.
+    'services/nozzleCheck.ts': reviewedCensus.app['services/nozzleCheck.ts'] + 2,
     // Dec21:S3d-b1 compares choice counts to disambiguate labels; OpenMotorDialog.test covers tied figures.
     'components/OpenMotorDialog.tsx': reviewedCensus.app['components/OpenMotorDialog.tsx'] + 3,
     // W3E bounds preference inputs, with stored and typed regressions in

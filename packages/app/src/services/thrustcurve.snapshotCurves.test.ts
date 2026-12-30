@@ -1911,6 +1911,28 @@ it('S1e-1 refreshes a provisional download after the shipped bundle reloads', as
   expect(await tc.curveFiles(curveless)).toMatchObject({ origin: 'snapshot', flown: { simfileId: curated.simfileId } });
 });
 
+it.each([true, false])('S1e-1 rechecks an old confirmed download once when the curated curve is present=%s', async present => {
+  const live = file(40);
+  const curated = file(70);
+  const { overlay, pub } = await install(present ? { [curveless.motorId]: [curated] } : {});
+  const sha = pub.entry.curves.sha256;
+  localStorage.setItem(snapshotCacheKey(curveless, sha), JSON.stringify({
+    samples: snapshotSamples(live), masses: live.masses, curveEvidence: 2, origin: 'download',
+    downloadIdentityChecked: true, source: sha,
+  }));
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  expect.soft(await tc.curveFiles(curveless)).toMatchObject({ cacheFallback: 'offline', flown: { samples: snapshotSamples(live) } });
+  online.mockReturnValue(true);
+  expect((await tc.curveFiles(curveless)).flown.samples).toEqual(snapshotSamples(present ? curated : live));
+  vi.resetModules();
+  tc = await import('./thrustcurve.js');
+  db = await import('./motorDb.js');
+  db.setCatalogueOverlay(overlay);
+  expect(await tc.curveFiles(curveless)).toMatchObject({ origin: 'cache', flown: { samples: snapshotSamples(present ? curated : live) } });
+  expect(catalogueRequests).toHaveLength(1);
+  expect(tcRequests).toEqual([]);
+});
+
 it('S7c-2 and S7f-b2 re-pick matching mounts across configurations after a curve-only publication', async () => {
   const motor = { ...curveless, totImpulseNs: 0 };
   await install({ [motor.motorId]: [file(40)] });
@@ -1931,4 +1953,30 @@ it('S7c-2 and S7f-b2 re-pick matching mounts across configurations after a curve
   expect(specs[0]?.thrusts).toEqual(specs[2]?.thrusts);
   expect(specs[1]?.thrusts).toEqual(specs[0]?.thrusts);
   expect(Math.max(...(specs[0]?.thrusts ?? []))).toBeGreaterThan(40);
+});
+
+it('S7c-2 and S7f-b2 retry an unmatched mount after a publication carries forward the curve file', async () => {
+  const motor = { ...addedMotor, designation: 'CarryFixture', commonName: 'CarryFixture', totImpulseNs: 0 };
+  const first = await install({}, { added: [motor] });
+  const { resolveImportMotors } = await import('./importApply.js');
+  const { matchImportedMotor } = await import('./motorMatch.js');
+  const ref = { designation: motor.designation, manufacturer: motor.manufacturerAbbrev,
+    diameter: motor.diameter / 1000, length: motor.length / 1000, delay: 5 };
+  const design = { name: 'Carried curve fixture', tree: { components: [] }, notes: [], motors: { m1: ref },
+    configs: [{ id: 'other', name: 'Other', isDefault: false, motors: { m1: ref }, deployments: {}, separations: {} }] };
+  let matches = 0;
+  const resolved = await resolveImportMotors(design, async (lookup, resolveRow) => {
+    const result = await matchImportedMotor(lookup, { resolveRow,
+      fetchSpec: (row, delay, digest) => tc.fetchMotorSpec(row, delay, undefined, { digest }) });
+    if (++matches === 1) {
+      expect(result.motor).toBeUndefined();
+      const { overlay } = await install({}, { added: [motor], revision: 3, tcAnswer: () => downloadResponse(motor, file(44)) });
+      db.setCatalogueOverlay({ ...overlay, carriedCurveSnapshots: { [motor.motorId]: first.overlay.snapshot! } });
+    }
+    return result;
+  });
+  const later = resolved.configs.other?.m1;
+  expect(later).toBeDefined();
+  expect(resolved.working.m1?.motor?.spec.thrusts).toEqual(later?.spec.thrusts);
+  expect(tcRequests).toHaveLength(2);
 });

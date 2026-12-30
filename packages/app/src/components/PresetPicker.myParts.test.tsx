@@ -741,6 +741,33 @@ it('S3d-b1 keeps an alias filter on the freshly exported rows', async () => {
   expect(select.value).toBe(current.manufacturer);
 });
 
+it('S3d-b1 keeps the export empty if another tab deletes the last part for the selected maker', async () => {
+  const selected = { ...CUSTOM, manufacturer: 'Maker A' };
+  const unrelated = { ...CUSTOM, manufacturer: 'Maker B', partNo: 'M2' };
+  saveCustomPresets([selected, unrelated]);
+  await render();
+  act(() => toggle().click());
+  const select = host.querySelector('select')!;
+  act(() => { select.value = selected.manufacturer; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  saveCustomPresets([unrelated]);
+  await act(async () => button('⬇ CSV').click());
+  expect(csvToPresets(await vi.mocked(downloadBlob).mock.calls[0]![0].text())).toEqual([]);
+});
+
+it('S7c-g2 recognizes mass only from the My part whose exact spelling resolves the link', () => {
+  const part = { ...CUSTOM, partNo: 'AB-1', mass: 0.06 };
+  saveCustomPresets([part, { ...part, partNo: 'ab-1', mass: 0.05 }]);
+  const saved = loadCustomPresets();
+  const tube: ComponentNode = { type: 'innertube', presetManufacturer: part.manufacturer,
+    presetPartNo: part.partNo, overrideMass: 0.05, massOverridden: true };
+  expect(linkedPreset(tube, saved)).toMatchObject({ partNo: part.partNo, mass: part.mass });
+  expect.soft(presets.holdsCatalogueMass(tube, saved)).toBe(false);
+  expect.soft(presets.presetPatch('innertube', { ...CUSTOM, partNo: 'no weight' }, { node: tube, presets: saved }))
+    .not.toHaveProperty('overrideMass');
+  expect.soft(presets.clusterCountPatch(tube, 'double', saved)).toEqual({ cluster: 'double' });
+  expect(presets.holdsCatalogueMass({ ...tube, overrideMass: 0.06 }, saved)).toBe(true);
+});
+
 it('S7c-g2 does not apply an unrelated retired catalogue mass to a linked My part', () => {
   const custom = { ...CUSTOM, manufacturer: 'Apogee 東京', partNo: '10064', mass: 0.004 };
   saveCustomPresets([custom]);

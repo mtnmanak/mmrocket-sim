@@ -42,6 +42,17 @@ const C6 = (): MotorSpec => ({
 const PROPELLANT = 0.021 - 0.009;
 const BURNOUT = 0.009;
 
+it.each([undefined, 'never'])('S7f-b1 an empty stage with separation %s is ignored by Launch and Recovery', async separationEvent => {
+  const tree = singleStage();
+  tree.components.push({ type: 'stage', id: 'empty', name: 'Empty booster', separationEvent, children: [] });
+  const { rocket, info, byStage } = await onKernel(tree, { m1: C6() }, { m1: 'automatic' });
+  const { DEFAULT_CONDITIONS, kernelSimOptions } = await import('../components/LaunchPanel.js');
+  const flight = rocket.simulate(kernelSimOptions(DEFAULT_CONDITIONS));
+  expect(flight.events).toContainEqual(expect.objectContaining({ type: 'BURNOUT', motorMountId: 'm1' }));
+  expect(byStage).toMatchObject({ state: 'ok', groups: [{ stageIds: ['s1'] }] });
+  expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.massEmpty + BURNOUT, 8);
+}, 30_000);
+
 const singleStage = (mount: Partial<ComponentNode> = {}): RocketTree => ({
   name: 'single',
   components: [{

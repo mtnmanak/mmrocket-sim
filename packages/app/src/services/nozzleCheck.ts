@@ -128,7 +128,8 @@ export function nozzleOversizeText(w: NozzleOversize, len: (m: number) => string
     : `the ${len(w.casingEquivalentM)} casing of the motor loaded in it`;
   return `${noteField(w.stageName)}: the nozzle exit diameter is ${len(w.exitDiameterM)}, wider than ${bound}`
     + ' — only a nozzle extension can be wider than the motor it comes out of. Classic Extended Barrowman ignores the exit.'
-    + ' Under Rogers Kbf, Auto, Supersonic and Hybrid, its exit area adjusts thrust for ambient pressure and reduces base drag'
+    + ' Under Rogers Kbf, Supersonic and Hybrid, its exit area adjusts thrust for ambient pressure and reduces base drag'
     + ' while the motor burns. An oversized exit can distort the apogee estimate with those models.'
+    + ' Under Auto, the model used for the flight determines whether these corrections apply.'
     + ' Check it beside the stage’s motors on Motors & Configuration, where it is edited.';
 }

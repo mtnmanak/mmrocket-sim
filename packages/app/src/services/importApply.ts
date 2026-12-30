@@ -10,7 +10,7 @@ import { hasSimulationExtensions } from './orkExtensions.js';
 import { restoreConfigLabels } from './motorLabels.js';
 import { exToDbEntry, exToMotorSpec, isDesignFileMotor, loadExMotorIdentities, restoreExMotors, type ExMotor } from './exMotors.js';
 import { fileCurveNote, fileCurveResolver, type FileMotorCurves } from './fileMotorCurve.js';
-import { bundledDigestOwnerLookup, curveSnapshot, type RepairedMotorSpec } from './thrustcurve.js';
+import { bundledDigestOwnerLookup, curveAbsenceSource, curveSnapshot, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
@@ -289,12 +289,15 @@ export async function resolveImportMotors(
   const row = (ref: OrkMotorRef) => {
     const resolved = resolveRow(ref, { legacyRktDefaults }, ref.digest ? owners.get(ref.digest) : undefined);
     const motorId = resolved.dbMatch?.motorId;
-    const publication = motorId && curveSnapshot(motorId, getCatalogueOverlay())?.curves.sha256;
-    return JSON.stringify([resolved, publication]);
+    const overlay = getCatalogueOverlay();
+    return {
+      match: JSON.stringify([resolved, motorId && curveSnapshot(motorId, overlay)?.curves.sha256]),
+      absence: motorId ? curveAbsenceSource(overlay) : undefined,
+    };
   };
   const withFileCurve = fileCurveResolver(imported.fileCurves, units);
   delete imported.fileCurves;
-  const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void; result?: MotorMatchResult }[] = [];
+  const matches: { ref: OrkMotorRef; before: ReturnType<typeof row> | undefined; apply: (result: MotorMatchResult) => void; result?: MotorMatchResult }[] = [];
   const applyMatch = async (entry: typeof matches[number]) => {
     const { ref, apply } = entry;
     throwIfAborted(signal);
@@ -339,7 +342,8 @@ export async function resolveImportMotors(
     overlay = getCatalogueOverlay();
     for (const entry of matches) {
       const now = row(entry.ref);
-      if (now === entry.before) continue;
+      if (now.match === entry.before?.match
+        && (entry.result?.missing !== 'curve' || now.absence === entry.before?.absence)) continue;
       entry.before = now;
       await applyMatch(entry);
     }

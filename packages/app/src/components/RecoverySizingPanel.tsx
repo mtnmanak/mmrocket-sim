@@ -285,6 +285,10 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
       {sizing.excludedDrogueCanopies && <p className="recovery-sizing-hint">
         The drogue estimate leaves out the drag of {sizing.excludedDrogueCanopies.join(', ')}.
       </p>}
+      {sizing.excludedEarlierMainCanopies && <p className="recovery-sizing-hint">
+        The main estimate leaves out the drag of {sizing.excludedEarlierMainCanopies.join(', ')},
+        which open earlier on the same trigger.
+      </p>}
       {sizing.uncertainMainCanopies && <p className="recovery-sizing-hint">
         Deployment order can vary for {sizing.uncertainMainCanopies.join(', ')}. The main estimate leaves their drag out.
       </p>}

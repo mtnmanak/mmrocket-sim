@@ -57,6 +57,7 @@ type NozzleFieldMotor = { motorId: string; count: number; label?: string; stated
 type NozzleFieldEntry = NozzleEntry & { fromDesignFile?: true };
 
 function nozzleSources(entry: NozzleEntry): string {
+  if (entry.exitSource === 'measured') return ` ${entry.drawings[0] || entry.exitFrom || 'Measured from the hardware'}.`;
   const exit = entry.exitFrom ? ` Exit source: ${entry.exitFrom}.` : '';
   const assembly = entry.drawings[0] ? ` Nozzle assembly: ${entry.drawings[0]}.` : '';
   return exit + assembly;

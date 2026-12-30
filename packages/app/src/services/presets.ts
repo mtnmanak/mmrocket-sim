@@ -522,6 +522,9 @@ export function presetPatch(
     own('overrideMass', undefined);
     own('overrideSubcomponentsMass', undefined);
   }
+  if ((type === 'nosecone' || type === 'transition') && (held === undefined || heldIsCatalogue)) {
+    noteBoredBalsa(p, options?.notes);
+  }
   // The catalogue identity rides with the part, so a saved file names the row
   // it came from (.rkt <PartMfg>/<PartNo>, .ork <preset>) and an import can
   // find it again.
@@ -583,10 +586,6 @@ export function presetPatch(
       set('foreRadius', half(n(p, 'foreOutsideDiameter')));
       set('aftRadius', half(n(p, 'aftOutsideDiameter')));
       setShape();
-      if (p['filled'] === true && (n(p, 'mass') ?? 0) <= 0 && /\bbored\b/i.test(p.description)
-          && /\bbalsa\b/i.test(p.material?.name ?? p.description)) {
-        options?.notes?.push(`${noteField(p.manufacturer)} ${noteField(p.partNo)} is weighed as solid balsa. Weigh the bored part and enter its mass.`);
-      }
       // A balsa reducer is solid. Until v0.097 only the nose-cone branch honoured
       // `filled`, so every one of the 314 catalogue transitions marked solid and
       // carrying no catalogue mass applied as a hollow 2 mm shell - measured
@@ -765,6 +764,13 @@ export function presetPatch(
     // a massless row clears a previous catalogue mass, never a typed rigid-part mass.
   }
   return patch;
+}
+
+function noteBoredBalsa(p: Preset, notes: string[] | undefined): void {
+  if (notes && p['filled'] === true && (n(p, 'mass') ?? 0) <= 0 && /\bbored\b/i.test(p.description)
+    && /\bbalsa\b/i.test(p.material?.name ?? p.description)) {
+    notes.push(`The computed mass assumes solid balsa for ${noteField(p.manufacturer)} ${noteField(p.partNo)}. Weigh the bored part and enter its mass.`);
+  }
 }
 
 // ---------------- CSV round-trip ----------------
@@ -1097,11 +1103,11 @@ function massRows(node: ComponentNode, presets: readonly Preset[]): readonly Pre
     return name === '' ? [] : presets.filter(p => p.kind === kind && `${p.manufacturer} ${p.partNo}` === name);
   }
   const bundledKey = linkKey(kind, node['presetManufacturer'], node['presetPartNo']);
-  const customKey = myPartLinkKey(kind, String(node['presetManufacturer'] ?? ''), String(node['presetPartNo']));
-  const matches = (key: string) => presets.filter(p => p.kind === kind
-    && partNumbersOf(p).some(pn => rowLinkKey(p, pn) === key));
-  const bundled = matches(bundledKey);
-  return bundled.length ? bundled : matches(customKey);
+  const bundled = presets.filter(p => p.kind === kind && !customPresetCsvRows.has(p)
+    && partNumbersOf(p).some(pn => rowLinkKey(p, pn) === bundledKey));
+  if (bundled.length) return bundled;
+  const custom = linkedPreset(node, presets);
+  return custom ? [custom] : [];
 }
 
 /** Keep a recognized per-tube catalogue weight when editing the cluster count. */

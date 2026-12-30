@@ -1,6 +1,11 @@
-import type { IgnitionEvent, RocketTree } from '@online-openrocket/engine';
+import type { ComponentNode, IgnitionEvent, RocketTree } from '@online-openrocket/engine';
 import { findParent, stageIndexOf } from '../tree/treeModel.js';
 import { isBlackPowder } from './motorDb.js';
+
+/** The kernel ignores empty axial stages when deciding which stage is below. */
+export function isNonemptySerialStage(stage: ComponentNode): boolean {
+  return stage.type === 'stage' && (stage.children?.length ?? 0) > 0;
+}
 
 /**
  * WHAT LIGHTS AN UPPER-STAGE MOTOR — the default this app gives a motor the
@@ -63,7 +68,7 @@ export function ignitionDefaultFor(
    * TOP stage, so the launch stage is the last one.
    */
   const idx = stageIndexOf(tree, mountId);
-  const aboveLaunchStage = idx >= 0 && tree.components.slice(idx + 1).some(stage => stage.type === 'stage' && stage.children?.length);
+  const aboveLaunchStage = idx >= 0 && tree.components.slice(idx + 1).some(isNonemptySerialStage);
   if (!aboveLaunchStage) return automatic;
 
   // Black powder takes from the charge below; anything else needs an igniter.

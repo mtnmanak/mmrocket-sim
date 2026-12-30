@@ -240,7 +240,7 @@ export function PresetPicker({ type, node, parentRadius, onApply, onClose: notif
     let exportRows = rows;
     if (refreshed) {
       const refreshedKind = (myPartsOnly ? custom : next).filter(row => row.kind === kind);
-      const refreshedManufacturer = survivingManufacturer(mfr, refreshedKind.map(row => row.manufacturer));
+      const refreshedManufacturer = survivingManufacturer(mfr, refreshedKind.map(row => row.manufacturer)) || mfr;
       exportRows = matchingRows(refreshedKind, refreshedManufacturer, text, sort);
       replaceRows(next, bundledRows, restoreNotes);
       setNoteTier('information');

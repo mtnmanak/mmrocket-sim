@@ -313,6 +313,12 @@ export function typedExitApplies(typed: number | null, matchesLoaded: boolean): 
   return typed === 0 || (typed !== null && matchesLoaded);
 }
 
+/** An EX row must use the mounted case as well as the mounted library ID. Case dimensions are in SI. */
+export function batchMotorMatchesLoaded(motorId: string, picked: Pick<MotorSpec, 'diameter' | 'length'> | undefined,
+  loadedId: string | undefined, mounted: Pick<MotorSpec, 'diameter' | 'length'> | undefined): boolean {
+  return motorId === loadedId && (!motorId.startsWith('ex:') || (picked !== undefined && (!mounted || sameMotorCaseSize(mounted, picked))));
+}
+
 /**
  * THE STAGE EXIT ONE BATCH CANDIDATE FLIES, as one equivalent nozzle — pure, so
  * the headline behaviour of this dialog has a test that would fail if it broke.
@@ -1066,10 +1072,8 @@ async function runOwnedBatchSweep(
     return value !== null && value >= 0 ? value : null;
   })();
   const matchesLoadedMotor = (mountId: string, motorId: string, spec: MotorSpec) => {
-    if (overrideFor(assignedMotorIds, mountId) !== motorId) return false;
-    if (!motorId.startsWith('ex:')) return true;
     const mounted = overrideFor(input.assignedMountMotors, mountId)?.spec ?? overrideFor(assignedMotors, mountId);
-    return mounted === undefined || sameMotorCaseSize(mounted, spec);
+    return batchMotorMatchesLoaded(motorId, spec, overrideFor(assignedMotorIds, mountId), mounted);
   };
   // A hand load onto an empty stage keeps a positive exit. Classic stores it in the design key.
   const classicKeepsTyped = !kbf && typedStageExitM !== null

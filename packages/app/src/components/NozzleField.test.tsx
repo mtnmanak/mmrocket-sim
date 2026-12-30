@@ -723,3 +723,13 @@ it('S3d-1 and S10a-b9 cite the dimension source separately from the assembly dra
   expect(mixed).toContain('Exit source: ' + exitSource(rcs.motorId!));
   expect(mixed).toMatch(/Nozzle assembly:.*54mm\/I65W-PS\.pdf/);
 });
+
+it.each(['L1040LR', 'L2050LW', 'M1378LR'])('S3d-1 cites the measured %s hardware once', async designation => {
+  const { default: data } = await nozzleData.load();
+  const row = data.motors.find(motor => motor.designation === designation && motor.exitSource === 'measured')!;
+  const measurement = row.provenance!.assemblyDrawings![0]!;
+  await render({ motorIds: [row.motorId!] });
+  const text = host.querySelector('[data-nozzle="published"]')?.textContent;
+  expect(text).toContain(measurement);
+  expect(text).not.toMatch(/Exit source:|Nozzle assembly:/);
+});
