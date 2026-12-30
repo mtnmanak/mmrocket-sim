@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { probeFlight, testMotor } from './autoDelay.testSupport.js';
 import { firingMotors, flownCurveReports } from './flownCurves.js';
+import { flownCurveDisplay } from './runDisplay.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { exToMotorSpec, parseEng, type ExMotor } from './exMotors.js';
@@ -54,6 +55,16 @@ it('falls back to the catalogue for legacy curves and leaves EX and invalid refe
   expect(legacy).toMatchObject({ catalogueRatio: 1.25, source: 'Stored curve (source unavailable)' });
   expect(imported).toMatchObject({ catalogueImpulseNs: null, catalogueRatio: null, source: 'Imported motor curve' });
   expect(flownCurveReports([['old', entry]], {}, [{ ...row, totImpulseNs: 0 }])[0]?.catalogueRatio).toBeNull();
+});
+
+it('keeps the original impulse in the saved report and the Results and print description', () => {
+  const motor = testMotor(false, 5);
+  const scale = { fileNs: 95, listedNs: 100, factor: 100 / 95 };
+  const spec: RepairedMotorSpec = { ...motor.spec, catalogueImpulseNs: 100, curveScale: scale };
+  const [curve] = flownCurveReports([['mount', { ...motor, spec }]], {}, []);
+  expect(curve?.impulseNs).toBeCloseTo(100, 8);
+  expect(curve?.curveScale).toEqual(scale);
+  expect(flownCurveDisplay(curve!).detail).toContain('Scaled from 95.00 N·s to the listed 100.00 N·s');
 });
 
 it('identifies an exact EX flight snapshot even when the original motor came from an .eng', () => {

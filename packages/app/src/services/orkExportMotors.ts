@@ -156,6 +156,7 @@ export function toOrkMotor(
     designation,
     ...(mm.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: mm.meta.statedNozzleExitM }),
     ...(ex ? { exMotorSpec: mm.spec } : {}),
+    ...(!ex && (mm.spec as RepairedMotorSpec | undefined)?.curveAsFiled === true ? { curveAsFiled: true as const } : {}),
     // The confirmed file identity wins over the display abbreviation — but the
     // thrustcurve abbrevs (AeroTech/Cesaroni/Estes…) are registered desktop
     // alternate names, so a database-picked motor still matches.

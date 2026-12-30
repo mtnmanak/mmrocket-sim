@@ -1068,7 +1068,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/batchMountDisclosure.ts': 2,
     // Dec21:S1e-3: "catalogue changed" gives retry advice for a publication swap.
     // It compares no physical quantity. Covered in thrustcurve.snapshotCurves.test.ts.
-    'services/thrustcurve.ts': 14,
+    // Row 227 compares listed totals, file impulse and propellant loading before scaling.
+    // curveImpulsePolicy.test and digestPick.test cover the decision and its boundaries.
+    'services/thrustcurve.ts': 19,
     // Dec21:S1c-b9 distinguishes an empty comment body from malformed trailing hyphens.
     // designPartLimit.test covers both parsers and both cases. No part threshold changed.
     'services/foreignPartPrecount.ts': reviewedCensus.app['services/foreignPartPrecount.ts'] + 1,
@@ -1505,7 +1507,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // CDX1-STAGE-1: + 1, the ">" of the selector that reads the mark on <name>. No figure compared.
     // RECOVERY-CHARGES-1 counts the component-id filter for charge marks. It does not compare physical quantities.
     // OR-EXPR-1: + 8, the markup of the <datatypes> block that carries desktop's custom expressions. No figure compared.
-    'services/orkFile.ts': 579,
+    // Row 227 reads the per-motor choice on the delay leaf. digestPick.test covers its round trip.
+    'services/orkFile.ts': 580,
     // OR-EXPR-1: the entry limit and the text lengths of desktop's custom expressions. documentExpressions.test
     // covers each length and the 100-entry limit. No measured pair.
     'services/documentExpressions.ts': 3,
@@ -1870,10 +1873,10 @@ it('C36 R9 reaches the rail target within residue', async()=>{
   expect(await cases.find(c=>c.id==='C36')!.run(INITIAL_UNITS,1e-15)).toContain('Reaches');
 });
 
-it('R9 caps impulse percentages and retains small nonzero certified impulse',()=>{
+it('R9 caps impulse percentages and retains small nonzero listed impulse',()=>{
   const text=impulseNote({designation:'Small',totImpulseNs:1e-7},
     [{time:0,thrust:0},{time:1,thrust:1.23456789},{time:2,thrust:0}])!;
-  expect(text).toContain('1e-7 N·s it is certified for');
+  expect(text).toContain('against the listed 1e-7 N·s');
   for(const m of text.matchAll(/[-+]?\d[\d.,]*(?:e[+-]?\d+)?/g)) {
     expect(m[0].split('e')[0]!.replace(/[^0-9]/g,'').replace(/^0+/,'').replace(/0+$/,'').length,text).toBeLessThanOrEqual(6);
   }

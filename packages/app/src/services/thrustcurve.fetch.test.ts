@@ -91,7 +91,7 @@ it.each(['offline', 'failed'] as const)('flies the cached correction and reports
   const options = { digest: alternateDigest };
   const online = await tc.fetchMotorSpec(cacheMotor, 5, undefined, options);
   expect(tc.motorCurveFiles(online)).toMatchObject({ origin: 'download', flown: certified, usual: curated, digest: { named: 'flown' } });
-  expect(online.thrusts).not.toEqual(plain.thrusts);
+  expect(tc.specFileThrusts(online)).not.toEqual(tc.specFileThrusts(plain));
   expect(Object.keys(localStorage)).toEqual([usualKey]);
 
   const onlineStatus = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(fallback !== 'offline');
@@ -99,7 +99,7 @@ it.each(['offline', 'failed'] as const)('flies the cached correction and reports
   fetcher.mockRejectedValue(new TypeError('Failed to fetch'));
   const reopened = await tc.fetchMotorSpec(cacheMotor, 5, undefined, options);
   const read = tc.motorCurveFiles(reopened)!;
-  expect(reopened.thrusts).toEqual(plain.thrusts);
+  expect(tc.specFileThrusts(reopened)).toEqual(tc.specFileThrusts(plain));
   expect(read).toMatchObject({ origin: 'cache', cacheFallback: fallback, flown: { samples: curated.samples },
     digest: { value: alternateDigest, named: 'unknown' } });
   expect(read.files).toEqual([read.usual]);
@@ -116,7 +116,7 @@ it.each(['offline', 'failed'] as const)('flies the cached correction and reports
     onlineStatus.mockReturnValue(true);
     stubDownload([certified, curated], cacheMotor.motorId);
     const reconnected = await tc.fetchMotorSpec(cacheMotor, 5, undefined, options);
-    expect(reconnected.thrusts).toEqual(online.thrusts);
+    expect(tc.specFileThrusts(reconnected)).toEqual(tc.specFileThrusts(online));
     expect(tc.motorCurveFiles(reconnected)).toMatchObject({ origin: 'download', digest: { named: 'flown' } });
   }
 });
@@ -246,7 +246,7 @@ it.each([['S1c-5', { bad: true }], ['S1c-8', undefined]])('%s flies usable sampl
   const files = [{ motorId: QUEST_C6.motorId, samples: GOOD_SAMPLES, source: 'cert', format: 'RASP', digests }];
   vi.stubGlobal('fetch', vi.fn(async () => okResponse({ results: files })));
   const spec = await tc.fetchMotorSpec(QUEST_C6, 3, undefined, { digest });
-  expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
+  expect(Math.max(...tc.specFileThrusts(spec))).toBeCloseTo(11.75, 9);
   const actual = tc.motorCurveFiles(spec);
   expect(actual).toMatchObject({ origin: 'download', digest: { value: digest, named: 'unknown' } });
   await expect(digestCurveNote({ designation: QUEST_C6.designation, manufacturer: QUEST_C6.manufacturerAbbrev,
@@ -403,7 +403,7 @@ it('S1c-8 r3 preserves evidence of a named unusable file on download and cache l
     diameter: 0.018, length: 0.07, delay: 3, digest };
   for (const origin of ['download', 'cache'] as const) {
     const spec = await tc.fetchMotorSpec(QUEST_C6, 3, undefined, { digest });
-    expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
+    expect(Math.max(...tc.specFileThrusts(spec))).toBeCloseTo(11.75, 9);
     const actual = tc.motorCurveFiles(spec);
     expect(actual).toMatchObject({ origin, digest: { value: digest, named: 'unusable' } });
     await expect(digestCurveNote(ref, QUEST_C6, undefined, actual))
@@ -544,7 +544,7 @@ describe('download motor identity', () => {
     vi.stubGlobal('navigator', { onLine: false });
     const fetcher = stubDownload([]);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest });
-    expect(spec.thrusts).toEqual(GOOD_SAMPLES.map(sample => sample.thrust));
+    expect(tc.specFileThrusts(spec)).toEqual(GOOD_SAMPLES.map(sample => sample.thrust));
     expect(spec.masses[0]).toBeCloseTo(preGuardEntry.masses.totalWeightG / 1000, 9);
     expect(tc.motorCurveFiles(spec)).toMatchObject({ origin: 'cache', cachedFrom: 'download', digest: { named: 'flown' } });
     expect(fetcher).not.toHaveBeenCalled();
@@ -653,10 +653,8 @@ describe('a damaged curve from thrustcurve.org never reaches the kernel as NaN',
     expect(spec.times.every((t) => Number.isFinite(t))).toBe(true);
     expect(spec.masses.every((m) => Number.isFinite(m))).toBe(true);
     expect(localStorage.getItem(CACHE_KEY)).not.toBeNull();
-    // GOOD_SAMPLES integrate to 9.53 N·s against the C6's certified 8.76
-    // (+8.8 %), so the v0.116 impulse note rides along in curveRepairs — the
-    // channel App already shows for curve repairs.
-    expect(spec.curveRepairs?.some((n) => /\+8\.8 % against the 8\.76 N·s/.test(n))).toBe(true);
+    expect(tc.specFileThrusts(spec)).toEqual(GOOD_SAMPLES.map(sample => sample.thrust));
+    expect(JSON.parse(localStorage.getItem(CACHE_KEY)!).samples).toEqual(GOOD_SAMPLES);
   });
 
   it('names the motor when the body itself is the wrong shape', async () => {
@@ -754,10 +752,11 @@ describe('the impulse note measures the curve flown', () => {
     const tc = await freshModule();
     stubDownload([{ format: 'RASP', samples: LATE_START }]);
     const spec = await tc.fetchMotorSpec({ ...QUEST_C6, totImpulseNs, burnTimeS: 2 }, 5);
-    return spec.curveRepairs?.filter(tc.isImpulseNote) ?? [];
+    const asFiled = tc.applyCatalogueCurveChoice(spec, QUEST_C6.motorId, totImpulseNs, true);
+    return asFiled.curveRepairs?.filter(tc.isImpulseNote) ?? [];
   };
 
-  it('says nothing for a motor whose flown curve is its certified impulse', async () => {
+  it('says nothing for a motor whose flown curve equals its listed impulse', async () => {
     // Raw, this read "−11.1 % … expect apogee to read low".
     expect(await notesFor(40.5)).toEqual([]);
   });
@@ -765,7 +764,7 @@ describe('the impulse note measures the curve flown', () => {
   it('quotes the flown figure, and warns where only the flown curve is off', async () => {
     // Raw, 36 against 37.8 is −4.8 %: inside 5 %, no note. Flown, 40.5 is +7.1 %.
     expect(await notesFor(37.8)).toEqual([expect.stringMatching(
-      /^The thrust curve flown for C6 integrates to 40\.5 N·s, \+7\.1 % against the 37\.8 N·s it is certified for — expect apogee to read high/)]);
+      /^The thrust curve flown for C6 integrates to 40\.5 N·s, \+7\.1 % against the listed 37\.8 N·s — expect apogee to read high/)]);
   });
 });
 
@@ -989,7 +988,7 @@ describe('the curve cache is bounded and sweeps its retired generations', () => 
     const spy = stubDownload([{ format: 'RASP', samples: GOOD_SAMPLES }]);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5);
     expect(spy).toHaveBeenCalledOnce();
-    expect(spec.thrusts).toEqual(GOOD_SAMPLES.map(s => s.thrust));
+    expect(tc.specFileThrusts(spec)).toEqual(GOOD_SAMPLES.map(s => s.thrust));
     expect(localStorage.getItem(key)).toBeNull();
   });
 
@@ -1112,7 +1111,7 @@ describe('cached masses are validated before they override the catalog', () => {
     expect(spy).not.toHaveBeenCalled();
     expect(spec.masses[0]).toBeCloseTo(QUEST_C6.totalWeightG! / 1000, 12);
     expect(tc.cachedCurveFallbackNote(spec)).toMatch(/while offline.*used catalogue weights/i);
-    expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
+    expect(Math.max(...tc.specFileThrusts(spec))).toBeCloseTo(11.75, 9);
     expect(localStorage.getItem(CACHE_KEY)).toBe(entry);
     await tc.fetchMotorSpec(QUEST_C6, 5);
     expect(spy).not.toHaveBeenCalled();
@@ -1146,7 +1145,7 @@ describe('cached masses are validated before they override the catalog', () => {
       localStorage.setItem(`tc:samples:v8:${bundledC6.motorId}`, JSON.stringify({ samples: GOOD_SAMPLES, masses: null, curveEvidence: 2 }));
       const spy = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
       vi.stubGlobal('fetch', spy);
-      expect(Math.max(...(await tc.fetchMotorSpec(bundledC6, 5)).thrusts)).toBe(11.75);
+      expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(bundledC6, 5)))).toBe(11.75);
       expect(spy).not.toHaveBeenCalled();
       await expect(tc.requireCurveBundle([bundledC6])).resolves.toBe(true);
       await expect(tc.requireCurveBundle([QUEST_C6])).rejects.toThrow(/did not load/);
@@ -1249,7 +1248,8 @@ describe('fetchMotorSpec, bundle only', () => {
     const motor = await bundled();
     const plain = await tc.fetchMotorSpec(motor, 5, undefined, { bundleOnly: true });
     // A valid cached entry for the same motor, 10 % hotter: the app's path flies it.
-    const hot = plain.times.map((time, i) => ({ time, thrust: plain.thrusts[i]! * 1.1 }));
+    const sourceThrusts = tc.specFileThrusts(plain);
+    const hot = plain.times.map((time, i) => ({ time, thrust: sourceThrusts[i]! * 1.1 }));
     const key = `tc:samples:v8:${motor.motorId}`;
     localStorage.setItem(key, JSON.stringify({ samples: hot, masses: null, massParser: 1, t: 1 }));
     localStorage.setItem('tc:samples:v6:retired', '{}');
@@ -1272,7 +1272,7 @@ describe('fetchMotorSpec, bundle only', () => {
     expect(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { bundleOnly: true }).catch((e: unknown) => e)).toBeInstanceOf(tc.OfflineCurveError);
     // Positive control: the app's path flies the entry.
     const cached = await tc.fetchMotorSpec(QUEST_C6, 5);
-    expect(Math.max(...cached.thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(cached))).toBe(11.75);
     expect(cached.curveSource).toEqual({ origin: 'cache' });
     expect(spy).not.toHaveBeenCalled();
   });
@@ -1309,11 +1309,11 @@ describe('a desktop design\'s <digest> picks among a downloaded motor\'s files',
 
     stubDownload([usual, other]);
     const named = await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest });
-    expect(Math.max(...named.thrusts)).toBe(14);
+    expect(Math.max(...tc.specFileThrusts(named))).toBe(14);
     expect(localStorage.getItem(CACHE_KEY)).toBeNull();
 
     const plain = await tc.fetchMotorSpec(QUEST_C6, 5);
-    expect(Math.max(...plain.thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(plain))).toBe(11.75);
     expect(localStorage.getItem(CACHE_KEY)).not.toBeNull();
   });
 
@@ -1321,7 +1321,7 @@ describe('a desktop design\'s <digest> picks among a downloaded motor\'s files',
     const tc = await freshModule();
     stubDownload([usual, other]);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest: '0'.repeat(32) });
-    expect(Math.max(...spec.thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(spec))).toBe(11.75);
   });
 
   // A (113-16e): the cache holds the usual pick only; a warm cache flew it
@@ -1330,13 +1330,13 @@ describe('a desktop design\'s <digest> picks among a downloaded motor\'s files',
     const tc = await freshModule();
     const digest = tc.fileDigests(other)[0]!;
     const spy = stubDownload([usual, other]);
-    expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5)).thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(QUEST_C6, 5)))).toBe(11.75);
     expect(localStorage.getItem(CACHE_KEY)).not.toBeNull();
-    expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest })).thrusts)).toBe(14);
+    expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest })))).toBe(14);
     expect(spy).toHaveBeenCalledTimes(2);
     expect(tc.lastCurveFiles(QUEST_C6.motorId)).toMatchObject({ origin: 'download', digest: { value: digest, named: 'flown' } });
     // With no digest, the warm cache answers as before.
-    expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5)).thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(QUEST_C6, 5)))).toBe(11.75);
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
@@ -1348,7 +1348,7 @@ describe('a desktop design\'s <digest> picks among a downloaded motor\'s files',
     const spy = stubDownload([usual, other]);
     const offline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     try {
-      expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest })).thrusts)).toBe(11.75);
+      expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest })))).toBe(11.75);
     } finally {
       offline.mockRestore();
     }
@@ -1364,7 +1364,7 @@ describe('a desktop design\'s <digest> picks among a downloaded motor\'s files',
     await tc.fetchMotorSpec(QUEST_C6, 5);
     const spy = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
     vi.stubGlobal('fetch', spy);
-    expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest })).thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest })))).toBe(11.75);
     expect(spy).toHaveBeenCalledOnce();
     expect(tc.lastCurveFiles(QUEST_C6.motorId)).toMatchObject({ origin: 'cache', cacheFallback: 'failed', digest: { named: 'unknown' } });
   });
@@ -1374,9 +1374,9 @@ describe('a desktop design\'s <digest> picks among a downloaded motor\'s files',
     stubDownload([usual, other]);
     await tc.fetchMotorSpec(QUEST_C6, 5);
     const spy = stubDownload([usual, other]);
-    expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest: tc.fileDigests(usual)[0]! })).thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest: tc.fileDigests(usual)[0]! })))).toBe(11.75);
     expect(tc.lastCurveFiles(QUEST_C6.motorId)).toMatchObject({ origin: 'cache', digest: { named: 'flown' } });
-    expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest: '0'.repeat(32) })).thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest: '0'.repeat(32) })))).toBe(11.75);
     expect(tc.lastCurveFiles(QUEST_C6.motorId)).toMatchObject({ origin: 'cache', digest: { named: 'absent' } });
     expect(spy).not.toHaveBeenCalled();
   });
@@ -1386,7 +1386,7 @@ describe('a desktop design\'s <digest> picks among a downloaded motor\'s files',
     const digest = tc.fileDigests(usual)[0]!;
     localStorage.setItem(CACHE_KEY, JSON.stringify({ samples: usual.samples, masses: null, massParser: 1, t: 1 }));
     const spy = stubDownload([usual, other]);
-    expect(Math.max(...(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest })).thrusts)).toBe(11.75);
+    expect(Math.max(...tc.specFileThrusts(await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest })))).toBe(11.75);
     expect(spy).toHaveBeenCalledOnce();
     // The download rewrote the entry with its tags, so the next open needs no request.
     await tc.fetchMotorSpec(QUEST_C6, 5, undefined, { digest });
@@ -1425,7 +1425,7 @@ describe('curveFiles and lastCurveFiles', () => {
     expect(read.origin).toBe('bundle');
     expect(read.files).toEqual(await tc.bundledFiles(motor.motorId));
     expect(read.flown).toBe(read.usual);
-    expect(tc.samplesToMotorSpec(motor, read.flown.samples!, 5, tc.headerMasses(read.flown)).thrusts).toEqual(spec.thrusts);
+    expect(tc.samplesToMotorSpec(motor, read.flown.samples!, 5, tc.headerMasses(read.flown)).thrusts).toEqual(tc.specFileThrusts(spec));
     // The same answer, asked directly.
     expect((await tc.curveFiles(motor)).flown).toEqual(read.flown);
   });
@@ -1515,7 +1515,7 @@ describe('CAT-7: a withheld thrustcurve.org file never flies from a live downloa
     const tc = await freshModule();
     stubDownload([{ simfileId: QUARANTINED, samples: SPIKE }, { simfileId: '5f4294d20002e9000000ffff', samples: GOOD_SAMPLES }]);
     const spec = await tc.fetchMotorSpec(QUEST_C6, 3);
-    expect(Math.max(...spec.thrusts)).toBeCloseTo(11.75, 9);
+    expect(Math.max(...tc.specFileThrusts(spec))).toBeCloseTo(11.75, 9);
   });
 
   it('refuses with the withholding message when the withheld file is the only one', async () => {

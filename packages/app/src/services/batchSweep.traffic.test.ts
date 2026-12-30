@@ -32,7 +32,7 @@ async function setup() {
   return { input, sweep, MOTOR_DB, OrkRocket };
 }
 
-it('Batch flies the same curated samples that Load returns', async () => {
+it('Batch flies the same scaled curated samples and reaches the same apogee as Launch', async () => {
   const { motorId, simfileId } = PREFERRED_CURVE_FILES.find(f => isPreferredFlightCurve(f.motorId, f.simfileId))!;
   const usual = [[0, 0], [0.1, 18], [0.5, 12], [1, 0]];
   const curated = [[0, 0], [0.1, 20], [0.5, 12], [1, 0]];
@@ -45,14 +45,25 @@ it('Batch flies the same curated samples that Load returns', async () => {
     type: 'SU' as const, diameter: 18, length: 70, avgThrustN: 12, maxThrustN: 20, totImpulseNs: 10, burnTimeS: 1,
     totalWeightG: 25, propWeightG: 12, delays: '5', availability: 'regular' };
   const { loadMotorForMount } = await import('./motorLoad.js');
+  const { applyCatalogueCurveChoice } = await import('./thrustcurve.js');
+  const { simulateDesign } = await import('./simulateDesign.js');
   input.candidates = [candidate];
   input.splits = [];
   const loaded = await loadMotorForMount(candidate, 5, { units: INITIAL_UNITS });
-  expect(Array.from(loaded.spec.thrusts)).toEqual(curated.map(([, thrust]) => thrust));
+  const filed = applyCatalogueCurveChoice(loaded.spec, motorId, candidate.totImpulseNs, true);
+  expect(filed.thrusts).toEqual(curated.map(([, thrust]) => thrust));
+  expect(loaded.spec.thrusts).not.toEqual(filed.thrusts);
+  const motor = { ...loaded, ignition: { event: 'automatic' as const, delay: 0 } };
+  const { run: launch } = await simulateDesign({
+    tree: input.tree, launch: input.launch, detachedOverrides: {}, savedConfigs: [], activeConfigId: null,
+    measured: { massKg: null, cgM: null }, mountMotors: { [input.target.id]: motor },
+  }, { aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false }, publishedExit: () => null });
   const installed = vi.spyOn(OrkRocket.prototype, 'setMotorById');
   try {
     const { rows } = await sweep();
     expect(rows[0]?.run, rows[0]?.error).toBeDefined();
+    expect(rows[0]?.run?.maxAltitude).toBeCloseTo(launch.maxAltitude, 6);
+    expect(rows[0]?.run?.flownCurves?.[0]?.curveScale).toEqual(launch.flownCurves?.[0]?.curveScale);
     expect(installed).toHaveBeenCalled();
     for (const [, spec] of installed.mock.calls) {
       expect(spec.times).toEqual(loaded.spec.times);
@@ -61,7 +72,7 @@ it('Batch flies the same curated samples that Load returns', async () => {
   } finally {
     installed.mockRestore();
   }
-});
+}, 30_000);
 
 it('S7f-4 flies the sweep-start curated curve after another publication arrives', async () => {
   const { input, sweep, OrkRocket } = await setup();

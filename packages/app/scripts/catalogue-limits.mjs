@@ -6,7 +6,7 @@
 import { flownCurve } from './motor-samples.mjs';
 import { isPreferredFlightCurve, isQuarantinedCurveFile } from '../src/services/curveCuration.mjs';
 
-/** More than this change in impulse, propellant or total weight of one motor asks: as listed, and as the app flies it. */
+/** More than this change in impulse, propellant or total weight of one motor asks about both the listing and the selected file. */
 export const LARGE_CHANGE = 0.05;
 /** More motors than this with a changed figure that affects a flight ask, however small each change is. */
 export const MANY_MOTORS = 10;
@@ -31,7 +31,7 @@ const show = (value, unit) => (known(value) ? `${Number(value.toPrecision(6))} $
 const plain = text => String(text).replace(/[^\w .,/+()-]/g, '?').slice(0, 60);
 const label = row => plain(`${row.manufacturerAbbrev ?? row.manufacturer ?? '?'} ${row.designation ?? row.motorId}`);
 
-// ---- What the app flies ------------------------------------------------------------------------------------------
+// ---- The app's selected source file --------------------------------------------------------------------------------
 // The rule of pickSampleFile in src/services/thrustcurve.ts, which this job cannot load (TypeScript with bundler
 // imports). catalogue-limits.test.mjs compares the two over the whole shipped catalogue, also with changed rows.
 const points = file => (Array.isArray(file?.samples) ? file.samples : []).map(([time, thrust]) => ({ time, thrust }));
@@ -43,10 +43,10 @@ function impulse(list) {
   for (let i = 1; i < list.length; i++) sum += (list[i].time - list[i - 1].time) * (list[i].thrust + list[i - 1].thrust) / 2;
   return sum;
 }
-/** Impulse of the curve as the app flies it, in Ns. */
+/** Impulse of the repaired source curve before scaling, in Ns. */
 export const curveImpulse = file => impulse(flownCurve(points(file)).samples);
 
-/** The file that the app flies for a freshly picked motor, or null. */
+/** The source file the app selects for a freshly picked motor, or null. */
 export function flownFile(files, row) {
   const pair = usablePair(row) ? row : null;
   const rank = (file) => {
@@ -90,7 +90,7 @@ const sameShape = (a, b) => {
 function flightChanges(oldFiles, oldRow, newFiles, newRow) {
   const was = flight(flownFile(oldFiles, oldRow), oldRow), picked = flownFile(newFiles, newRow), now = flight(picked, newRow), out = [];
   if (!was && now) return [{ text: `first thrust curve: ${inWords(now)}`, size: 0 }];
-  if (apart(was, now) > 1e-9) out.push({ text: `the app flies (impulse / propellant / weight) ${inWords(was)} -> ${inWords(now)}`, size: apart(was, now) });
+  if (apart(was, now) > 1e-9) out.push({ text: `the selected file has (impulse / propellant / weight) ${inWords(was)} -> ${inWords(now)}`, size: apart(was, now) });
   // The same impulse and weights in another shape: counted, never large.
   else if (was && !sameShape(flownFile(oldFiles, oldRow), picked)) {
     const peak = file => show(Math.max(...points(file).map(point => point.thrust)), 'N');

@@ -22,6 +22,7 @@ import { MOTOR_DB } from './motorDb.js';
 import { restoreMotorLabels } from './motorLabels.js';
 import { withAuto } from './mountDelayEdits.js';
 import { simulateDesign } from './simulateDesign.js';
+import { applyCatalogueCurveChoice } from './thrustcurve.js';
 
 /**
  * SIX INDEPENDENT REFUSAL RULES, none of which had a test until this function
@@ -1520,4 +1521,17 @@ it('keeps legacy flight data and Auto delays without a motor-data key', () => {
   const autoRun = { ...legacy, delayResolution: testResolution(assigned, [7]) };
   expect(flownAutoDelays(base({ assigned, runs: [autoRun] }))).toEqual({ c1: { m1: 7 } });
   expect(flightDataForExport(base({ assigned, runs: [autoRun] })).c1).toBeDefined();
+});
+
+it('exports legacy flight data and Auto delays for scaled motors only with matching curve evidence', () => {
+  const auto = { ...MOTOR, meta: { ...MOTOR.meta, autoDelay: true }, spec: applyCatalogueCurveChoice({
+    ...MOTOR.spec, thrusts: [0, 93, 0], times: [0, 1, 2], masses: [0.1, 0.09, 0.08],
+  }, 'fixture', 100) };
+  const assigned: [string, MountMotor][] = [['m1', auto]];
+  const legacy = { ...RUN, motorDataKey: undefined, delayResolution: testResolution(assigned, [7]) };
+  expect(flightDataForExport(base({ assigned, runs: [legacy] }))).toEqual({});
+  expect(flownAutoDelays(base({ assigned, runs: [legacy] }))).toEqual({});
+  const verified = { ...legacy, motorDataKeys: { m1: motorDataKeyOf(assigned) } };
+  expect(flightDataForExport(base({ assigned, runs: [verified] })).c1).toBeDefined();
+  expect(flownAutoDelays(base({ assigned, runs: [verified] }))).toEqual({ c1: { m1: 7 } });
 });

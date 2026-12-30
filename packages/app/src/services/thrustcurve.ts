@@ -10,6 +10,7 @@ import {
   curveQuarantineVersion, hasCurveCurationMetadata, hasTraceableCurveId, isPreferredFlightCurve, isQuarantinedCurveFile,
 } from './curveCuration.mjs';
 import { MAX_MOTOR_THRUST_N, sampleListProblem, repairSamples, flownCurve } from '../../scripts/motor-samples.mjs';
+import { CONFIRMED_TOTALS, HELD_TOTALS } from './curveImpulsePolicy.mjs';
 import { MOTOR_DB, MOTOR_DB_DATE, getCatalogueOverlay, type CatalogueOverlay } from './motorDb.js';
 import {
   CatalogueError, CURVES_MAX_BYTES, NO_HASH_MESSAGE, canCheckCatalogueFiles, fetchCatalogueFile, isThrustcurvePull, validSnapshotRef,
@@ -344,10 +345,13 @@ export function isImpulseNote(entry: string): boolean {
  * "−5.6 % … expect apogee to read low" while flying exactly its certified
  * 37.67 N·s, and the J570W, flying +6.2 %, said nothing.
  */
-export function impulseNote(motor: Pick<TcMotor, 'designation' | 'totImpulseNs'>, samples: readonly TcSample[]): string | null {
+export function impulseNote(motor: Pick<TcMotor, 'designation' | 'totImpulseNs'> & Partial<Pick<TcMotor, 'motorId'>>, samples: readonly TcSample[]): string | null {
   const ref = motor.totImpulseNs;
-  if (!(typeof ref === 'number' && ref > 0)) return null;
+  if (!positiveImpulse(ref)) return null;
   const got = fileImpulseNs({ samples: [...samples] });
+  if (!Number.isFinite(got)) {
+    return `${IMPULSE_NOTE_LEAD}${noteField(motor.designation)} has a non-finite total impulse. Check the selected curve before flying.`;
+  }
   const pct = (got / ref - 1) * 100;
   const threshold = IMPULSE_FLAG * 100;
   // The integral/division can leave a few ULPs above exactly five percent.
@@ -356,9 +360,12 @@ export function impulseNote(motor: Pick<TcMotor, 'designation' | 'totImpulseNs'>
   const actual = String(Number((Math.sign(rounded - ref) === Math.sign(got - ref) ? rounded : got).toPrecision(6)));
   const delta = noticeNumber(pct, 1);
   const percent = Number.isInteger(Number(delta)) && Math.abs(Number(delta)) < 1e5 ? Number(delta).toFixed(1) : delta;
-  return `${IMPULSE_NOTE_LEAD}${noteField(motor.designation)} integrates to ${actual} N·s, `
-    + `${pct > 0 ? '+' : ''}${percent} % against the ${String(Number(ref.toPrecision(6)))} N·s it is certified for — `
-    + `expect apogee to read ${pct > 0 ? 'high' : 'low'}. The apogee error can be up to about twice as large. `
+  const figures = `${IMPULSE_NOTE_LEAD}${noteField(motor.designation)} integrates to ${actual} N·s, `
+    + `${pct > 0 ? '+' : ''}${percent} % against the listed ${String(Number(ref.toPrecision(6)))} N·s`;
+  const held = motor.motorId && HELD_TOTALS[motor.motorId]?.listedNs === ref;
+  return figures + (held ? ". The sources disagree on this motor's total impulse, so the app flies the file as it is. "
+    : ' — ')
+    + `${held ? 'Expect' : 'expect'} apogee to read ${pct > 0 ? 'high' : 'low'}. The apogee error can be up to about twice as large. `
     + 'Check the selected curve against the motor\'s own .eng/.rse file before flying.';
 }
 
@@ -374,6 +381,64 @@ export function fileImpulseNs(file: TcSimFile): number {
     a += (s[i]!.time - s[i - 1]!.time) * (s[i]!.thrust + s[i - 1]!.thrust) / 2;
   }
   return a;
+}
+
+function positiveImpulse(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+export interface CurveScale {
+  fileNs: number;
+  listedNs: number;
+  factor: number;
+}
+
+/** Decide against the repaired curve and the listed total used for this load. */
+export function catalogueCurveScale(
+  motorId: string, listedNs: number | undefined, fileNs: number, listedPropellantG?: number, filePropellantG?: number,
+): CurveScale | undefined {
+  if (!positiveImpulse(listedNs) || !positiveImpulse(fileNs)) return undefined;
+  const impulseDifference = (fileNs / listedNs - 1) * 100;
+  const deviation = Math.abs(impulseDifference);
+  if (deviation <= 1 || noticeEqual(deviation, 1) || HELD_TOTALS[motorId]?.listedNs === listedNs) return undefined;
+  if (CONFIRMED_TOTALS[motorId]?.listedNs !== listedNs) {
+    if (deviation > 10 && !noticeEqual(deviation, 10)) return undefined;
+    if (deviation > 3 && !noticeEqual(deviation, 3) && positiveImpulse(listedPropellantG) && positiveImpulse(filePropellantG)) {
+      const loadingRatio = (filePropellantG / listedPropellantG - 1) * 100 / impulseDifference;
+      if ((loadingRatio >= 0.5 || noticeEqual(loadingRatio, 0.5))
+        && (loadingRatio <= 1.5 || noticeEqual(loadingRatio, 1.5))) return undefined;
+    }
+  }
+  const factor = listedNs / fileNs;
+  return positiveImpulse(factor) ? { fileNs, listedNs, factor } : undefined;
+}
+
+export function validCurveScale(value: unknown): value is CurveScale {
+  if (!value || typeof value !== 'object') return false;
+  const { fileNs, listedNs, factor } = value as Partial<CurveScale>;
+  return positiveImpulse(fileNs) && positiveImpulse(listedNs) && positiveImpulse(factor) && scaleNumberMatches(factor, listedNs / fileNs);
+}
+
+const scaleNumberMatches = (actual: number, expected: number) =>
+  Number.isFinite(expected) && Math.abs(actual - expected) <= Math.abs(expected) * 1e-9;
+
+export function validMotorThrusts(thrusts: unknown, length: number): thrusts is number[] {
+  return Array.isArray(thrusts) && thrusts.length === length
+    && thrusts.every(thrust => typeof thrust === 'number' && Number.isFinite(thrust) && thrust >= 0 && thrust <= MAX_MOTOR_THRUST_N);
+}
+
+function sampleImpulse(times: readonly number[], thrusts: readonly number[]): number {
+  return fileImpulseNs({ samples: times.map((time, i) => ({ time, thrust: thrusts[i]! })) });
+}
+
+/** Allow round-off in the integral and the multiplication, including after a JSON round trip. */
+export function storedCurveScaleMatches(spec: RepairedMotorSpec): boolean {
+  const { times, thrusts, curveScale, fileThrusts } = spec;
+  if (spec.curveAsFiled || !validCurveScale(curveScale)
+    || !validMotorThrusts(fileThrusts, times.length) || !validMotorThrusts(thrusts, times.length)) return false;
+  return scaleNumberMatches(sampleImpulse(times, fileThrusts), curveScale.fileNs)
+    && scaleNumberMatches(sampleImpulse(times, thrusts), curveScale.listedNs)
+    && thrusts.every((thrust, i) => scaleNumberMatches(thrust, fileThrusts[i]! * curveScale.factor));
 }
 
 // Dec21:S1e-b8: the relative tolerance only absorbs rounding in the quotient.
@@ -1010,6 +1075,11 @@ export function defaultDelay(motor: TcMotor): number | null {
 export type RepairedMotorSpec = MotorSpec & {
   curveSource?: { origin: CurveOrigin; file?: CurveFileInfo; cachedFrom?: CachedCurveOrigin };
   catalogueImpulseNs?: number;
+  cataloguePropellantG?: number;
+  curveScale?: CurveScale;
+  curveAsFiled?: true;
+  /** Repaired source samples, retained verbatim while the mounted curve is scaled. */
+  fileThrusts?: number[];
   /** The quarantine ruling in effect when an affected catalogue curve was loaded. */
   curveQuarantineVersion?: string;
   /** Source metadata captured with an EX curve, independent of later library edits. */
@@ -1026,6 +1096,61 @@ export type RepairedMotorSpec = MotorSpec & {
   cachedCurveFallback?: 'offline' | 'failed';
   cachedCurveUsedCatalogueWeights?: true;
 };
+
+export function specFileThrusts(spec: RepairedMotorSpec): number[] {
+  return spec.fileThrusts ?? spec.thrusts;
+}
+
+/** Both totals of a motor that flies its file as it is, when the catalogue lists one. */
+export function filedCurveTotals(spec: RepairedMotorSpec): Pick<CurveScale, 'fileNs' | 'listedNs'> | undefined {
+  const listedNs = spec.catalogueImpulseNs;
+  if (spec.curveScale || !positiveImpulse(listedNs)) return undefined;
+  const fileNs = sampleImpulse(spec.times, specFileThrusts(spec));
+  return positiveImpulse(fileNs) ? { fileNs, listedNs } : undefined;
+}
+
+/** The same for a held motor. A motor stored scaled before its entry was added flies scaled, so it is not one. */
+export function heldCurveTotals(spec: RepairedMotorSpec, motorId: string | undefined): Pick<CurveScale, 'fileNs' | 'listedNs'> | undefined {
+  const totals = filedCurveTotals(spec);
+  return motorId && totals && HELD_TOTALS[motorId]?.listedNs === totals.listedNs ? totals : undefined;
+}
+
+export function scaledCurveFlightNote(spec?: RepairedMotorSpec): string {
+  return spec?.curveScale ? ` The app scales the selected file and flies ${spec.curveScale.listedNs} N·s.` : '';
+}
+
+/** Apply a choice to an already resolved catalogue file without reselecting it. */
+export function applyCatalogueCurveChoice(
+  spec: RepairedMotorSpec, motorId: string, listedNs: number | undefined, asFiled = false,
+  listedPropellantG = spec.cataloguePropellantG,
+): RepairedMotorSpec {
+  if (motorId.startsWith('ex:') || spec.exDefinition || (asFiled ? spec.curveAsFiled : spec.curveScale)) return spec;
+  if (!positiveImpulse(listedNs) && !asFiled && !spec.curveAsFiled) return spec;
+  const thrusts = specFileThrusts(spec);
+  const samples = spec.times.map((time, i) => ({ time, thrust: thrusts[i]! }));
+  const filePropellantG = (spec.masses[0]! - spec.masses.at(-1)!) * 1000;
+  const proposed = !asFiled && catalogueCurveScale(motorId, listedNs, fileImpulseNs({ samples }), listedPropellantG, filePropellantG);
+  const scaledThrusts = proposed ? thrusts.map(thrust => thrust * proposed.factor) : undefined;
+  const scale = scaledThrusts && validMotorThrusts(scaledThrusts, spec.times.length) ? proposed : undefined;
+  const repairs = Array.isArray(spec.curveRepairs)
+    ? spec.curveRepairs.filter(entry => typeof entry === 'string' && !isImpulseNote(entry)) : [];
+  const note = scale || !positiveImpulse(listedNs) ? null
+    : impulseNote({ motorId, designation: spec.designation, totImpulseNs: listedNs }, samples);
+  if (note) repairs.push(note);
+  const { curveScale: _scale, curveAsFiled: _choice, fileThrusts: _file, curveRepairs: _repairs, ...rest } = spec;
+  const result: RepairedMotorSpec = {
+    ...rest,
+    ...(positiveImpulse(listedNs) ? { catalogueImpulseNs: listedNs } : {}),
+    ...(positiveImpulse(listedPropellantG) ? { cataloguePropellantG: listedPropellantG } : {}),
+    thrusts: scale ? scaledThrusts! : thrusts,
+    ...(scale ? { curveScale: scale, fileThrusts: thrusts } : {}),
+    ...(asFiled ? { curveAsFiled: true } : {}),
+    ...(repairs.length ? { curveRepairs: repairs } : {}),
+  };
+  const read = specCurveReads.get(spec);
+  if (read) specCurveReads.set(result, read);
+  return result;
+}
 
 export function cachedCurveFallbackNote(spec: MotorSpec): string | undefined {
   const { cachedCurveFallback: fallback, cachedCurveUsedCatalogueWeights } = spec as RepairedMotorSpec;
@@ -2045,28 +2170,16 @@ export async function fetchMotorSpec(
   const { flown } = read;
   const masses = headerMasses(flown);
   const spec = samplesToMotorSpec(motor, flown.samples!, ejectionDelay, masses, opts.units);
-  // Say when the curve flown disagrees with the motor's certification, in the
-  // list the app already shows curve repairs from (services/notices.ts, which
-  // tells this sentence apart from a repair and shows it as written). Found
-  // on the owner's own WM 4" Extreme / J460T flight: the cert file flies
-  // +6.5 % (its raw samples read +5.3 %) and the sim read 24 % over the
-  // altimeter while the same day's other flight closed to 1 %
-  // (docs/research/metra-flights-2026-09-06.md). Measured on the spec, the
-  // curve that flies, not on `samples` (audit 2026-09-30; see impulseNote).
-  const note = impulseNote(motor, spec.times.map((time, i) => ({ time, thrust: spec.thrusts[i]! })));
-  const result = note || read.cacheFallback ? { ...spec,
-    ...(note ? { curveRepairs: [...(spec.curveRepairs ?? []), note] } : {}),
-    ...(read.cacheFallback ? { cachedCurveFallback: read.cacheFallback,
-      ...(!masses ? { cachedCurveUsedCatalogueWeights: true as const } : {}),
-    } : {}),
-  } : spec;
+  const result = applyCatalogueCurveChoice(spec, motor.motorId, motor.totImpulseNs, false, motor.propWeightG);
   const quarantineVersion = curveQuarantineVersion(motor.motorId);
   const file = read.origin === 'cache' ? read.cachedFileInfo
     : { simfileId: flown.simfileId, format: flown.format, source: flown.source };
   const loaded = {
     ...result,
+    ...(read.cacheFallback ? { cachedCurveFallback: read.cacheFallback,
+      ...(!masses ? { cachedCurveUsedCatalogueWeights: true as const } : {}),
+    } : {}),
     curveSource: { origin: read.origin, ...(file ? { file } : {}), ...(read.cachedFrom ? { cachedFrom: read.cachedFrom } : {}) },
-    ...(Number.isFinite(motor.totImpulseNs) && motor.totImpulseNs > 0 ? { catalogueImpulseNs: motor.totImpulseNs } : {}),
     ...(quarantineVersion ? { curveQuarantineVersion: quarantineVersion } : {}),
   };
   specCurveReads.set(loaded, read);

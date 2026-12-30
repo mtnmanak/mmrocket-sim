@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { OrkRocket, type ComponentNode } from '@online-openrocket/engine';
 import { probeFlight } from './services/autoDelay.testSupport.js';
 import type { DelayResolution } from './services/autoDelaySolver.js';
-import { engineTree, findNode, findParent, motorMounts, removeNode, updateNode } from './tree/treeModel.js';
+import { defaultTree, engineTree, findNode, findParent, motorMounts, removeNode, updateNode } from './tree/treeModel.js';
 import type { SessionState } from './services/session.js';
 import * as sessionService from './services/session.js';
 import * as fileSaving from './services/saveFile.js';
@@ -40,6 +40,150 @@ import * as treeHistory from './hooks/useTreeHistory.js';
 import { exportCdx1 } from './services/rasaeroFile.js';
 import { exportRkt } from './services/rocksimFile.js';
 import { decodeShareFragment, encodeShareFragment } from './services/shareLink.js';
+import { applyCatalogueCurveChoice, type RepairedMotorSpec } from './services/thrustcurve.js';
+import { HELD_TOTALS } from './services/curveImpulsePolicy.mjs';
+
+const curveChoice = (host: HTMLElement) => [...host.querySelectorAll('label')]
+  .find(label => label.textContent?.trim() === 'Fly the file as it is')?.querySelector('input');
+
+const curveFixture = (fileNs: number, row = { ...labelMotor('C6', 'Estes', 'curve-choice-fixture'), diameter: 18 }) =>
+  mountMotorFromDb(row, { designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000,
+    cgX: row.length / 2000, ejectionDelay: 5, times: [0, 1, 2], thrusts: [0, fileNs, 0],
+    masses: [0.025, 0.024, 0.015] }, 5, { event: 'automatic', delay: 0 });
+
+const heldRow = () => MOTOR_DB.find(row => row.designation === 'E6' && HELD_TOTALS[row.motorId])!;
+const heldTree = () => {
+  const tree = defaultTree();
+  return updateNode(tree, motorMounts(tree)[0]!.id!, { outerRadius: 0.015, thickness: 0.001 });
+};
+
+it.each(['scaled', 'held', 'inactive', 'unsaved'] as const)('restores the saved status after migrating a %s motor', async variant => {
+  const tree = { ...(variant === 'held' ? heldTree() : defaultTree()), name: 'Legacy curve' };
+  const id = motorMounts(tree)[0]!.id!;
+  const motor = variant === 'held' ? curveFixture(37, heldRow()) : curveFixture(93);
+  const spec: RepairedMotorSpec = { ...motor.spec, catalogueImpulseNs: variant === 'held' ? 40 : 100,
+    ...(variant === 'held' ? { curveRepairs: ['The thrust curve flown for E6 integrates to 37 N·s, -7.5 % against the 40 N·s it is certified for.'] } : {}) };
+  const withMotor = { [id]: { ...motor, spec } };
+  const inactive = variant === 'inactive';
+  const snapshot: DesignSnapshot = { tree, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null },
+    mountMotors: inactive ? {} : withMotor, activeConfigId: null, detachedOverrides: {},
+    savedConfigs: inactive ? [{ id: 'inactive', name: 'Loaded', isDefault: true, motors: withMotor }] : [] };
+  const mark = designFingerprint(snapshot);
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...snapshot, configLayers: 1, fileMotorProvenanceVersion: 1,
+    appVersion: APP_VERSION, designFile: { name: 'Legacy curve.rkt', via: 'saved', format: 'rkt' },
+    savedMark: variant === 'unsaved' ? 'last-save-before-an-edit' : mark,
+    lossySaved: { mark: variant === 'unsaved' ? 'stale' : mark, flights: 0, format: 'rkt', lossCount: 1 },
+  }, (_key, value: unknown) => value === Infinity ? 'Infinity' : value));
+  const host = await mountApp();
+  await waitFor(() => storedSession()?.curveImpulsePolicyVersion === 1, 'migrated autosave');
+  const saved = storedSession()!;
+  const migrated = (inactive ? saved.savedConfigs?.[0]?.motors[id]?.spec : saved.mountMotors?.[id]?.spec) as RepairedMotorSpec;
+  if (variant === 'held') {
+    expect(migrated.thrusts).toEqual(spec.thrusts);
+    expect(migrated.curveRepairs?.join(' ')).toContain("The sources disagree on this motor's total impulse");
+  } else {
+    expect(migrated.curveScale?.listedNs).toBe(100);
+  }
+  expect(document.title.startsWith('*')).toBe(variant === 'unsaved');
+  if (variant === 'unsaved') expect(saved.lossySaved).toBeUndefined();
+  else {
+    expect(saved.lossySaved).toMatchObject({ mark: saved.savedMark, flights: 0, format: 'rkt', lossCount: 1 });
+    expect(host.textContent).toContain('Saved as .rkt');
+  }
+}, 30_000);
+
+it('shows a small held impulse difference on the motor card without offering a choice', async () => {
+  const tree = heldTree();
+  const id = motorMounts(tree)[0]!.id!;
+  const row = heldRow();
+  const motor = curveFixture(38.8, row);
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, mountMotors: { [id]: motor } },
+    (_key, value: unknown) => value === Infinity ? 'Infinity' : value));
+  const host = await mountApp();
+  await act(async () => { button(host, 'Motors & Configuration').click(); });
+  expect(host.querySelector('.mount-card')?.textContent).toContain(
+    'Thrust curve flown as filed (38.8 N·s): the sources disagree on the listed 40 N·s.',
+  );
+  expect(curveChoice(host)).toBeUndefined();
+  expect(host.querySelector('.notice-bar')?.textContent).not.toContain('expect apogee to read');
+}, 30_000);
+
+it.each(['keep', 'unload', 'replace'] as const)('undoes the curve choice after the active configuration is deleted (%s)', async action => {
+  const tree = defaultTree();
+  const id = motorMounts(tree)[0]!.id!;
+  const motor = curveFixture(93);
+  const spec = applyCatalogueCurveChoice(motor.spec, motor.meta.motorId!, 100);
+  const motors = { [id]: { ...motor, spec } };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, configLayers: 1,
+    mountMotors: motors, activeConfigId: 'old', savedConfigs: [{ id: 'old', name: 'Test owner', isDefault: true, motors }] }));
+  const host = await mountApp();
+  await act(async () => { button(host, 'Motors & Configuration').click(); });
+  await act(async () => { curveChoice(host)!.click(); });
+  const clickLabel = async (start: string) => {
+    const control = host.querySelector<HTMLButtonElement>(`button[aria-label^="${start}"]`);
+    expect(control).not.toBeNull();
+    await act(async () => { control!.click(); });
+  };
+  await clickLabel('Delete Test owner');
+  await clickLabel('Confirm delete Test owner');
+  expect(curveChoice(host)?.checked).toBe(true);
+  if (action === 'unload') await clickLabel(`Remove ${motor.label} from`);
+  if (action === 'replace') {
+    await act(async () => { button(host, 'Browse motors').click(); });
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"]')!;
+    await type(input(dialog, 'Search motor designation'), 'B6');
+    const row = () => [...dialog.querySelectorAll<HTMLTableRowElement>('tbody tr')]
+      .find(tr => tr.cells[1]?.textContent === 'Estes' && tr.cells[0]?.textContent?.trim() === 'B6');
+    await waitFor(() => !!row(), 'catalogue B6');
+    await act(async () => { row()!.click(); });
+    await act(async () => { button(dialog, 'Load motor').click(); });
+    await waitFor(() => storedSession()?.mountMotors?.[id]?.spec.designation === 'B6', 'replacement motor');
+  }
+  await act(async () => { button(host, 'Undo').click(); });
+  if (action === 'unload') expect(curveChoice(host)).toBeUndefined();
+  else if (action === 'replace') {
+    expect(host.querySelector('.mount-card')?.textContent).toContain('B6');
+    expect(curveChoice(host)?.checked).not.toBe(true);
+  } else {
+    expect(curveChoice(host)?.checked).toBe(false);
+    await act(async () => { button(host, 'Redo').click(); });
+    expect(curveChoice(host)?.checked).toBe(true);
+  }
+}, 30_000);
+
+it('undoes, redoes and restores the loaded motor’s choice to fly as filed', async () => {
+  const tree = defaultTree();
+  const id = motorMounts(tree)[0]!.id!;
+  const row = labelMotor('C6', 'Estes', 'curve-choice-fixture');
+  const file = { designation: row.designation, diameter: 0.018, length: 0.07, cgX: 0.035, ejectionDelay: 5,
+    times: [0, 0.1, 1], thrusts: [0, 18.6, 0], masses: [0.025, 0.024, 0.015] };
+  const scaled = applyCatalogueCurveChoice(file, row.motorId, 10);
+  const motor = mountMotorFromDb(row, scaled, 5, { event: 'automatic', delay: 0 });
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, mountMotors: { [id]: motor } }));
+  let host = await mountApp();
+  const openMotors = async () => { await act(async () => { button(host, 'Motors & Configuration').click(); }); };
+  const choice = () => [...host.querySelectorAll('label')].find(label => label.textContent?.includes('Fly the file as it is'))
+    ?.querySelector<HTMLInputElement>('input');
+  const spec = () => storedSession()?.mountMotors?.[id]?.spec as RepairedMotorSpec;
+  await openMotors();
+  expect(choice()?.checked).toBe(false);
+  expect(host.querySelector('.mount-card')?.textContent).toContain('Thrust curve scaled to the listed 10 N·s');
+  await act(async () => { choice()!.click(); });
+  await waitFor(() => spec()?.curveAsFiled === true, 'as-filed autosave');
+  expect(host.querySelector('.mount-card')?.textContent).toContain('Thrust curve flown as filed (9.3 N·s). The motor is listed with 10 N·s.');
+  expect(spec().thrusts).toEqual(file.thrusts);
+  await act(async () => { button(host, 'Undo').click(); });
+  expect(choice()?.checked).toBe(false);
+  await waitFor(() => !!spec()?.curveScale, 'scaled autosave after Undo');
+  expect(spec().thrusts).toEqual(scaled.thrusts);
+  await act(async () => { button(host, 'Redo').click(); });
+  expect(choice()?.checked).toBe(true);
+  await unmountAll();
+  host = await mountApp();
+  await openMotors();
+  expect(choice()?.checked).toBe(true);
+  expect(spec().thrusts).toEqual(file.thrusts);
+}, 30_000);
 
 it('legacy position notice stays through Save and dismissal survives autosave reload', async () => {
   const tree = { name: 'Position review', components: [{ type: 'stage', id: 's', children: [

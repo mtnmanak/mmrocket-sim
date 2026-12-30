@@ -47,7 +47,7 @@ import { tumbleGateReachedStaging, tumbleGateRunReached, type TumbleRunEvidence 
 import { completedRecoveryEvents, type RecoveryEvent } from './recoveryMass.js';
 import { BURNOUT_CUTOFF, abortBeforeLanding, branchLandings, flightLimitAdvice, groundWindAdvice, ignitionCutOffBySeparation, peakAirspeed, pluggedChargeFlightAdvice, zeroDelayRecoveryAdvice } from './flightAdvisories.js';
 import { normalizeFlightAdvisories, type FlightAdvisories } from '../prefs/flightAdvisories.js';
-import { cachedCurveFallbackNote } from './thrustcurve.js';
+import { cachedCurveFallbackNote, type RepairedMotorSpec } from './thrustcurve.js';
 import { BASE_DRAG_MARGIN_NOTE } from './baseDragImportNotes.js';
 import { barometricApogee } from './barometricAltitude.js';
 import { recordedPeak } from './flightPeak.js';
@@ -1167,6 +1167,8 @@ export interface DesignMatchKey {
   motorSetKey: string;
   motorDataKey: string;
   motorDataKeys?: Record<string, string>;
+  /** Mounted motor samples that need curve identity before comparing a legacy run. */
+  scaledCurveMounts?: readonly string[];
   positionKeys?: RunPositionKeys;
   /** The nozzle data failed to load, so a design key made now can differ although the design is the same. */
   nozzleDataMissing?: boolean;
@@ -1315,12 +1317,14 @@ export function designMatchKeyOf(input: DesignMatchInput): DesignMatchKey {
   const mountPaths = tree && input.positionPhysicsKey !== undefined ? motorMountPaths(tree) : undefined;
   const positioned = mountPaths && input.assigned.every(([id]) => mountPaths.has(id))
     ? input.assigned.map(([id, motor]) => [mountPaths.get(id)!, motor] as const) : undefined;
+  const scaledCurveMounts = input.assigned.filter(([, motor]) => (motor.spec as RepairedMotorSpec).curveScale).map(([id]) => id);
   return {
     delayMounts: expectedDelayMountsOf(input.assigned, input.refusedMountIds, input.tree),
     designKey: shortHash(input.physicsKey),
     motorSetKey: motorSetKeyOf(input.assigned, input.hardwareDeltaKg),
     motorDataKey: motorDataKeyOf(input.assigned),
     motorDataKeys: Object.fromEntries(input.assigned.map((mount) => [mount[0], motorDataKeyOf([mount])])),
+    ...(scaledCurveMounts.length ? { scaledCurveMounts } : {}),
     ...(positioned ? { mountPaths, positionKeys: {
       designKey: shortHash(input.positionPhysicsKey!),
       motorSetKey: motorSetKeyOf(positioned, input.hardwareDeltaKg),
@@ -1618,7 +1622,8 @@ export function previousAutoDelayRuns(runs: readonly SimRun[], cur: DesignMatchK
         if (key === undefined || key !== currentKey) continue;
       } else if (saved.motorDataKey !== undefined
         ? saved.motorDataKey !== current.motorDataKey
-        : saved.motorSetKey !== current.motorSetKey && mount.motorIdentity !== motorIdentity) continue;
+        : cur.scaledCurveMounts?.includes(mountId)
+          || (saved.motorSetKey !== current.motorSetKey && mount.motorIdentity !== motorIdentity)) continue;
       matchedRun ??= { ...run, delayResolution };
       previous.set(mountId, matchedRun);
     }
@@ -1630,6 +1635,14 @@ export function previousAutoDelayRuns(runs: readonly SimRun[], cur: DesignMatchK
 export function motorDataKeysMatch(saved: SimRun['motorDataKeys'], current: DesignMatchKey['motorDataKeys']): boolean {
   return saved === undefined || (saved !== null && typeof saved === 'object' && !Array.isArray(saved)
     && Object.entries(saved).every(([id, key]) => typeof key === 'string' && key === current?.[id]));
+}
+
+export function hasScaledCurveEvidence(dataKey: string | undefined, mountKeys: SimRun['motorDataKeys'],
+  scaledMounts: readonly string[] = []): boolean {
+  return !!dataKey || scaledMounts.every(id => {
+    const key = ownEntry(mountKeys, id);
+    return typeof key === 'string' && key.length > 0;
+  });
 }
 
 /** Compare a recorded result without requiring the original time series to be reproducible. */
@@ -1719,7 +1732,8 @@ function compareRun(
   // Older batch rows carried conditions alone; current batch rows carry all
   // the match keys.
   const complete = !!run.designKey && !!run.motorSetKey && !!run.conditionsKey
-    && delayMatch === true && modelMatch === true;
+    && delayMatch === true && modelMatch === true
+    && hasScaledCurveEvidence(saved.motorDataKey, run.motorDataKeys, cur.scaledCurveMounts);
   return complete ? [] : null;
 }
 

@@ -8,11 +8,15 @@ import { digestCurveNote } from './digestCurveNote.js';
 import { findDbMotor } from './motorDb.js';
 import { matchImportedMotor } from './motorMatch.js';
 import type { OrkMotorRef } from './orkFile.js';
-import type { SessionState } from './session.js';
+import { loadSession, type SessionState } from './session.js';
+import { designStateFromSession } from './sessionRestore.js';
+import { flightDesignFingerprint } from './designFingerprint.js';
+import { simulateDesign } from './simulateDesign.js';
 import { decodeShareFragment, encodeShareFragment } from './shareLink.js';
 import { simulateFile } from './simulateFile.js';
 import {
-  bundledSimFiles, fetchMotorSpec, fileImpulseNs, flownCurve, pickDigestFile, pickSampleFile, type TcMotor,
+  applyCatalogueCurveChoice, bundledSimFiles, fetchMotorSpec, fileImpulseNs, flownCurve, motorCurveFiles, pickDigestFile, pickSampleFile,
+  type RepairedMotorSpec, type TcMotor,
 } from './thrustcurve.js';
 
 /**
@@ -84,10 +88,15 @@ describe('fetchMotorSpec with a digest', () => {
     const named = await fetchMotorSpec(motor(), 0, undefined, { digest: MFR_DIGEST });
     const only = await fetchMotorSpec(motor(), 0, undefined, { digest: MFR_DIGEST, bundleOnly: true });
     const usual = await fetchMotorSpec(motor(), 0);
-    expect(impulse(named)).toBeCloseTo(await fileNs(MFR_FILE), 1);
-    expect(impulse(only)).toBeCloseTo(await fileNs(MFR_FILE), 1);
-    expect(impulse(usual)).toBeCloseTo(await fileNs(CERT_FILE), 1);
-    expect(impulse(usual) / impulse(named)).toBeGreaterThan(1.04);
+    expect(impulse(named)).toBeCloseTo(await fileNs(MFR_FILE), 6);
+    expect(named.curveScale).toBeUndefined();
+    expect(named.cataloguePropellantG).toBe(motor().propWeightG);
+    expect((named.masses[0]! - named.masses.at(-1)!) * 1000).toBeCloseTo(2371, 5);
+    expect(only.thrusts).toEqual(named.thrusts);
+    expect(impulse(usual)).toBeCloseTo(motor().totImpulseNs, 6);
+    expect(usual.curveScale?.fileNs).toBeCloseTo(await fileNs(CERT_FILE), 6);
+    expect(motorCurveFiles(named)?.flown.simfileId).toBe(MFR_FILE);
+    expect(motorCurveFiles(usual)?.flown.simfileId).toBe(CERT_FILE);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -106,13 +115,21 @@ describe('opening a desktop design', () => {
   it('matchImportedMotor flies the file the reference names, keeps the digest, and says so', async () => {
     const named = await matchImportedMotor(ref(MFR_DIGEST));
     const plain = await matchImportedMotor(ref());
-    expect(impulse(named.motor!.spec)).toBeCloseTo(await fileNs(MFR_FILE), 1);
-    expect(impulse(plain.motor!.spec)).toBeCloseTo(await fileNs(CERT_FILE), 1);
+    expect(impulse(named.motor!.spec)).toBeCloseTo(await fileNs(MFR_FILE), 6);
+    expect((plain.motor!.spec as RepairedMotorSpec).curveScale?.fileNs).toBeCloseTo(await fileNs(CERT_FILE), 6);
     expect(named.motor!.meta.orkDigest).toBe(MFR_DIGEST);
     expect(named.openNote).toContain('saved with in desktop OR');
     expect(named.openNote).toContain(`/simfiles/${MFR_FILE}/`);
     expect(named.openNote).toContain(`/simfiles/${CERT_FILE}/`);
+    expect(named.openNote).toContain(`RASP file, ${(await fileNs(MFR_FILE)).toFixed(1)} N·s`);
+    expect(named.openNote).not.toContain('The app scales the selected file');
+    const namedSpec: RepairedMotorSpec = named.motor!.spec;
+    expect(namedSpec.curveRepairs?.some(n => n.includes('expect apogee to read low'))).toBe(true);
     expect(plain.openNote).toBeUndefined();
+    const missing = await matchImportedMotor(ref('0'.repeat(32)));
+    const scale = (missing.motor!.spec as RepairedMotorSpec).curveScale!;
+    expect(missing.openNote).toContain(`RASP file, ${(await fileNs(CERT_FILE)).toFixed(1)} N·s`);
+    expect(missing.openNote).toContain(`The app scales the selected file and flies ${scale.listedNs} N·s.`);
   });
 
   it('says nothing when the named file flies the same as the usual pick', async () => {
@@ -128,7 +145,7 @@ describe('opening a desktop design', () => {
   });
 
   /** lemiv-motors.ork with its M1500G configuration carrying an M1780NT, opened as the default. */
-  function design(digest: string | null): Uint8Array {
+  function design(digest: string | null, asFiled = false): Uint8Array {
     let root = process.cwd();
     while (!existsSync(join(root, 'version.json')) && dirname(root) !== root) root = dirname(root);
     const xml = readFileSync(join(root, 'packages', 'app', 'src', 'services', '__fixtures__', 'lemiv-motors.ork'), 'utf8')
@@ -139,26 +156,27 @@ describe('opening a desktop design', () => {
       .replace('<motorconfiguration configid="91154772-767b-49ec-aefd-9bc1607a57f3">',
         '<motorconfiguration configid="91154772-767b-49ec-aefd-9bc1607a57f3" default="true">');
     expect(xml).toContain(`M1780NT`);
-    return new TextEncoder().encode(xml);
+    return new TextEncoder().encode(asFiled
+      ? xml.replace(/(<designation>M1780NT<\/designation>(?:(?!<\/motor>)[\s\S])*?)<delay>/,
+        '$1<delay mmrsim-curve-as-filed="1">') : xml);
   }
   const flownImpulse = (out: Awaited<ReturnType<typeof simulateFile>>): number =>
     impulse(Object.values(out.state.mountMotors).find((m) => m.label.startsWith('M1780NT'))!.spec);
 
-  it('flies desktop\'s curve through the open, a Save and a share link', async () => {
-    const named = await simulateFile(design(MFR_DIGEST), 'lemiv-m1780nt.ork');
+  it('flies desktop\'s curve as filed through the open, a Save and a share link', async () => {
+    const named = await simulateFile(design(MFR_DIGEST, true), 'lemiv-m1780nt.ork');
     const plain = await simulateFile(design(null), 'lemiv-m1780nt.ork');
     expect(flownImpulse(named)).toBeCloseTo(await fileNs(MFR_FILE), 1);
-    expect(flownImpulse(plain)).toBeCloseTo(await fileNs(CERT_FILE), 1);
+    expect(flownImpulse(plain)).toBeCloseTo(motor().totImpulseNs, 6);
     expect(named.importNote.text).toContain('saved with in desktop OR');
     expect(plain.importNote.text).not.toContain('saved with in desktop OR');
-    // 5 % less impulse: the rocket flies lower on desktop's curve.
-    expect(named.result.summary.maxAltitude).toBeLessThan(plain.result.summary.maxAltitude);
 
     // Save .ork (the autosave's recovery file is the same writer): the digest
     // goes back out unchanged, and the saved file flies the same curve.
     const session = { ...named.plan.snapshot, unmatchedRefs: named.plan.unmatchedRefs } as unknown as SessionState;
     const { xml: saved } = autosaveToOrk(session);
     expect(saved).toContain(`<digest>${MFR_DIGEST}</digest>`);
+    expect(saved).toContain('<delay mmrsim-curve-as-filed="1">');
     const reopened = await simulateFile(new TextEncoder().encode(saved), 'saved.ork');
     expect(flownImpulse(reopened)).toBeCloseTo(await fileNs(MFR_FILE), 1);
 
@@ -167,7 +185,46 @@ describe('opening a desktop design', () => {
     const fromLink = await simulateFile(new TextEncoder().encode(shared), 'shared.ork');
     expect(flownImpulse(fromLink)).toBeCloseTo(await fileNs(MFR_FILE), 1);
     expect(fetchSpy).not.toHaveBeenCalled();
-  }, 60_000);
+  }, 30_000);
+
+  it('keeps the as-filed choice of a motor that would fly scaled through the open, a Save and a share link', async () => {
+    const scaled = await simulateFile(design(null), 'lemiv-m1780nt.ork');
+    const filed = await simulateFile(design(null, true), 'lemiv-m1780nt.ork');
+    const own = flownImpulse(filed);
+    expect(flownImpulse(scaled)).toBeCloseTo(motor().totImpulseNs, 6);
+    expect(Math.abs(own / motor().totImpulseNs - 1)).toBeGreaterThan(0.01);
+    const session = { ...filed.plan.snapshot, unmatchedRefs: filed.plan.unmatchedRefs } as unknown as SessionState;
+    const { xml: saved } = autosaveToOrk(session);
+    expect(flownImpulse(await simulateFile(new TextEncoder().encode(saved), 'saved.ork'))).toBe(own);
+    const shared = await decodeShareFragment(await encodeShareFragment(saved));
+    expect(flownImpulse(await simulateFile(new TextEncoder().encode(shared), 'shared.ork'))).toBe(own);
+  }, 30_000);
+
+  it.each([MFR_DIGEST, null])('restores older autosave samples to the same fingerprint and flight as a file open (%s)', async digest => {
+    const aero = { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false } as const;
+    const fresh = await simulateFile(design(digest), 'lemiv-m1780nt.ork', { aero });
+    const [mountId, mounted] = Object.entries(fresh.state.mountMotors).find(([, mm]) => mm.meta.motorId === M1780NT_ID)!;
+    expect(Boolean((mounted.spec as RepairedMotorSpec).curveScale)).toBe(digest === null);
+    const oldSpec = applyCatalogueCurveChoice(mounted.spec, M1780NT_ID, motor().totImpulseNs, true);
+    delete oldSpec.curveAsFiled;
+    delete oldSpec.cataloguePropellantG;
+    oldSpec.catalogueImpulseNs = 1;
+    const config = fresh.state.savedConfigs.find(c => c.id === fresh.state.activeConfigId)!;
+    const oldMotor = { ...mounted, spec: oldSpec };
+    const session = { ...fresh.state, mountMotors: { ...fresh.state.mountMotors, [mountId]: oldMotor },
+      savedConfigs: fresh.state.savedConfigs.map(c => c === config ? { ...c, motors: { ...c.motors, [mountId]: oldMotor } } : c) };
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify(session,
+      (_key, value: unknown) => value === Infinity ? 'Infinity' : value));
+    const saved = loadSession()!;
+    expect(saved.mountMotors?.[mountId]?.spec.thrusts).toEqual(mounted.spec.thrusts);
+    expect(saved.savedConfigs?.find(c => c.id === config.id)?.motors[mountId]?.spec.thrusts).toEqual(mounted.spec.thrusts);
+    const restored = designStateFromSession(saved, { legacyMaxMotorLengthM: null }).state;
+    const fingerprint = await flightDesignFingerprint(restored);
+    expect(fingerprint).toMatch(/^fp1:/);
+    expect(fingerprint).toBe(fresh.run.designFingerprint);
+    const flight = await simulateDesign(restored, { aero });
+    expect(flight.run.maxAltitude).toBeCloseTo(fresh.result.summary.maxAltitude, 6);
+  }, 30_000);
 
   it('network: allow hands the digest to the app’s own curve load', async () => {
     vi.mocked(fetchMotorSpec).mockClear();
@@ -175,6 +232,6 @@ describe('opening a desktop design', () => {
     const calls = vi.mocked(fetchMotorSpec).mock.calls.filter((c) => c[0].motorId === M1780NT_ID);
     expect(calls.length).toBeGreaterThan(0);
     for (const c of calls) expect(c[3]).toEqual({ digest: MFR_DIGEST });
-    expect(flownImpulse(out)).toBeCloseTo(await fileNs(MFR_FILE), 1);
+    expect(flownImpulse(out)).toBeCloseTo(await fileNs(MFR_FILE), 6);
   }, 60_000);
 });

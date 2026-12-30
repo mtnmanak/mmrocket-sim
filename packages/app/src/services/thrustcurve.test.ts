@@ -367,7 +367,7 @@ describe('pickSampleFile — choosing among thrustcurve.org sim files', () => {
       expect(pickSampleFile([damagedRight, hot], J460T)).toBe(hot);
       const note = impulseNote(J460T, hot.samples)!;
       expect(note).toMatch(/integrates to 848 N·s/);
-      expect(note).toMatch(/\+5\.3 % against the 805\.5 N·s/);
+      expect(note).toMatch(/\+5\.3 % against the listed 805\.5 N·s/);
       expect(note).toMatch(/read high/);
     });
 
@@ -582,7 +582,7 @@ describe('pickSampleFile — the guide states its order', () => {
     // stand-in applies only after the bundled curves fail to load.
     expect(paragraph).toMatch(/bundled curves answer first, offline too.*digest names a bundled file flies that file/);
     expect(paragraph).toMatch(/bundled curves fail to load and you open such a design offline or the curve sources fail.*approved corrected curve from the cache.*saved digest/);
-    expect(paragraph).toMatch(/saved desktop OR thrust curve could not be checked.*cached curve.*total impulse.*Reopen the design once the bundled curves load.*fly its own bundled file/);
+    expect(paragraph).toMatch(/saved desktop OR thrust curve could not be checked.*cached file.*file’s total impulse.*flown total when the app scales it.*Reopen the design once the bundled curves load.*fly its own bundled file/);
   });
 });
 
@@ -733,13 +733,17 @@ J1026 38 625.5 P 0.616 1.172 Loki
     });
   });
 
-  it('AeroTech J570W: says it flies 6.2 % over its certification, which the raw file hid', async () => {
+  it('AeroTech J570W: scales the repaired, zero-start curve and reports the difference only when flown as filed', async () => {
     const { MOTOR_DB } = await import('./motorDb.js');
-    const { fetchMotorSpec, isImpulseNote } = await import('./thrustcurve.js');
+    const { applyCatalogueCurveChoice, fetchMotorSpec, isImpulseNote } = await import('./thrustcurve.js');
     const j570w = MOTOR_DB.find((x) => x.manufacturerAbbrev === 'AeroTech' && x.designation === 'J570W')!;
-    const notes = (await fetchMotorSpec(j570w, 10)).curveRepairs?.filter(isImpulseNote) ?? [];
+    const scaled = await fetchMotorSpec(j570w, 10);
+    expect(scaled.curveScale?.fileNs).toBeCloseTo(1034, 0);
+    expect(scaled.curveRepairs?.filter(isImpulseNote) ?? []).toEqual([]);
+    const asFiled = applyCatalogueCurveChoice(scaled, j570w.motorId, j570w.totImpulseNs, true);
+    const notes = asFiled.curveRepairs?.filter(isImpulseNote) ?? [];
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toMatch(/^The thrust curve flown for J570W integrates to 1034 N·s, \+6\.2 % against the 973\.1 N·s/);
+    expect(notes[0]).toMatch(/^The thrust curve flown for J570W integrates to 1034 N·s, \+6\.2 % against the listed 973\.1 N·s/);
     expect(notes[0]).toMatch(/read high/);
   });
 

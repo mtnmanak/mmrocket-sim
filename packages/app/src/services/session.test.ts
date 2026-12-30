@@ -38,6 +38,8 @@ import { checkFormatLoss } from './formatLoss.js';
 import { designFileBase } from './designFileName.js';
 import { safeName } from './fileName.js';
 import { testMotor } from './autoDelay.testSupport.js';
+import { applyCatalogueCurveChoice, heldCurveTotals, type RepairedMotorSpec } from './thrustcurve.js';
+import { CURVE_IMPULSE_POLICY, HELD_TOTALS } from './curveImpulsePolicy.mjs';
 
 const restoreTier = (restored: ReturnType<typeof designStateFromSession>, text: string) =>
   tierLines(restored.restoreNotes, restored.restoreNoteTiers).find(note => note.text === text)?.tier;
@@ -66,6 +68,105 @@ const state = () => ({
     pressureHPa: null,
     latitudeDeg: 45,
   } as LaunchConditions,
+});
+
+it('uses the formerly listed total when an old autosave’s catalogue row is gone', () => {
+  const motor = testMotor(false, 5);
+  const spec = { ...motor.spec, times: [0, 1, 2], thrusts: [0, 93, 0], masses: [0.1, 0.09, 0.08], catalogueImpulseNs: 100 };
+  const meta = { ...motor.meta, motorId: 'removed-catalogue-row' };
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), mountMotors: { m: { ...motor, spec, meta } } }));
+  expect(loadSession()?.mountMotors?.m?.spec).toMatchObject({ times: spec.times, masses: spec.masses,
+    curveScale: { fileNs: 93, listedNs: 100, factor: 100 / 93 }, fileThrusts: spec.thrusts,
+  });
+});
+
+it('uses the stored propellant mass to keep another loading when the catalogue row is gone', () => {
+  const motor = testMotor(false, 5);
+  const spec: RepairedMotorSpec = { ...motor.spec, times: [0, 1, 2], thrusts: [0, 93, 0], masses: [0.12, 0.07, 0.027],
+    catalogueImpulseNs: 100, cataloguePropellantG: 100 };
+  const meta = { ...motor.meta, motorId: 'removed-catalogue-row' };
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), mountMotors: { m: { ...motor, spec, meta } } }));
+  const loaded = loadSession()!.mountMotors!.m!.spec as RepairedMotorSpec;
+  expect(loaded.thrusts).toEqual(spec.thrusts);
+  expect(loaded.curveScale).toBeUndefined();
+  expect(loaded.cataloguePropellantG).toBe(100);
+});
+
+it.each(['file integral', 'flown integral', 'pointwise scale', 'listed factor', 'file limit', 'flown limit'] as const)(
+  'decides afresh when a current autosave has inconsistent %s', variant => {
+    const motor = testMotor(false, 5);
+    const meta = { ...motor.meta, motorId: 'removed-catalogue-row' };
+    const file = { ...motor.spec, times: [0, 1, 2, 3], thrusts: [0, 40, 53, 0], masses: [0.1, 0.09, 0.08, 0.07] };
+    const scaled = applyCatalogueCurveChoice(file, meta.motorId, 100);
+    const scale = scaled.curveScale!;
+    const spec: RepairedMotorSpec = { ...scaled };
+    let expected = scaled;
+    switch (variant) {
+      case 'file integral':
+        spec.curveScale = { ...scale, fileNs: 94, factor: 100 / 94 };
+        spec.thrusts = file.thrusts.map(thrust => thrust * (100 / 94));
+        break;
+      case 'flown integral':
+        spec.thrusts = file.thrusts;
+        break;
+      case 'pointwise scale':
+        spec.thrusts = [0, scaled.thrusts[1]! + 3, scaled.thrusts[2]! - 3, 0];
+        break;
+      case 'listed factor':
+        spec.curveScale = { ...scale, factor: 2 };
+        break;
+      case 'file limit':
+        // Both arrays and the factor agree numerically. Only the source violates the kernel limit.
+        spec.fileThrusts = [0, 10_100_000, 0, 0];
+        spec.thrusts = [0, 9_900_000, 0, 0];
+        spec.curveScale = { fileNs: 10_100_000, listedNs: 9_900_000, factor: 9_900_000 / 10_100_000 };
+        spec.catalogueImpulseNs = 9_900_000;
+        expected = applyCatalogueCurveChoice({ ...file, thrusts: spec.thrusts }, meta.motorId, spec.catalogueImpulseNs);
+        break;
+      case 'flown limit':
+        spec.fileThrusts = [0, 9_900_000, 0, 0];
+        spec.thrusts = [0, 10_100_000, 0, 0];
+        spec.curveScale = { fileNs: 9_900_000, listedNs: 10_100_000, factor: 10_100_000 / 9_900_000 };
+        spec.catalogueImpulseNs = 10_100_000;
+        expected = { ...file, thrusts: spec.fileThrusts, catalogueImpulseNs: spec.catalogueImpulseNs };
+        break;
+    }
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
+      ...state(), curveImpulsePolicyVersion: 1, mountMotors: { m: { ...motor, spec, meta } },
+    }));
+    expect(loadSession()?.mountMotors?.m?.spec).toEqual(expected);
+  },
+);
+
+it('decides a stored motor again after the impulse policy changed, and only then', () => {
+  const motor = testMotor(false, 5);
+  const meta = { ...motor.meta, motorId: 'removed-catalogue-row' };
+  const file = { ...motor.spec, times: [0, 1, 2], thrusts: [0, 95, 0], masses: [1, 0.9, 0.8], catalogueImpulseNs: 100 };
+  const scaled = applyCatalogueCurveChoice(file, meta.motorId, 100);
+  expect(scaled.curveScale?.fileNs).toBe(95);
+  const restore = (spec: object, version: number) => {
+    localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
+      ...state(), curveImpulsePolicyVersion: version, mountMotors: { m: { ...motor, spec, meta } } }));
+    return loadSession()!.mountMotors!.m!.spec as typeof scaled;
+  };
+  // Stored unscaled by this policy: a decision of its own, kept.
+  expect(restore(file, CURVE_IMPULSE_POLICY).curveScale).toBeUndefined();
+  // Stored by an earlier policy: decided again, but never against the user's choice.
+  expect(restore(file, CURVE_IMPULSE_POLICY - 1).thrusts).toEqual(scaled.thrusts);
+  expect(restore({ ...file, curveAsFiled: true }, CURVE_IMPULSE_POLICY - 1).curveScale).toBeUndefined();
+  // Stored scaled against a total that is held today.
+  const [id, held] = Object.entries(HELD_TOTALS)[0]!;
+  const listed = held!.listedNs;
+  const thrusts = [0, listed * 0.95, 0];
+  const before = { ...file, thrusts: [0, listed, 0], fileThrusts: thrusts, catalogueImpulseNs: listed,
+    curveScale: { fileNs: listed * 0.95, listedNs: listed, factor: listed / (listed * 0.95) } };
+  expect(heldCurveTotals(before, id)).toBeUndefined();
+  localStorage.setItem('online-openrocket.session.v1', JSON.stringify({ ...state(), curveImpulsePolicyVersion: CURVE_IMPULSE_POLICY - 1,
+    mountMotors: { m: { ...motor, spec: before, meta: { ...motor.meta, motorId: id } } } }));
+  const again = loadSession()!.mountMotors!.m!.spec as typeof scaled;
+  expect(again.curveScale).toBeUndefined();
+  expect(again.thrusts).toEqual(thrusts);
+  expect(heldCurveTotals(again, id)?.listedNs).toBe(listed);
 });
 
 it.each([[{}], [12], [[12]]])('r3 drops malformed configuration note arrays %j and keeps the configuration', malformed => {

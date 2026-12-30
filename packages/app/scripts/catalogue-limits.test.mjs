@@ -84,7 +84,7 @@ describe('who approves a catalogue publication', () => {
     const one = [motor(1)], from = { m1: [curve(500)] };
     const small = verdict(one, one, from, { m1: [curve(520)] });
     expect(small.review).toBe(false);
-    expect(small.groups.small[0]).toContain('the app flies (impulse / propellant / weight) 1000 Ns / 500 g / 900 g -> 1040 Ns / 500 g / 900 g');
+    expect(small.groups.small[0]).toContain('the selected file has (impulse / propellant / weight) 1000 Ns / 500 g / 900 g -> 1040 Ns / 500 g / 900 g');
     for (const files of [[curve(530)], [], [curve(500, 'a', { masses: { totalWeightG: 960, propWeightG: 500 } })]]) expect(verdict(one, one, from, { m1: files }).review).toBe(true);
     // Without header weights the row's fly, and the row can state others.
     const light = [motor(1, { totalWeightG: 700 })];
@@ -113,13 +113,13 @@ describe('who approves a catalogue publication', () => {
   });
 
   it('asks when a small change of the row makes the app fly another file', () => {
-    // AeroTech J125W: +4% listed impulse, and the app flies 1115 g instead of 1288 g.
+    // AeroTech J125W: +4% listed impulse, and the selected file has 1115 g instead of 1288 g.
     const row = shippedRows.find(m => m.manufacturerAbbrev === 'AeroTech' && m.commonName === 'J125');
     const files = shippedCurves[row.motorId], next = { ...row, totImpulseNs: row.totImpulseNs * 1.04 };
     expect(flownFile(files, next).simfileId).not.toBe(flownFile(files, row).simfileId);
     const answer = verdict([row], [next], { [row.motorId]: files });
     expect(answer.review).toBe(true);
-    expect(answer.groups.large[0]).toContain('the app flies');
+    expect(answer.groups.large[0]).toContain('the selected file has');
   });
 
   it('asks when a saved design names a removed curve and would now fly another by more than 5%', () => {

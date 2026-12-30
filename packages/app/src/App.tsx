@@ -238,7 +238,7 @@ import { designStateFromSession, type RankedPadMass } from './services/sessionRe
 import { createSequencer } from './services/latestWins.js';
 import { throwIfAborted } from './services/abortSignal.js';
 import { designFileOpenFailure, designFileTooLarge, openDesignFile } from './services/designFile.js';
-import { fetchMotorSpec } from './services/thrustcurve.js';
+import { applyCatalogueCurveChoice, fetchMotorSpec, filedCurveTotals, heldCurveTotals, specFileThrusts, type RepairedMotorSpec } from './services/thrustcurve.js';
 import {
   recoveryMass, recoveryMassByStage, recoveryMassTitle, type RecoveryByStage, type RecoveryMass,
 } from './services/recoveryMass.js';
@@ -377,6 +377,8 @@ type FileNote = HeldNote & {
 /** A pick that corrected a stated launch weight, and the mounts it changed. The history entries hold the motors of both sides. */
 type MotorHistoryRevision = {
   correction?: { previous: MotorHistoryRevision; mountIds: string[]; configId: string | null };
+  curve?: { previous: MotorHistoryRevision; mountId: string; configId: string | null;
+    motorId: string; fileThrusts: number[]; asFiled: boolean };
 };
 
 function restoreMotorEntries<T>(current: Record<string, T>, saved: Record<string, T>, ids: readonly string[]): Record<string, T> {
@@ -620,8 +622,29 @@ export function App() {
       // React has not installed these motors when onRestore runs (audit 2026-10-11, S2-3).
       restoringMotors.current = null;
       // A motor answer or a pick that corrects stated weight restores its loadout with the tree.
-      if (motorRevision !== motorAnswerRevision.current) {
-        const currentRevision = motorAnswerRevision.current;
+      const currentRevision = motorAnswerRevision.current;
+      const undoCurve = currentRevision.curve?.previous === motorRevision ? currentRevision.curve : undefined;
+      const redoCurve = motorRevision.curve?.previous === currentRevision ? motorRevision.curve : undefined;
+      const curve = undoCurve ?? redoCurve;
+      if (curve) {
+        motorAnswerRevision.current = motorRevision;
+        const update = (motors: Record<string, MountMotor>) => {
+          const motor = ownEntry(motors, curve.mountId);
+          if (!motor || motor.meta.motorId !== curve.motorId || specFileThrusts(motor.spec) !== curve.fileThrusts) return motors;
+          const spec = motor.spec as RepairedMotorSpec;
+          return { ...motors, [curve.mountId]: { ...motor,
+            spec: applyCatalogueCurveChoice(spec, curve.motorId, spec.catalogueImpulseNs, undoCurve ? !curve.asFiled : curve.asFiled) } };
+        };
+        const detachedOwner = activeConfigId === null && curve.configId !== null && !savedConfigs.some(c => c.id === curve.configId);
+        if ((curve.configId === activeConfigId || detachedOwner) && detachedEpoch === detachedHistoryEpoch.current) {
+          const motors = update(mountMotorsRef.current);
+          if (motors !== mountMotorsRef.current) {
+            restoringMotors.current = motors;
+            setMountMotors(motors);
+          }
+        }
+        setSavedConfigs(prev => prev.map(c => c.id === curve.configId ? { ...c, motors: update(c.motors) } : c));
+      } else if (motorRevision !== currentRevision) {
         const undoCorrection = currentRevision.correction?.previous === motorRevision ? currentRevision.correction : undefined;
         const redoCorrection = motorRevision.correction?.previous === currentRevision ? motorRevision.correction : undefined;
         const correction = undoCorrection ?? redoCorrection;
@@ -2941,7 +2964,12 @@ export function App() {
   }, [otherMountOffer, fileNoteState, motorLoadoutRepair, catalogueChanges]);
   const loadOtherMounts = () => {
     if (!otherMountOffer || !otherMountOfferApplies) return;
-    const { sourceId, plan } = otherMountOffer;
+    const { sourceId } = otherMountOffer;
+    const plan = otherMountPlan(treeRef.current, mountMotorsRef.current, sourceId, unmatchedRefsRef.current);
+    if (!plan.targets.length) {
+      setOtherMountOffer(null);
+      return;
+    }
     const source = overrideFor(mountMotorsRef.current, sourceId);
     if (!source) return;
     const before = { motors: mountMotorsRef.current, refs: unmatchedRefsRef.current, configs: savedConfigs,
@@ -2957,7 +2985,7 @@ export function App() {
       setGroupNote(lines.map(line => line.text).join('\n'), highestTier(lines) === 'information' ? 'info' : 'warn', undefined, { lines });
     }
     const loadedMotorDiameterMm = source.spec.diameter * 1000;
-    setOtherMountOffer({ ...otherMountOffer, before, loadedMotorDiameterMm,
+    setOtherMountOffer({ ...otherMountOffer, plan, before, loadedMotorDiameterMm,
       shape: otherMountShape(treeRef.current, sourceId, loadedMotorDiameterMm),
       stages: otherMountStageChanges(beforeTree, treeRef.current) });
   };
@@ -4562,6 +4590,19 @@ export function App() {
     if (next.configs) setSavedConfigs(next.configs);
     if (next.detached) setDetachedOverrides(next.detached);
   };
+  const editCurveChoice = (id: string, asFiled: boolean) => {
+    const motor = ownEntry(mountMotorsRef.current, id);
+    const motorId = motor?.meta.motorId;
+    if (!motor || !motorId || flightWorkInProgress()) return;
+    const spec = motor.spec as RepairedMotorSpec;
+    const next = applyCatalogueCurveChoice(spec, motorId, spec.catalogueImpulseNs, asFiled);
+    if (next === spec) return;
+    commitTreeStep(treeRef.current);
+    motorAnswerRevision.current = { curve: { previous: motorAnswerRevision.current, mountId: id,
+      configId: activeConfigId, motorId, fileThrusts: specFileThrusts(spec), asFiled } };
+    setMountMotors(prev => ({ ...prev, [id]: { ...motor, spec: next } }));
+  };
+
   /**
    * CFG-SPEC A3: the motor card edits an explicit scope. 'own' is the mount's
    * own setting (every configuration without an override flies it); 'override'
@@ -5671,7 +5712,7 @@ export function App() {
               it outside the Design tab (issue 2026-08-05a #20). */}
           <button className="file-btn" data-history-button="undo" onClick={event => runHistoryButton(event.currentTarget, 'undo')} disabled={!canUndo}
             // audit 2026-10-11, S2-6: crossing a motor answer restores its companion state.
-            title="Undo the last change to the design tree (Ctrl+Z) — 50 steps. Motors and launch conditions are not part of undo, except that undoing past an answer to the open-file motor question restores the motors it replaced. Undoing a motor pick that corrected a stated launch weight restores that motor and weight together.">
+            title="Undo the last change to the design tree or a motor's thrust-curve choice (Ctrl+Z), up to 50 steps. Undoing past an answer to the open-file motor question restores the motors it replaced. Undoing a motor pick that corrected a stated launch weight restores that motor and weight together.">
             ↩ Undo
           </button>
           <button className="file-btn" data-history-button="redo" onClick={event => runHistoryButton(event.currentTarget, 'redo')} disabled={!canRedo}
@@ -6401,7 +6442,7 @@ export function App() {
                 ⤢ Scale…
               </button>
               <button className="file-btn" data-history-button="undo" onClick={event => runHistoryButton(event.currentTarget, 'undo')} disabled={!canUndo}
-                title="Undo the last design-tree change (Ctrl+Z). Undoing past an answer to the open-file motor question restores the motors it replaced. Undoing a motor pick that corrected a stated launch weight restores that motor and weight together.">↩ Undo</button>
+                title="Undo the last design-tree change or a motor's thrust-curve choice (Ctrl+Z). Undoing past an answer to the open-file motor question restores the motors it replaced. Undoing a motor pick that corrected a stated launch weight restores that motor and weight together.">↩ Undo</button>
               <button className="file-btn" data-history-button="redo" onClick={event => runHistoryButton(event.currentTarget, 'redo')} disabled={!canRedo}
                 title="Redo (Ctrl+Shift+Z or Ctrl+Y)">↪ Redo</button>
             </div>
@@ -6904,6 +6945,11 @@ export function App() {
               const onlyPlugged = policy && fixedPluggedOnly(policy);
               const legacyPluggedAuto = onlyPlugged && mm?.meta.autoDelay === true;
               const revisedDefault = delayEntry ? revisedFixedDefault(delayEntry) : undefined;
+              const curveSpec: RepairedMotorSpec | undefined = mm?.spec;
+              const scale = curveSpec?.curveScale;
+              const held = curveSpec && heldCurveTotals(curveSpec, mm?.meta.motorId);
+              const filed = curveSpec?.curveAsFiled ? filedCurveTotals(curveSpec) : undefined;
+              const fileDifference = scale ? (scale.fileNs / scale.listedNs - 1) * 100 : 0;
               // Edit the raw mount record so an active ignition override stays scoped to its configuration.
               const setEjectionDelay = (value: number) => setMountMotors(prev => ({ ...prev, [m.id!]: withDelay(prev[m.id!]!, value) }));
               const delayRefused = refusedEjectionDelay !== null && refusedEjectionDelay.mountId === m.id;
@@ -6986,6 +7032,17 @@ export function App() {
                     showQuickPicks={quickPicksOffered}
                     primaryControlId={`cfg-mount-${m.id!}-motor`}
                   />
+                  {held ? <div className="comp-stats">
+                    Thrust curve flown as filed ({Number(held.fileNs.toPrecision(6))} N·s): the sources disagree on the listed {held.listedNs} N·s.
+                  </div> : (scale || curveSpec?.curveAsFiled) && <div className="comp-stats">
+                    {scale && <span>Thrust curve scaled to the listed {scale.listedNs} N·s (the file has {Number(scale.fileNs.toPrecision(6))} N·s, {fileDifference > 0 ? '+' : ''}{fileDifference.toFixed(1)}%). </span>}
+                    {filed && <span>Thrust curve flown as filed ({Number(filed.fileNs.toPrecision(6))} N·s). The motor is listed with {filed.listedNs} N·s. </span>}
+                    <label className="motor-inline-label">
+                      <input type="checkbox" checked={curveSpec?.curveAsFiled === true}
+                        disabled={flightWorkInProgress()} onChange={e => editCurveChoice(m.id!, e.target.checked)} />
+                      Fly the file as it is
+                    </label>
+                  </div>}
                   <div className="other-mount-offer-status" role="status">
                     {otherMountOfferApplies && otherMountOffer && namedOtherMountPlan && otherMountOffer.sourceId === m.id && mm && <OtherMountOffer
                       motor={mm} plan={namedOtherMountPlan} loaded={!!otherMountOffer.before}

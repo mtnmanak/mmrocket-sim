@@ -14,7 +14,7 @@ import { migrateLegacyPadMass, ownStatedNozzles, restoreUnmatchedRefs } from './
 import type { DesignState } from './designDerivation.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import type { MeasuredFigures, OrkMotorRef } from './orkFile.js';
-import { sessionUnreadable, type SessionState } from './session.js';
+import { preCurveRestoreOf, sessionUnreadable, type SessionState } from './session.js';
 import { labelCatalogue, restoreMotorLabels, restoreConfigLabels } from './motorLabels.js';
 import { cdx1StagingNotes, fromCdx1 } from './cdx1StagingCheck.js';
 import { checkLegacyPositions } from './legacyPositionCheck.js';
@@ -159,6 +159,7 @@ export function designStateFromSession(
   // mount it applied to — migrated onto that mount.
   let legacyPadMass: RestoredDesign['legacyPadMass'] = null;
   let rankedPadMass: RankedPadMass | null = null;
+  const preCurve = session && preCurveRestoreOf(session);
   let preRankRestore: RestoredDesign['preRankRestore'] = null;
   let mountMotors: Record<string, MountMotor> = {};
   if (session?.mountMotors) {
@@ -260,6 +261,14 @@ export function designStateFromSession(
   if (labelledMotors !== mountMotors || ownedConfigs.some((c, i) => c !== savedConfigs[i])) {
     preRankRestore = { motors: preRankRestore?.motors ?? mountMotors, configs: preRankRestore?.configs ?? stored };
   }
+  if (preCurve) {
+    const legacy = !preCurve.mountMotors && preCurve.motor && defaultMountId && mountMotors[defaultMountId];
+    preRankRestore = {
+      motors: preCurve.mountMotors ?? (legacy
+        ? { [defaultMountId]: { ...legacy, spec: preCurve.motor! } } : preRankRestore?.motors ?? mountMotors),
+      configs: preCurve.savedConfigs ?? [],
+    };
+  }
 
   // A session written by v0.116/v0.117 carries the pad mass as a third
   // measured key — migrated above, and stripped here ONLY when present, so
@@ -284,7 +293,7 @@ export function designStateFromSession(
     };
   // All established normalizations precede the layer migration (FC-4).
   const normalizedSession: SessionState = { ...session, ...normalized, maxMotorLengthByStage: {}, savedAt: session?.savedAt ?? 0 };
-  if (session?.savedMark || session?.motorLinkMark) {
+  if (session?.savedMark || session?.motorLinkMark || (preCurve && session?.lossySaved)) {
     const beforeState = { ...normalized,
       tree: before, maxMotorLengthByStage: limits,
       ...(preRankRestore ? { mountMotors: preRankRestore.motors, savedConfigs: preRankRestore.configs } : {}),
@@ -299,6 +308,9 @@ export function designStateFromSession(
     }
     if (session.motorLinkMark && oldMarks.includes(session.motorLinkMark)) {
       normalizedSession.motorLinkMark = designFingerprint(normalizedSession as Required<DesignState>);
+    }
+    if (preCurve && session.lossySaved && oldMarks.includes(session.lossySaved.mark)) {
+      normalizedSession.lossySaved = { ...session.lossySaved, mark: designFingerprint(normalizedSession as Required<DesignState>) };
     }
   }
   const migrated = migrateConfigLayers(session ? normalizedSession : { ...normalizedSession, configLayers: 1, detachedOverrides: {} });

@@ -20,7 +20,7 @@ import {
  * says so instead of falling back silently.
  */
 const NOT_BUNDLED = 'is not among the app’s bundled curves';
-const NAMED_DIFFERENT = 'flown with the thrust curve this design was saved with in desktop OR';
+const NAMED_DIFFERENT = 'uses the thrust-curve file this design was saved with in desktop OR';
 
 const fetchSpy = vi.fn(async () => { throw new TypeError('the network was used'); });
 beforeEach(() => { localStorage.clear(); vi.stubGlobal('fetch', fetchSpy); });
@@ -78,11 +78,11 @@ describe('digestCurveNote with injected files', () => {
   it('keeps the named-and-different sentence', async () => {
     const usual = pickSampleFile(files, motor)!;
     const named = files.find((f) => f !== usual)!;
-    const describe = (f: TcSimFile) => `cert RASP, ${flownNs(f)} N·s, https://www.thrustcurve.org/simfiles/${f.simfileId}/`;
+    const describe = (f: TcSimFile) => `cert RASP file, ${flownNs(f)} N·s, https://www.thrustcurve.org/simfiles/${f.simfileId}/`;
     expect(await digestCurveNote(ref(named.digests![0]), motor, async () => files)).toBe(
-      `Motor “G10”: flown with the thrust curve this design was saved with in desktop OR (${describe(named)}), `
+      `Motor “G10”: uses the thrust-curve file this design was saved with in desktop OR (${describe(named)}), `
       + `not the curve the app picks for the Maker G10 (${describe(usual)}). `
-      + 'Picking the motor again in “Browse motors / import EX (.eng, .rse, .txt)…” flies the app’s pick.');
+      + 'Picking the motor again in “Browse motors / import EX (.eng, .rse, .txt)…” selects the app’s usual file.');
   });
 
   it('is silent with no digest', async () => {

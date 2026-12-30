@@ -29,6 +29,16 @@ vi.mock(import('../data/rasaeroMotorNames.json'), async importOriginal => {
 });
 beforeAll(loadRasaeroMotorNames);
 
+it.each(['rkt', 'cdx1'] as const)('reports the loss of a loaded motor’s as-filed choice in %s', format => {
+  const d = input();
+  const motor = { designation: 'G80', manufacturer: 'AeroTech', diameter: 0.029, length: 0.1, delay: 5 };
+  d.motors = { m1: motor };
+  const loss = /Fly the file as it is/;
+  expect(checkFormatLoss(format, d).losses.join('\n')).not.toMatch(loss);
+  d.motors.m1 = { ...motor, curveAsFiled: true };
+  expect(checkFormatLoss(format, d).losses.join('\n')).toMatch(loss);
+});
+
 describe('lossy fix regressions', () => {
   it('Dec21:S1c-b4 refuses empty file saves with the same reason in both foreign previews', () => {
     const d = input();

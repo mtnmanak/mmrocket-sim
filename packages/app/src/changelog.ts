@@ -40,6 +40,30 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.287",
+    "date": "2026-12-29",
+    "title": "Thrust curves now give the total impulse that the motor is listed with",
+    "summary": [
+      "A thrust-curve file often holds a little more or less impulse than its motor is listed with. The app now scales such a curve to the listed total when the two differ by more than 1 %. 267 of the 1,075 motors with a curve fly differently, about half of them by less than 2 %.",
+      "Motors with less thrust than before fly lower. Clear cases: AeroTech M6000ST 14 % less, H242T, J275W, L952W, G75J and K1100T 7 to 8 % less. More thrust than before: AeroTech F50T and F25W and Quest A6, 10 to 12 %.",
+      "The motor card shows when a curve is scaled, and by how much. Tick “Fly the file as it is” there to fly the old curve.",
+      "43 motors are left as they were, because the documents we found do not agree with the listed total.",
+      "Saved flights with these motors read Changed. Press Launch again and check the speed off the guide."
+    ],
+    "items": [
+      "WHY. The area under a thrust curve is the motor's total impulse. In many files it does not match the total that the motor is listed with on thrustcurve.org. A curve that holds too much makes the simulated rocket too fast and too high. Until now the app flew every file as it is and showed a warning above 5 %.",
+      "WHAT CHANGED. When the two differ by more than 1 %, the app multiplies the thrust by the ratio of the two. The burn time, the shape of the curve and the motor's weight stay the same. 150 motors now give less thrust and 117 more. The change is under 2 % for 129 motors, 2 to 5 % for 91, 5 to 10 % for 34 and more than 10 % for 13.",
+      "THE LARGEST CHANGES among motors in production: AeroTech M6000ST 14.1 % less, F50T 11.8 % more, Quest A6 10.8 % more, Hypertek K240 10.3 % less, AeroTech F25W 10.1 % more, Quest Micro Maxx II 9.2 % more, Cesaroni I170 8.5 % less, AeroTech H242T 8.4, J275W 8.2, L952W 7.8, G75J 7.4, K1100T 7.2, H180W and H238T 6.8 and I600R 6.7 % less.",
+      "WHAT IT DOES TO FLIGHTS. I flew 121 tester and example files before and after. 97 did not change. The other 24 changed their altitude by between 6.8 % less and 1.2 % more; the files with a K1100T, an I600R or an H123W came out 5 to 7 % lower.",
+      "NOT SCALED, BECAUSE THE LISTED TOTAL IS IN DOUBT. All 312 motors that were more than 1 % off were compared with certification letters, NAR test reports, the combined list of certified motors of June 2009 and the makers' own designations, as far as there was a document. For 43 of them a document backs the curve, or contradicts the listed total, so the app flies the file. The motor card says so. Examples: AeroTech J1799N (listed 1,214.8 N·s, certification letter 1,066.1) and Cesaroni I195 (listed 369.2, certified 396.2).",
+      "ALSO NOT SCALED: a curve more than 10 % off when no document confirms the listed total (SCR C6 and TSP E20); a file that describes an older or different loading of the motor, with a propellant weight to match; your own imported .eng and .rse motors; and thrust curves that came inside a design file.",
+      "FLY THE FILE AS IT IS. The box is on the motor card of a scaled motor. The choice belongs to that motor in that configuration, is part of Undo and is saved in the .ork file and in share links. .rkt and .CDX1 files cannot hold it. With the box ticked the flight is the same as in v0.286.",
+      "DESKTOP OPENROCKET does not scale its curves. When it picks the same file, its thrust differs from the app's by the percentage on the motor card.",
+      "WHAT IT DOES NOT FIX. A file with the wrong burn time or shape keeps it. The listed totals are the certified averages of a few motors; a single motor can differ by a few percent.",
+      "YOUR DESIGNS. A design that was open keeps its motors, and their curves are scaled when the app starts. A saved file is not changed; its motors are scaled when you open it, unless it names an older file of the motor that is flown as it is. Saved flights of a scaled motor read Changed, or Unknown when they come from before the app recorded motor data."
+    ]
+  },
+  {
     "version": "0.286",
     "date": "2026-12-29",
     "title": "Corrected thrust curves for 24 motors",

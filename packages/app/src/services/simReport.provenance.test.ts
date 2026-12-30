@@ -8,9 +8,10 @@ import { mountMotorFromDb } from './motorMatch.js';
 import { withAuto } from './mountDelayEdits.js';
 import { matchingRecoveryEvents } from './recoveryFlight.js';
 import { flightDataForExport } from './orkFlightData.js';
+import { applyCatalogueCurveChoice } from './thrustcurve.js';
 import {
   changedSinceRun, conditionsKeyOf, designMatchKeyOf, motorDataKeyOf, motorSetKeyOf, runMatchesDesign, runMatchesReplayDesign, shortHash,
-  PHYSICS_REVISION, type DesignMatchInput, type DesignMatchKey, type SimRun,
+  PHYSICS_REVISION, previousAutoDelayRuns, type DesignMatchInput, type DesignMatchKey, type SimRun,
 } from './simReport.js';
 
 /**
@@ -183,6 +184,31 @@ const INPUT: DesignMatchInput = {
   autoSupersonic: false,
   hasNozzle: false,
 };
+
+it('needs curve evidence before a legacy flight can describe a scaled loadout', () => {
+  const motor = mm();
+  const scaled = { ...motor, spec: applyCatalogueCurveChoice(motor.spec, 'fixture', 5.2) };
+  const key = designMatchKeyOf({ ...INPUT, assigned: [['m1', scaled]] });
+  const run = { ...INPUT_RUN, motorDataKey: undefined };
+  expect(changedSinceRun(run, key)).toBeNull();
+  expect(runMatchesDesign(run, key)).toBe(false);
+  expect(changedSinceRun({ ...run, motorDataKeys: {} }, key)).toBeNull();
+  expect(changedSinceRun({ ...run, motorDataKeys: key.motorDataKeys }, key)).toEqual([]);
+  expect(changedSinceRun({ ...run, motorDataKey: key.motorDataKey }, key)).toEqual([]);
+  expect(changedSinceRun(INPUT_RUN, key)).toEqual(['the motor']);
+  expect(changedSinceRun(run, designMatchKeyOf(INPUT))).toEqual([]);
+});
+
+it('does not reuse a previous Auto delay without curve evidence for the scaled motor', () => {
+  const motor = withAuto(mm(), true);
+  const scaled = { ...motor, spec: applyCatalogueCurveChoice(motor.spec, 'fixture', 5.2) };
+  const assigned: [string, MountMotor][] = [['m1', scaled]];
+  const key = designMatchKeyOf({ ...INPUT, assigned });
+  const run = { ...INPUT_RUN, motorSetKey: key.motorSetKey, motorDataKey: undefined, delayResolution: testResolution(assigned, [5]) };
+  const request = new Map([['m1', { motor: scaled, motorIdentity: undefined }]]);
+  expect(previousAutoDelayRuns([run], key, request).size).toBe(0);
+  expect(previousAutoDelayRuns([{ ...run, motorDataKey: key.motorDataKey }], key, request).size).toBe(1);
+});
 
 it.each(['single', 'ring', 'changed RMS range'] as const)(
   'replays an older Auto receipt for the %s design without marking it current', async scenario => {

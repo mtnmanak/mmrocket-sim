@@ -117,6 +117,7 @@ export function validCdx1SourceEngine(value: unknown): value is string {
 }
 
 export interface OrkMotorRef {
+  curveAsFiled?: true;
   /** Original engine text from a RASAero-written CDX1. */
   cdx1SourceEngine?: string;
   statedNozzleExitM?: number;
@@ -1138,6 +1139,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       const statedNozzleExitM = motorExitEvidence.get(motorEl)?.exit;
       return {
         designation,
+        ...(motorEl.querySelector(':scope > delay')?.getAttribute('mmrsim-curve-as-filed') === '1' ? { curveAsFiled: true } : {}),
         ...(statedNozzleExitM === undefined ? {} : { statedNozzleExitM }),
         ...(exMotorId !== null ? { exMotorId } : {}),
         matchContext: { source: 'ork' },
@@ -2962,6 +2964,7 @@ function readLaunchConditions(
 // ============================ EXPORT ============================
 
 export interface OrkExportMotor {
+  curveAsFiled?: true;
   statedNozzleExitM?: number;
   /** Canonical flight inputs from the resolved spec, for the fingerprint only. */
   fingerprintCurve?: string;
@@ -3879,7 +3882,7 @@ export function exportOrk({
       if (m.length > 0) emit(depth + 2, `<length>${m.length}</length>`);
       // Plugged (no ejection charge) → the desktop's literal "none".
       const delay = (forFingerprint ? m.fingerprintAuto : undefined) ?? (Number.isFinite(m.delay) ? m.delay : 'none');
-      emit(depth + 2, `<delay${forFingerprint && m.autoDelay ? ' auto="true"' : ''}>${delay}</delay>`);
+      emit(depth + 2, `<delay${forFingerprint && m.autoDelay ? ' auto="true"' : ''}${!forFingerprint && m.curveAsFiled ? ' mmrsim-curve-as-filed="1"' : ''}>${delay}</delay>`);
       if (forFingerprint && m.fingerprintCurve !== undefined) {
         emit(depth + 2, `<mmrsim-motor-curve>${escapeXml(m.fingerprintCurve)}</mmrsim-motor-curve>`);
         if (m.fingerprintExExit !== undefined) {

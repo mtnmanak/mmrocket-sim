@@ -31,9 +31,11 @@ export function flownCd(d: DeploymentReport, lengthUnit: string, missing = '—'
 export function flownCurveDisplay(curve: FlownCurveReport): { label: string; impulse: string; detail: string } {
   const comparison = curve.catalogueRatio === null ? 'catalogue total unavailable'
     : `${fixed(curve.catalogueRatio * 100, 1)}% of catalogue total (${fixed(curve.catalogueImpulseNs)} N·s)`;
+  const scale = curve.curveScale
+    ? ` · Scaled from ${fixed(curve.curveScale.fileNs)} N·s to the listed ${fixed(curve.curveScale.listedNs)} N·s` : '';
   return {
     label: `Flown curve for ${noteText(curve.motor)} (${noteText(curve.mount)})`,
     impulse: `${fixed(curve.impulseNs)} N·s`,
-    detail: ` · ${comparison} · ${noteText(curve.source)}${curve.missingPublishedExit === true ? ' · No published nozzle exit' : ''}`,
+    detail: ` · ${comparison}${scale} · ${noteText(curve.source)}${curve.missingPublishedExit === true ? ' · No published nozzle exit' : ''}`,
   };
 }

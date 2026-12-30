@@ -1115,6 +1115,7 @@ describe('Undo after a motor is unloaded', () => {
     for (const control of controls) {
       expect(control.title).toContain('open-file motor question');
       expect(control.title).toContain('restores the motors');
+      expect(control.title).toContain("a motor's thrust-curve choice");
     }
   }, 30000);
 

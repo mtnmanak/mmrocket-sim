@@ -1,5 +1,5 @@
 {
-  "version": "0.286",
+  "version": "0.287",
   "released": "2026-12-29",
-  "note": "Corrected thrust curves: 13 motors now fly another curve file, seven of them with a clear change (Quest C6, AeroTech F62T, Ellis E12 and J228, Gorilla H225BL, KBA L1000S, TSP D20)."
+  "note": "Thrust curves now give the total impulse that the motor is listed with: 267 motors fly differently, about half of them by less than 2 %. The motor card shows it and can switch it off. Launch saved designs again."
 }

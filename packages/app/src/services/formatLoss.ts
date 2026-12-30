@@ -20,6 +20,7 @@ import { cleanDocumentExpressions } from './documentExpressions.js';
 import { cleanDocumentMaterials } from './documentMaterials.js';
 import type { FlightTree } from '../model/design.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
+import type { RepairedMotorSpec } from './thrustcurve.js';
 import { INITIAL_UNITS, noticeNumber, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 
 export type LossyFormat = 'rkt' | 'cdx1';
@@ -143,6 +144,10 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   const losses: string[] = [];
   const active = input.configs.find(c => c.id === input.activeConfigId);
   losses.push(...designProvenanceLossNotes(input.tree, format));
+  if (Object.values(input.motors).some(motor => motor.curveAsFiled && !motor.unresolvedReference)
+    || input.configs.some(config => Object.values(config.motors).some(motor => (motor.spec as RepairedMotorSpec).curveAsFiled))) {
+    losses.push('“Fly the file as it is” is not saved for motors in this format. Save .ork to keep the choice.');
+  }
   // Part materials in RockSim do not preserve the reusable document list.
   const count = cleanDocumentMaterials((input.tree as FlightTree).documentMaterials).length;
   if (count) losses.push(count === 1

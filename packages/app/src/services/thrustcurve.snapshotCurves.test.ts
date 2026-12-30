@@ -1650,11 +1650,11 @@ describe('A: a warm cache does not beat the file a desktop digest names (no bund
       diameter: addedMotor.diameter / 1000, length: addedMotor.length / 1000, delay: 5, digest: NAMED },
     { findDb: () => addedMotor, exMotors: [] });
     expect(result.motor).toBeDefined();
-    expect(result.openNote).toContain('flies the cached curve');
+    expect(result.openNote).toContain('selects the cached curve');
     expect(result.openNote).toContain('offline');
     expect(tcRequests).toEqual([]);
-    expect(result.openNote).toMatch(/cert RASP, .*https:\/\/www\.thrustcurve\.org\/simfiles\/sf-usual\//);
-    expect(Math.max(...result.motor!.spec.thrusts)).toBeCloseTo(40, 9);
+    expect(result.openNote).toMatch(/cert RASP file, .*https:\/\/www\.thrustcurve\.org\/simfiles\/sf-usual\//);
+    expect(Math.max(...tc.specFileThrusts(result.motor!.spec))).toBeCloseTo(40, 9);
     expect(tc.motorCurveFiles(result.motor!.spec)?.digest?.named).toBe('unknown');
   });
   const cases = (): [string, MotorDbEntry, { added?: MotorDbEntry[] }][] =>

@@ -21,7 +21,7 @@ import { stageMotors } from './nozzleFollow.js';
 import { collectOpenMotorIdentities } from './openMotorChoices.js';
 import { exportOrk, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
 import { planHeadlessImport, simulateFile, simulateImported } from './simulateFile.js';
-import { bundledOnlyFetchSpec, type RepairedMotorSpec } from './thrustcurve.js';
+import { applyCatalogueCurveChoice, bundledOnlyFetchSpec, type RepairedMotorSpec } from './thrustcurve.js';
 import { statedWeightTextFor } from './unitText.js';
 import { currentXmlParser, setXmlParser } from './xmlParse.js';
 import { createJsXmlParser } from './xmlParseJs.js';
@@ -73,20 +73,23 @@ const onlyMotor = (motors: Awaited<ReturnType<typeof planHeadlessImport>>['snaps
   Object.values(motors)[0];
 
 it.each([[30.15, 1.105, undefined], [33, 1.1, 'total impulse'], [30, 1.2, 'burn time']] as const)(
-  'compares a stored curve to the actual catalogue flight (%s N, %s s)', async (thrust, end, difference) => {
+  'compares a stored curve to the catalogue source file even when it is flown scaled (%s N, %s s)', async (thrust, end, difference) => {
     const embedded = curve({ diameter: known.diameter, length: known.length, thrust }).replace('t="1.1"', `t="${end}"`);
     const imported = await parse(archive(design(knownMotor), { [member()]: strToU8(embedded) }));
     const match = (ref: OrkMotorRef, resolveRow: typeof resolveDbRow) => matchImportedMotor(ref, {
-      resolveRow, exMotors: [], fetchSpec: async (row, delay) => ({
+      resolveRow, exMotors: [], fetchSpec: async (row, delay) => applyCatalogueCurveChoice({
         designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000, ejectionDelay: delay,
         times: [0, 0.1, 1, 1.1], thrusts: [0, 30, 30, 0], masses: [0.025, 0.02, 0.017, 0.015], cgX: 0.035,
-      }),
+      }, row.motorId, 32.4),
     });
     const result = Object.values((await resolveImportMotors(imported, match)).working)[0]!;
     expect(result.motor?.meta.motorId).toBe(known.motorId);
+    expect((result.motor?.spec as RepairedMotorSpec).curveScale).toBeDefined();
     expect(result.openNote ?? '').not.toContain('bundled curves');
-    if (difference) expect(result.openNote).toContain(difference);
-    else expect(result.openNote).toBeUndefined();
+    if (difference) {
+      expect(result.openNote).toContain(difference);
+      expect(result.openNote).toContain('The app scales the selected file and flies 32.4 N·s.');
+    } else expect(result.openNote).toBeUndefined();
   },
 );
 
@@ -102,7 +105,7 @@ it.each([33, 33.33, 40])('compares a %s N stored peak at equal impulse and burn 
   }))).working)[0]!;
   expect(result.motor?.meta.motorId).toBe(known.motorId);
   expect(result.openNote).toBe(peak === 40
-    ? 'Motor “C6”: the app flies a curve with a different peak thrust (30 N in the app, 40 N in the file).'
+    ? 'Motor “C6”: the catalogue file differs from the design file in peak thrust (30 N in the catalogue file, 40 N in the design file).'
     : undefined);
 });
 
@@ -129,7 +132,7 @@ it('keeps the note that the design flies its own desktop curve, and checks a sta
   for (const ref of Object.values(imported.motors)) ref.statedNozzleExitM = 0.5;
   const spec: MotorSpec = { designation: known.designation, diameter: known.diameter / 1000, length: known.length / 1000, ejectionDelay: 0,
     times: [0, 0.1, 1, 1.1], thrusts: [0, 30, 30, 0], masses: [0.025, 0.02, 0.017, 0.015], cgX: 0.035 };
-  const own = 'Motor “X”: flown with the thrust curve this design was saved with in desktop OR (a), not the curve the app picks (b).';
+  const own = 'Motor “X”: uses the thrust-curve file this design was saved with in desktop OR (a), not the curve the app picks (b).';
   const note = vi.spyOn(digestCurveNotes, 'digestCurveNote').mockResolvedValue(own);
   try {
     const result = Object.values((await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, {
@@ -374,6 +377,8 @@ it('5 uses a file curve for a known unpublished curve but preserves a temporary 
   const parsed = await parse(archive(design(motor), { [member()]: strToU8(curve({ diameter: row.diameter, length: row.length })) }));
   const loaded = await planHeadlessImport({ ...parsed });
   expect(onlyMotor(loaded.snapshot.mountMotors)?.meta.exMotorId).toMatch(/^ex:file-/);
+  expect(onlyMotor(loaded.snapshot.mountMotors)?.spec.thrusts).toEqual([0, 30, 30, 0]);
+  expect((onlyMotor(loaded.snapshot.mountMotors)?.spec as RepairedMotorSpec).curveScale).toBeUndefined();
   const failed = { note: 'Temporary load failure.' };
   const result = await resolveImportMotors(parsed, async () => failed);
   expect(Object.values(result.working)).toEqual([failed]);

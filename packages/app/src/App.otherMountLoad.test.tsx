@@ -14,7 +14,7 @@ import { APP_VERSION } from './version.js';
 import * as motorDb from './services/motorDb.js';
 import { loadMotorForMount } from './services/motorLoad.js';
 import { usableMotorMasses } from './services/motorMass.js';
-import { bundleHasCurve, defaultDelay } from './services/thrustcurve.js';
+import { applyCatalogueCurveChoice, bundleHasCurve, defaultDelay } from './services/thrustcurve.js';
 import { INITIAL_UNITS } from './prefs/units.js';
 import type { TreeHistory } from './hooks/useTreeHistory.js';
 import { updateNode } from './tree/treeModel.js';
@@ -201,6 +201,25 @@ it('126 offers the other three mounts after a pick, loads once and undoes only t
   expect(Object.keys(stored().mountMotors!)).toEqual(['1']);
   expect(stored().mountMotors!['1']!.spec).toEqual(picked.spec);
 });
+
+it('withdraws an Also load offer when the source choice now matches its target', async () => {
+  const row = { ...labelMotor('K999X', 'Fixture'), diameter: db.diameter, length: db.length };
+  const file = { designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000,
+    cgX: row.length / 2000, ejectionDelay: 5, times: [0, 1, 2], thrusts: [0, 93, 0], masses: [0.2, 0.15, 0.1] };
+  const scaled = applyCatalogueCurveChoice(file, row.motorId, 100);
+  const asFiled = applyCatalogueCurveChoice(scaled, row.motorId, 100, true);
+  const loaded = (spec: typeof scaled) => mountMotorFromDb(row, spec, 5, { event: 'automatic', delay: 0 });
+  picked = loaded(scaled);
+  await open(tree([mount('1'), mount('2')]), { '2': loaded(asFiled) });
+  await pick();
+  expect(offer()?.textContent).toContain('MMT 2');
+  const source = host.querySelector('#cfg-mount-1-motor')!.closest('.mount-card')!;
+  const choice = [...source.querySelectorAll('label')].find(label => label.textContent?.trim() === 'Fly the file as it is')!;
+  await act(async () => { choice.querySelector('input')!.click(); });
+  expect(offer()).toBeNull();
+  act(flush);
+  expect(stored().mountMotors?.['2']?.spec).toEqual(asFiled);
+}, 30_000);
 
 async function announceImpulseCorrection(row = db) {
   const changed = { ...row, totImpulseNs: row.totImpulseNs + 0.5 };

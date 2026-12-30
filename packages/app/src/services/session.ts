@@ -31,7 +31,10 @@ import { boundedNozzleDiameter } from '../tree/nozzles.js';
 import { knownExMotorFields, repairFlightSnapshot, massesDoNotRise, validExMotor, validStoredExDefinition, motorWithinRepresentabilityLimits } from './exMotors.js';
 import { MAX_DIMENSION_M, MAX_STATED_MASS_KG } from '../tree/schema.js';
 import { repairTreeShape } from '../tree/treeModel.js';
-import type { RepairedMotorSpec } from './thrustcurve.js';
+import { applyCatalogueCurveChoice, MAX_MOTOR_THRUST_N, storedCurveScaleMatches, validMotorThrusts, type RepairedMotorSpec } from './thrustcurve.js';
+import { labelCatalogue } from './motorLabels.js';
+import { CURVE_IMPULSE_POLICY } from './curveImpulsePolicy.mjs';
+import { autoDelayHardwareKey, verifiedAutosaveDelays } from './autosaveBackup.js';
 import type { CatalogueChange } from './motorDb.js';
 import { STATED_STAGE_FIGURES, statedFiguresOf } from './statedLaunchWeight.js';
 
@@ -80,6 +83,8 @@ export interface SessionState {
   emptyConfigVersion?: 1;
   /** Current autosaves preserve file-motor provenance; missing mount ids are not legacy file choices. */
   fileMotorProvenanceVersion?: 1;
+  /** Autosaves created after catalogue impulse scaling already hold the flown samples. */
+  curveImpulsePolicyVersion?: number;
   /** Written by every autosave from v0.272 on: staging delays of a .CDX1 are read as RASAero counts them, or the design was named once. */
   cdx1StagingVersion?: 1;
   /** Saved design marks include writable unresolved references in the working set. */
@@ -499,6 +504,71 @@ export function loadSession(): SessionState | null {
   return readSession(true);
 }
 
+type StoredCurveLoadouts = Pick<SessionState, 'mountMotors' | 'savedConfigs' | 'motor'>;
+const preCurveRestore = new WeakMap<SessionState, StoredCurveLoadouts>();
+export const preCurveRestoreOf = (session: SessionState): StoredCurveLoadouts | undefined => preCurveRestore.get(session);
+
+function migrateCatalogueCurves(s: SessionState): void {
+  const old: StoredCurveLoadouts = { mountMotors: s.mountMotors, savedConfigs: s.savedConfigs, motor: s.motor };
+  let catalogue: Map<string, ReturnType<typeof labelCatalogue>[number]> | undefined;
+  const changedDelays = new Set<string>();
+  const decided = s.curveImpulsePolicyVersion === CURVE_IMPULSE_POLICY;
+  const migrate = (spec: RepairedMotorSpec, meta: MotorMeta, owner: string | undefined): RepairedMotorSpec => {
+    const hasScaleData = spec.curveScale !== undefined || spec.fileThrusts !== undefined;
+    if (hasScaleData && decided && storedCurveScaleMatches(spec)) return spec;
+    if (!hasScaleData && (decided || spec.curveAsFiled)) return spec;
+    const { curveScale: _scale, fileThrusts, curveAsFiled, ...rest } = spec;
+    const source = hasScaleData ? { ...rest,
+      thrusts: validMotorThrusts(fileThrusts, spec.times.length) ? fileThrusts : spec.thrusts,
+    } : spec;
+    const id = meta.motorId;
+    let next = source;
+    if (id && !meta.exMotorId && meta.manufacturer !== 'EX') {
+      catalogue ??= new Map(labelCatalogue().map(row => [row.motorId, row]));
+      const row = catalogue.get(id);
+      next = applyCatalogueCurveChoice(source, id, row?.totImpulseNs ?? spec.catalogueImpulseNs,
+        curveAsFiled === true, row?.propWeightG ?? spec.cataloguePropellantG);
+    }
+    if (owner !== undefined && (next.thrusts.length !== spec.thrusts?.length
+      || next.thrusts.some((thrust, i) => thrust !== spec.thrusts[i]))) changedDelays.add(owner);
+    return next;
+  };
+  const migrateSet = (motors: Record<string, MountMotor>, owner: string | undefined) => {
+    let result = motors;
+    for (const [id, motor] of Object.entries(motors)) {
+      const spec = migrate(motor.spec, motor.meta, owner);
+      if (spec !== motor.spec) {
+        if (result === motors) result = { ...motors };
+        Object.defineProperty(result, id, { value: { ...motor, spec }, writable: true, configurable: true, enumerable: true });
+      }
+    }
+    return result;
+  };
+  const owner = s.activeConfigId ?? '';
+  const mountMotors = s.mountMotors && migrateSet(s.mountMotors, owner);
+  const legacy = s.motor && migrate(s.motor, s.motorMeta ?? { label: s.motorLabel ?? '' }, s.mountMotors ? undefined : owner);
+  let configsChanged = false;
+  const configs = s.savedConfigs?.map(config => {
+    const motors = migrateSet(config.motors, config.id === owner && s.mountMotors ? undefined : config.id);
+    if (motors === config.motors) return config;
+    configsChanged = true;
+    return { ...config, motors };
+  });
+  if (mountMotors === s.mountMotors && legacy === s.motor && !configsChanged) return;
+
+  // Verify the stamp against the stored loadouts before rewriting any of them.
+  const delays = verifiedAutosaveDelays(s);
+  preCurveRestore.set(s, old);
+  s.mountMotors = mountMotors;
+  s.motor = legacy;
+  if (configsChanged) s.savedConfigs = configs;
+  s.flownAutoDelays = delays && validFlownAutoDelays(Object.fromEntries(
+    Object.entries(delays).filter(([id]) => !changedDelays.has(id))));
+  if (s.flownAutoDelays && s.flownAutoDelayHardwareKey !== undefined) {
+    s.flownAutoDelayHardwareKey = autoDelayHardwareKey(s);
+  }
+}
+
 let unreadableSession = false;
 export const sessionUnreadable = () => unreadableSession;
 /** A deliberate New/Open releases the unreadable slot for the new design. */
@@ -656,9 +726,13 @@ function readSession(restoreRoot: boolean): SessionState | null {
       }
       if (isTable(meta) && !validCdx1SourceEngine(meta['cdx1SourceEngine'])) delete meta['cdx1SourceEngine'];
       return isTable(spec) && isTable(meta) && typeof spec['designation'] === 'string'
-        && ['times', 'thrusts', 'masses'].every(key => Array.isArray(spec[key])
+        && ['times', 'masses'].every(key => Array.isArray(spec[key])
           && spec[key].length >= 2 && spec[key].length === (spec['times'] as unknown[]).length
           && spec[key].every(v => Number.isFinite(v)))
+        && (spec['curveAsFiled'] === undefined || spec['curveAsFiled'] === true)
+        && ((Array.isArray(spec['thrusts']) && spec['thrusts'].length === (spec['times'] as unknown[]).length
+          && spec['thrusts'].every(v => finiteNumber(v) && v <= MAX_MOTOR_THRUST_N))
+          || (spec['curveScale'] !== undefined && validMotorThrusts(spec['fileThrusts'], (spec['times'] as unknown[]).length)))
         && ['diameter', 'length'].every(key => Number.isFinite(spec[key]) && (spec[key] as number) > 0)
         && Number.isFinite(spec['cgX'])
         && (spec['ejectionDelay'] === Infinity || spec['ejectionDelay'] === 'Infinity' || spec['ejectionDelay'] === null
@@ -872,8 +946,9 @@ function readSession(restoreRoot: boolean): SessionState | null {
     // Revive plugged ejection delays (persisted as "Infinity" — JSON has no
     // Infinity literal; a plain stringify would have stored null). The
     // Stage B config presets carry the same MountMotor shape.
-    const motorSets = [
-      ...(s.motor ? [{ legacy: { spec: s.motor, meta: s.motorMeta ?? {} as MotorMeta, label: s.motorLabel ?? '' } }] : []),
+    const legacyMotor = s.motor ? { spec: s.motor, meta: s.motorMeta ?? { label: s.motorLabel ?? '' } } : undefined;
+    const motorSets: Record<string, Pick<MountMotor, 'spec' | 'meta'>>[] = [
+      ...(legacyMotor ? [{ legacy: legacyMotor }] : []),
       s.mountMotors ?? {},
       ...(s.savedConfigs ?? []).map((c) => c.motors ?? {}),
     ];
@@ -886,7 +961,6 @@ function readSession(restoreRoot: boolean): SessionState | null {
       if (mm.meta.autoDelay && mm.meta.availableDelays?.length
           && mm.meta.availableDelays.every(d => !Number.isFinite(d))) mm.spec.ejectionDelay = Infinity;
     };
-    if (s.motor && s.motorMeta) reviveDelay({ spec: s.motor, meta: s.motorMeta });
     for (const set of motorSets) {
       for (const mm of Object.values(set)) reviveDelay(mm);
     }
@@ -1032,6 +1106,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
         s.savedOrkFlight = { delays, runIds };
       }
     }
+    migrateCatalogueCurves(s);
     return s;
   } catch {
     if (restoreRoot) {
@@ -1150,7 +1225,8 @@ function writeNow(): boolean {
     // silently turn that into null, so round-trip it as a string.
     const { stamp: _stale, over: _staleOver, ...state } = pending;
     const content = JSON.stringify(
-      { appVersion: APP_VERSION, ...state, nozzleModeVersion: 1, emptyConfigVersion: 1, fileMotorProvenanceVersion: 1, cdx1StagingVersion: 1, timeStepMigrationVersion: 1 }, (key, v) =>
+      { appVersion: APP_VERSION, ...state, nozzleModeVersion: 1, emptyConfigVersion: 1, fileMotorProvenanceVersion: 1,
+        cdx1StagingVersion: 1, timeStepMigrationVersion: 1, curveImpulsePolicyVersion: CURVE_IMPULSE_POLICY }, (key, v) =>
       key === 'simWarnings' ? restoredWarnings(v)
         : typeof v === 'number' && v === Infinity ? 'Infinity' : v);
     // The stamp covers everything but the timestamp (and a takeover's `over`),

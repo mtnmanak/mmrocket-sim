@@ -68,7 +68,16 @@ it('S13a-9-11 distinguishes a delayed start from a running simulation', () => {
 it('S13a-9-7 describes why opening the same desktop design can repeat a direct curve download', () => {
   const paragraph = readFileSync(SRC, 'utf8').split('\n').find(line => line.startsWith('The app ships every thrust curve'));
   expect(paragraph).toMatch(/added motor.*thrustcurve\.org itself.*curated curves file.*cannot be read/);
-  expect(paragraph).toMatch(/caches the usual curve.*opening the same design again can repeat the download/);
+  expect(paragraph).toMatch(/caches the samples from the usual source file before any scaling.*selects a different file leaves that cache entry alone.*saved digest names a curve the cache lacks, opening the same design again can repeat the download/);
+});
+
+it('describes the different-loading exception, held card and file comparisons', () => {
+  const guide = readFileSync(SRC, 'utf8');
+  expect(guide).toMatch(/over 3 %[^\n]+propellant mass[^\n]+same direction[^\n]+half to one and a half times[^\n]+unless the listed impulse was confirmed/);
+  expect(guide).toMatch(/For a held total the card has no such box: it shows that the curve is flown as filed, with both impulses/);
+  expect(guide).toMatch(/When desktop OpenRocket selects the same source file, it flies it unscaled/);
+  expect(guide).toMatch(/compares the catalogue source file and the design’s file[^\n]+gives the impulse the app flies/);
+  expect(guide).not.toContain('The thrust curve is trusted verbatim');
 });
 
 it('S11-11 discloses the conditions on automatic network requests', () => {

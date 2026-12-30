@@ -515,6 +515,31 @@ describe('autosavedDesignFile', () => {
       expect([delayIn('A'), delayIn('B')]).toEqual([7, 8]);
     });
 
+    it.each([false, true])('drops migrated Auto delays per configuration with a hardware stamp: %s', withStamp => {
+      const tree = defaultTree();
+      const mount = motorMounts(tree)[0]!.id!;
+      const motor = auto();
+      const old = { ...motor, meta: { ...motor.meta, motorId: 'removed-row' }, spec: {
+        ...motor.spec, times: [0, 1, 2], thrusts: [0, 93, 0], masses: [0.024, 0.02, 0.013], catalogueImpulseNs: 100,
+      } };
+      const steady = { ...old, spec: { ...old.spec, catalogueImpulseNs: 93 } };
+      const session = {
+        configLayers: 1 as const, detachedOverrides: {}, tree, launch: DEFAULT_CONDITIONS, activeConfigId: 'A',
+        mountMotors: { [mount]: old }, savedAt: 1,
+        savedConfigs: [
+          { id: 'A', name: 'Main', isDefault: true, motors: { [mount]: steady } },
+          { id: 'B', name: 'Also changed', isDefault: false, motors: { [mount]: old } },
+          { id: 'C', name: 'Same thrust', isDefault: false, motors: { [mount]: steady } },
+        ],
+        flownAutoDelays: { A: { [mount]: 7 }, B: { [mount]: 8 }, C: { [mount]: 9 } },
+      };
+      localStorage.setItem(KEY, JSON.stringify(withStamp ? stamped(session) : session));
+      const back = importOrk(autosavedDesignFile()!.data);
+      const backMount = motorMounts(back.tree)[0]!.id!;
+      const delayIn = (id: string) => back.configs.find(c => c.id === id)?.motors[backMount]?.delay;
+      expect([delayIn('A'), delayIn('B'), delayIn('C')]).toEqual([5, 5, 9]);
+    });
+
     it('keeps its provisional delay, and the file is still an .ork, when what is stored is not a table of delays', () => {
       const tree = { ...defaultTree(), name: 'Garbled' };
       const mount = motorMounts(tree)[0]!.id!;

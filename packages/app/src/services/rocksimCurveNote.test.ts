@@ -4,7 +4,7 @@ import { findDbMotor } from './motorDb.js';
 import { matchImportedMotor } from './motorMatch.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
-import { bundledOnlyFetchSpec, bundledSimFiles, headerMasses, samplesToMotorSpec } from './thrustcurve.js';
+import { applyCatalogueCurveChoice, bundledOnlyFetchSpec, bundledSimFiles, headerMasses, samplesToMotorSpec } from './thrustcurve.js';
 
 const ref = (designation = 'E15', rktBurnTimeS = 2.7225): OrkMotorRef => ({
   designation, rktBurnTimeS, manufacturer: 'AeroTech', diameter: 0, length: 0, delay: 7,
@@ -20,7 +20,7 @@ describe('RockSim published-curve disclosure', () => {
     const spec = samplesToMotorSpec(motor, loaded, 6);
     const alternative = { simfileId: 'alternative', samples: [...loaded.slice(0, -1), { time: 3, thrust: 0 }] };
     const note = await rocksimCurveNote({ ...ref('F25W', 3), delay: 6 }, motor, spec, async () => [alternative]);
-    expect(note).toContain('the AeroTech F25-6W curve loaded at import');
+    expect(note).toContain('the imported AeroTech F25-6W uses a file');
   });
 
   it('uses the legacy curve label only when requested', async () => {
@@ -29,8 +29,8 @@ describe('RockSim published-curve disclosure', () => {
     const spec = samplesToMotorSpec(motor, loaded, 7);
     const files = async () => [{ simfileId: 'alternative', samples: [...loaded.slice(0, -1), { time: 3, thrust: 0 }] }];
     const source = ref(motor.designation, 3);
-    expect(await rocksimCurveNote(source, motor, spec, files)).toContain('the AeroTech D13-7W curve loaded at import');
-    expect(await rocksimCurveNote(source, motor, spec, files, true)).toContain('the AeroTech D13W curve loaded at import');
+    expect(await rocksimCurveNote(source, motor, spec, files)).toContain('the imported AeroTech D13-7W uses a file');
+    expect(await rocksimCurveNote(source, motor, spec, files, true)).toContain('the imported AeroTech D13W uses a file');
   });
 
   it('offers a distinct curve near the stored burnout even when the two curve ends are within the disagreement band', async () => {
@@ -43,12 +43,16 @@ describe('RockSim published-curve disclosure', () => {
   });
   it('does not list the loaded curve itself when the short-burn duration bands overlap', async () => {
     const samples = [{ time: 0, thrust: 0 }, { time: 0.06, thrust: 20 }, { time: 0.12, thrust: 0 }];
-    const spec = samplesToMotorSpec(syntheticMotor, samples, 7);
+    const motor = { ...syntheticMotor, motorId: 'catalogue-short' };
+    const spec = applyCatalogueCurveChoice(samplesToMotorSpec(motor, samples, 7), motor.motorId, 1.25);
+    expect(spec.curveScale).toBeDefined();
     const same = { simfileId: 'loaded', samples };
     const distinct = { simfileId: 'different', samples: samples.map(p => ({ ...p, thrust: p.thrust * 1.1 })) };
     const shortBurn = ref('Test', 0.2);
-    expect(await rocksimCurveNote(shortBurn, syntheticMotor, spec, async () => [same])).toBeUndefined();
-    const note = await rocksimCurveNote(shortBurn, syntheticMotor, spec, async () => [same, distinct]);
+    expect(await rocksimCurveNote(shortBurn, motor, spec, async () => [same])).toBeUndefined();
+    const note = await rocksimCurveNote(shortBurn, motor, spec, async () => [same, distinct]);
+    expect(note).toContain('uses a file with 1.2 N·s ending at 0.12 s.');
+    expect(note).toContain('The app scales the selected file and flies 1.25 N·s.');
     expect(note).toContain('/simfiles/different/');
     expect(note).not.toContain('/simfiles/loaded/');
   });
@@ -68,7 +72,7 @@ describe('RockSim published-curve disclosure', () => {
     const result = await matchImportedMotor(ref(), { fetchSpec: bundledOnlyFetchSpec });
     expect(result.motor?.spec).toEqual(spec);
     expect(result.openNote).toContain('2.72 s from ignition to burnout');
-    expect(result.openNote).toContain('1.76 s (34.7 N·s)');
+    expect(result.openNote).toContain('a file with 34.7 N·s ending at 1.76 s');
     for (const id of ['5f4294d20002e90000000284', '5f4294d20002e9000000037d', '5f4294d20002e9000000041d']) {
       expect(result.openNote).toContain(`https://www.thrustcurve.org/simfiles/${id}/`);
     }

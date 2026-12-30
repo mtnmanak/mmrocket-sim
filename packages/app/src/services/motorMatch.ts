@@ -12,7 +12,7 @@ import type { MotorMeta } from './simReport.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { namedMotorManufacturer } from './motorManufacturer.js';
 import { delayPolicy, legacyRktDefaultDelay, listedDmsDelayOutsideRange, motorDelayFacts, policyDelayOptions } from './motorDelayPolicy.js';
-import { bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError, quarantinedCurveNote } from './thrustcurve.js';
+import { applyCatalogueCurveChoice, bundledDigestOwners, knownNoPublishedCurve, defaultDelay, fetchMotorSpec, motorCurveFiles, NoPublishedCurveError, quarantinedCurveNote } from './thrustcurve.js';
 import { looseDesignation, stripDelay } from './designationText.js';
 import { rocksimCurveNote } from './rocksimCurveNote.js';
 import { digestCurveNote, FLOWN_SAVED_CURVE } from './digestCurveNote.js';
@@ -128,6 +128,7 @@ export function refToExportMotor(ref: OrkMotorRef): OrkExportMotor {
       ? { manufacturer: ref.manufacturer } : {}),
     ...(ref.motorType ? { type: ref.motorType } : {}),
     ...(ref.digest ? { digest: ref.digest } : {}),
+    ...(ref.curveAsFiled ? { curveAsFiled: true as const } : {}),
     diameter: ref.diameter,
     length: ref.length,
     delay: ref.delay,
@@ -210,7 +211,7 @@ export const fetchSpecByDigest = (motor: MotorDbEntry, ejectionDelay: number, di
 function catalogueCurveNotes(ref: OrkMotorRef, row: MotorDbEntry, spec: MotorSpec, legacyRktDefaults?: boolean) {
   return Promise.all([
     rocksimCurveNote(ref, row, spec, undefined, legacyRktDefaults),
-    digestCurveNote(ref, row, undefined, motorCurveFiles(spec)),
+    digestCurveNote(ref, row, undefined, motorCurveFiles(spec), spec),
   ]);
 }
 
@@ -465,6 +466,7 @@ async function matchImportedMotorOnce(
         dbMatch = target;
         how = { motor: target, tier: how.tier, rivals: [], lengthAlternatives, reason: G80_EQUIVALENT };
       } else spec = await fetchSpec(dbMatch, matchedDelay, ref.digest);
+      if (ref.curveAsFiled) spec = applyCatalogueCurveChoice(spec, dbMatch.motorId, dbMatch.totImpulseNs, true, dbMatch.propWeightG);
       // The file's maker is written back beside the row's designation only when
       // it IS the row's maker (review of audit 2026-09-23): "Cesaroni Technology
       // Inc." beside AMW's "2245K1075-P" names no motor, and desktop OpenRocket

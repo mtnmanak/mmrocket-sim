@@ -9,7 +9,8 @@ import type { OrkImportResult, OrkExportFlightData, OrkMotorRef } from './orkFil
 import { ORK_PARTIAL_MOTOR_FLIGHT_NOTE } from './orkFile.js';
 import { boundedOrkRunId } from './orkSummaryRunId.js';
 import type { NoteType } from './noteTypes.js';
-import { delaysAtCurrentMounts, expectedDelayMountsOf, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, runMatchesSessionDesignKey, sameConditions, sameFlownDesign, type DesignMatchKey, type SimRun } from './simReport.js';
+import { delaysAtCurrentMounts, expectedDelayMountsOf, hasScaledCurveEvidence, motorDataKeyOf, motorDataKeysMatch, runCarriesNozzleStamp, runCarriesPhysicsRevision, runComparisonKeys, runMatchesModel, runMatchesSessionDesignKey, sameConditions, sameFlownDesign, type DesignMatchKey, type SimRun } from './simReport.js';
+import type { RepairedMotorSpec } from './thrustcurve.js';
 import { lookupTable } from './xmlUtil.js';
 import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, upgradedLastBurnoutDelay, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 export { summaryOf } from './storedRunIdentity.js';
@@ -408,6 +409,8 @@ function describedMotors(r: SimRun, input: FlightDataForExportInput, evidence: '
   if (paths && cfgMotors.some(([id]) => !paths.has(id))) return null;
   const keyedMotors: [string, MountMotor][] = paths ? cfgMotors.map(([id, motor]) => [paths.get(id)!, motor]) : cfgMotors;
   if (!Number.isFinite(delta) || saved.motorSetKey !== motorSetKeyOf(keyedMotors, delta)) return null;
+  const scaledMounts = cfgMotors.filter(([, motor]) => (motor.spec as RepairedMotorSpec).curveScale).map(([id]) => id);
+  if (!hasScaledCurveEvidence(saved.motorDataKey, r.motorDataKeys, scaledMounts)) return null;
   if (saved.motorDataKey !== undefined && saved.motorDataKey !== motorDataKeyOf(keyedMotors)) return null;
   if (!positioned && !motorDataKeysMatch(r.motorDataKeys,
     Object.fromEntries(cfgMotors.map(m => [m[0], motorDataKeyOf([m])])))) return null;

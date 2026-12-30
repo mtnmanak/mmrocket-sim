@@ -8,7 +8,7 @@ import { branchLandings } from './flightAdvisories.js';
 import { hasNoMotorsFiredAbort, knownUnlitIgnition } from './ignitionEvent.js';
 import type { MotorDbEntry } from './motorDb.js';
 import { noteField } from './noteField.js';
-import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
+import { fileImpulseNs, validCurveScale, type CurveScale, type RepairedMotorSpec } from './thrustcurve.js';
 import { isDesignFileMotor } from './exMotors.js';
 
 export interface FlownCurveReport {
@@ -18,6 +18,7 @@ export interface FlownCurveReport {
   catalogueImpulseNs: number | null;
   catalogueRatio: number | null;
   source: string;
+  curveScale?: CurveScale;
   missingPublishedExit?: true;
 }
 
@@ -29,6 +30,7 @@ export function validFlownCurveReport(raw: unknown): raw is FlownCurveReport {
     && typeof curve.impulseNs === 'number' && Number.isFinite(curve.impulseNs) && curve.impulseNs >= 0
     && ((curve.catalogueImpulseNs === null && curve.catalogueRatio === null)
       || (positive(curve.catalogueImpulseNs) && positive(curve.catalogueRatio)))
+    && (curve.curveScale === undefined || validCurveScale(curve.curveScale))
     && (curve.missingPublishedExit === undefined || curve.missingPublishedExit === true);
 }
 
@@ -103,6 +105,7 @@ export function flownCurveReports(
       catalogueImpulseNs: hasRatio ? catalogueNs! : null,
       catalogueRatio: hasRatio ? ratio : null,
       source: sourceLabel(spec, isEx),
+      ...(spec.curveScale ? { curveScale: spec.curveScale } : {}),
       ...(motorId && mountedNozzleExit(mm.meta, () => publishedExit?.(motorId)) === null ? { missingPublishedExit: true } : {}),
     };
   });

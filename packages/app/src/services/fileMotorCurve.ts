@@ -8,7 +8,7 @@ import { manufacturerMatches, MOTOR_DB } from './motorDb.js';
 import { baseDesignation, matchImportedMotor, MOTOR_LENGTH_TOLERANCE_MM, type MotorMatchResult } from './motorMatch.js';
 import { noteField, noteText } from './noteField.js';
 import type { OrkMotorRef } from './orkFile.js';
-import { fileImpulseNs, type RepairedMotorSpec } from './thrustcurve.js';
+import { fileImpulseNs, scaledCurveFlightNote, specFileThrusts, type RepairedMotorSpec } from './thrustcurve.js';
 import { XmlDoctypeRefused } from './xmlParse.js';
 import { decodeXml } from './xmlUtil.js';
 import { zipMembers } from './zipMember.js';
@@ -58,20 +58,22 @@ const figures = (ex: ExMotor, spec: MotorSpec, { totImpulseNs, burnTimeS } = exT
 const withinFileTolerance = (flown: number, file: number): boolean => Math.abs(flown - file) <= file * 0.01;
 
 function catalogueDifference(ref: OrkMotorRef, spec: MotorSpec, file: Figures, peakThrustN: number): string | undefined {
-  const samples = spec.times.map((time, i) => ({ time, thrust: spec.thrusts[i]! }));
+  const thrusts = specFileThrusts(spec);
+  const samples = spec.times.map((time, i) => ({ time, thrust: thrusts[i]! }));
   const describeDifference = (actual: number, expected: number, label: string, unit: string, tolerance = 0.01) => {
     // The last factor keeps a difference of exactly the tolerance silent despite rounding.
     return !(Math.abs(actual - expected) <= expected * tolerance * (1 + 1e-9))
-      ? `${label} (${Number(actual.toPrecision(4))} ${unit} in the app, ${Number(expected.toPrecision(4))} ${unit} in the file)`
+      ? `${label} (${Number(actual.toPrecision(4))} ${unit} in the catalogue file, ${Number(expected.toPrecision(4))} ${unit} in the design file)`
       : undefined;
   };
   const differences = [
     describeDifference(fileImpulseNs({ samples }), file[0], 'total impulse', 'N·s'),
     describeDifference(spec.times.at(-1) ?? 0, file[1], 'burn time', 's'),
-    describeDifference(spec.thrusts.reduce((peak, thrust) => Math.max(peak, thrust), 0), peakThrustN, 'peak thrust', 'N', 0.10),
+    describeDifference(thrusts.reduce((peak, thrust) => Math.max(peak, thrust), 0), peakThrustN, 'peak thrust', 'N', 0.10),
   ].filter(Boolean);
   return differences.length
-    ? `Motor “${noteField(ref.designation)}”: the app flies a curve with a different ${differences.length > 2 ? `${differences.slice(0, 2).join(', ')} and ${differences.slice(2).join()}` : differences.join(' and ')}.`
+    ? `Motor “${noteField(ref.designation)}”: the catalogue file differs from the design file in ${differences.length > 2 ? `${differences.slice(0, 2).join(', ')} and ${differences.slice(2).join()}` : differences.join(' and ')}.`
+      + scaledCurveFlightNote(spec)
     : undefined;
 }
 
