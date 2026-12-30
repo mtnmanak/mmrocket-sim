@@ -1,5 +1,5 @@
 {
-  "version": "0.289",
+  "version": "0.290",
   "released": "2026-12-30",
-  "note": "The flight-data bundle now says that the latitude of the launch site can still be calculated from it when the coordinates are left out."
+  "note": "About 130 small repairs from a review of the whole app: motor length and rail checks, opening and saving files, printing, updates."
 }

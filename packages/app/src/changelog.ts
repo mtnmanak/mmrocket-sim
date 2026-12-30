@@ -40,6 +40,34 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.290",
+    "date": "2026-12-30",
+    "title": "About 130 small repairs from the December audit",
+    "summary": [
+      "This release repairs about 130 small faults that a review of the whole app found. Most need an unusual design or an unusual order of steps.",
+      "Flight results change only in special cases: a motor from a file that you replaced by a longer one, a stage without parts below the motor, a downloaded thrust curve that an older version kept in place of the checked one. In 169 design files that we compared, the rocket, the motors and the launch settings open as before.",
+      "The estimate of how long a motor may be now sees tubes, closed shoulders and caps in front of the mount. The rail check now sees tube fins, launch lugs and the fins of pods.",
+      "If you fly a two-stage rocket with a weighed pad mass and changed the booster motor since, check the pad mass once.",
+      "Opening another file over unsaved work: Enter no longer discards the design."
+    ],
+    "items": [
+      "MOTORS AND WEIGHTS. If you replace an imported motor by one of the same name with another case size, the weighed pad mass of the whole set of motors is removed and the app asks you to weigh again; before, a change of the booster motor could leave the old weighing in use. Batch flies such a motor with its own nozzle exit, not with the one typed for the motor before it. A 76 mm motor is no longer offered for a 74 mm tube. Setting a smaller build allowance to match a weighed airframe now works in one step.",
+      "THRUST CURVES. When the built-in curve could not be read once, a curve downloaded in its place could stay in use for good. The app now goes back to the checked curve as soon as it can read it. A motor file from a design is compared with the catalogue in more figures: peak thrust and both masses as well.",
+      "IGNITION. A stage without any parts no longer counts as a lower stage, so the motor above it lights at launch. If you add a motor below it later, the app warns when the upper motor would then depend on an ejection charge that cannot light it, also when the propellant is not known.",
+      "LENGTH OF A MOTOR. The estimate and the warning now see an inner tube in front of the mount, a closed shoulder, and a cap. A part that the motor passes beside or through does not count. In 142 design files no length warning changed.",
+      "RAIL. The check for parts on the line of the rail now counts tube fins and launch lugs with their round shape, and fins and tube fins on pods. Between fins is not offered where a tube fin is in the way.",
+      "OPENING FILES. An .ork in which several wind settings contradict each other opens with the one that desktop OpenRocket uses. The length of the shroud lines in a RockSim file is kept when the file does not say how many there are. In a RASAero file the note no longer calls the stated launch weight measured, and no longer says who switched Modified Barrowman off. Fins with a span of zero or a negative tip get a caution in both formats.",
+      "SAVING FILES. A nozzle exit that you typed for a stage without a motor is kept for the other configurations. The stored flight of a second configuration is no longer left out when the file spells the maker of the motor in two ways. A flight stored in a file is labelled with the motor that the file names, not with a similar one from the catalogue.",
+      "PRINTING AND CUTTING. A shoulder without a wall thickness of its own prints at the wall of the part, as before, and the app now says so; the simulation counts no mass for it. Root fillets follow a notch in the fin. A ring is no longer cut from an engine block or coupler without a wall. A paper or DXF ring in a coupler takes the tubes that really cross it into account.",
+      "DRAWINGS. Zoom to fit includes parts that stand out of the body and leaves out hidden ones. The header of an exported drawing says when parts are hidden. If the browser gives the 3D picture less room than asked for, the app says so and does not save a cropped picture. If the graphics card drops the 3D view, a notice says so.",
+      "SCALING. The text about the landing speed after scaling now says what it assumes. A motor tube without a bore reads no bore in place of a negative size.",
+      "WEATHER AND PLACES. Coordinates such as 42.50 W71.10 are read with the letter in front of the second number. A pair that can be read in two ways is refused with a hint. A wind layer with missing hours is left out.",
+      "UPDATES AND OFFLINE USE. Ready offline appears only after the app has checked its stored copy. The button for an update no longer stays on Reload to finish the update after a first visit. An update waits when you start to work at the last moment.",
+      "DIALOGS. When you open another design over unsaved work, the first button is now the one that keeps your design. A material that you were editing stays in the box when it was renamed or deleted in another tab. The place search tells a screen reader what it found.",
+      "STEPS IN NUMBER BOXES. The arrows beside the weighed mass, the centre of gravity, the pad mass and the nozzle exit now start from the exact calculated value, not from the rounded one shown in grey."
+    ]
+  },
+  {
     "version": "0.289",
     "date": "2026-12-30",
     "title": "A shared flight-data bundle can still show the latitude",
