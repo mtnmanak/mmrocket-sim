@@ -100,9 +100,10 @@ it('shows the longitude row and import note on a LEM-IV-shaped open, then clears
   expect(notes).toContain('“K535” is at 26.380273, 80.126879 (east); 5 of its other simulations are at 28.1, -80.63 (west)');
   expect(notes).toContain('The file’s value was kept.');
   const row = () => [...host.querySelectorAll('.gust-estimate')]
-    .find((el) => el.textContent?.includes('this file’s other simulations'));
+    .find((el) => el.querySelector('button')?.textContent === 'Use -80.126879');
   expect(row()?.textContent).toContain('Longitude 80.126879° E');
   expect(row()?.textContent).toContain('80.63° W');
+  expect(row()?.textContent).toContain('5 other simulations in this file put the site');
   expect([...row()!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Use -80.126879', 'Keep east']);
   const longitude = () => labelledBox(host, 'Longitude')!.value;
   expect(longitude()).toBe('80.127'); // The field rounds its display to three decimals.

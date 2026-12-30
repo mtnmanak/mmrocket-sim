@@ -129,10 +129,15 @@ export function designSafetyInfo(built: Pick<BuiltDesign<BuildHandle>, 'info' | 
 /** A build, or why there is none. Never throws. */
 export type DesignBuild<R extends BuildHandle = OrkRocket> = BuiltDesign<R> | { error: string; errorFor?: (units: UnitSelection) => string };
 
+interface BuildOptions {
+  deferDisplay?: boolean;
+  purpose?: 'flight' | 'describe';
+}
+
 export function buildDesign<R extends BuildHandle>(
-  input: DesignBuildInput, handles: HandleFactory<R>, { deferDisplay = false } = {},
+  input: DesignBuildInput, handles: HandleFactory<R>, options: BuildOptions = {},
 ): DesignBuild<R> {
-  return buildWithRefusals(input, handles, new Map(), deferDisplay);
+  return buildWithRefusals(input, handles, new Map(), options);
 }
 
 const planarFinNames: Partial<Record<ComponentNode['type'], string>> = {
@@ -233,7 +238,8 @@ function hasKernelFinLift(
 }
 
 function buildWithRefusals<R extends BuildHandle>(
-  input: DesignBuildInput, handles: HandleFactory<R>, refused: ReadonlyMap<string, string>, deferDisplay: boolean,
+  input: DesignBuildInput, handles: HandleFactory<R>, refused: ReadonlyMap<string, string>,
+  { deferDisplay = false, purpose = 'flight' }: BuildOptions,
 ): DesignBuild<R> {
   const { tree, assigned, kbf, supersonic, measuredDryMassKg, primaryMountId, currentSetKey } = input;
   const oversized = oversizedFinProblems(tree);
@@ -283,7 +289,7 @@ function buildWithRefusals<R extends BuildHandle>(
       }
     }
     let info = rocket.staticInfo();
-    const massFailure = massPropertiesFailure(info, engine, rocket);
+    const massFailure = purpose === 'flight' && massPropertiesFailure(info, engine, rocket);
     if (massFailure) return { error: massFailure };
     // WEIGHED PAD MASS (2026-09-07; moved onto the motor's record 2026-09-08).
     // The catalogue motor weight leaves out the adapter, retainer and
@@ -339,10 +345,10 @@ function buildWithRefusals<R extends BuildHandle>(
           // Keep the assigned record for pad-mass provenance and refusal order.
           return buildWithRefusals(input, handles, new Map(refused).set(
             hardware.appliedTo, e instanceof Error ? e.message : String(e),
-          ), deferDisplay);
+          ), { deferDisplay, purpose });
         }
         info = rocket.staticInfo();
-        const shiftedMassFailure = massPropertiesFailure(info, engine, rocket);
+        const shiftedMassFailure = purpose === 'flight' && massPropertiesFailure(info, engine, rocket);
         if (shiftedMassFailure) return { error: shiftedMassFailure };
       }
     }

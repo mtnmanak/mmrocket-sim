@@ -29,8 +29,10 @@ export interface DelayMount {
   adviseFixed?: boolean;
   /** An eligible stored Auto selection superseded by a plugged-only policy. */
   legacyAuto?: true;
+  /** v0.290 checked the source stage's existence but did not check for a charge. */
+  autoBeforeChargeCheck?: true;
 }
-export interface MountDelayRecord extends Omit<DelayMount, 'delay' | 'entry' | 'adviseFixed' | 'legacyAuto'> {
+export interface MountDelayRecord extends Omit<DelayMount, 'delay' | 'entry' | 'adviseFixed' | 'legacyAuto' | 'autoBeforeChargeCheck'> {
   mountPath?: string;
   group?: number;
   motorId?: string;
@@ -71,8 +73,10 @@ export function mountedDelaySelection(mm: MountMotor, context?: MountDelayContex
   const constraint = entry && delayConstraint(entry);
   const pluggedAuto = mm.meta?.autoDelay === true && !!policy && fixedPluggedOnly(policy);
   const autoSelected = mm.meta?.autoDelay === true && !pluggedAuto;
-  const autoEligible = mm.meta?.autoDelay === true && !context?.missingCharge && !knownUnlitIgnition(context?.ignitionEvent ?? mm.ignition?.event,
+  const eligibleBeforeChargeCheck = mm.meta?.autoDelay === true && !knownUnlitIgnition(context?.ignitionEvent ?? mm.ignition?.event,
     context !== undefined && !hasIgnitionSourceStage(context.tree, context.mountId));
+  const autoEligible = eligibleBeforeChargeCheck && !context?.missingCharge;
+  const autoBeforeChargeCheck = autoSelected && eligibleBeforeChargeCheck && !autoEligible;
   const auto = autoSelected && autoEligible;
   const selected = mm.spec?.ejectionDelay ?? Infinity;
   // A motor sold only plugged has no charge, also while the stage below cannot light it.
@@ -81,7 +85,7 @@ export function mountedDelaySelection(mm: MountMotor, context?: MountDelayContex
   const delay = pluggedAuto || unlitPlugged ? Infinity
     : auto && constraint?.kind === 'adjustable' && Number.isFinite(selected)
       ? recommendedMotorDelay(selected, constraint) : selected;
-  return { entry, policy, constraint, legacyAuto: pluggedAuto && autoEligible, autoSelected, auto, delay };
+  return { entry, policy, constraint, legacyAuto: pluggedAuto && autoEligible, autoSelected, auto, delay, autoBeforeChargeCheck };
 }
 
 /** Build one ignition-source context for the complete loadout. */
@@ -102,7 +106,8 @@ export function delayMountsOf(assigned: readonly (readonly [string, MountMotor])
   tree?: RocketTree, adviseFixed?: ReadonlySet<string>, overrideEntries?: ReadonlyMap<string, DelayPolicyMotor>): DelayMount[] {
   const contextOf = mountDelayContexts(tree, assigned);
   return assigned.map(([id, mm]) => {
-    const { entry, policy, constraint, legacyAuto, auto, delay } = mountedDelaySelection(mm, contextOf(id, mm), overrideEntries?.get(id));
+    const { entry, policy, constraint, legacyAuto, auto, delay, autoBeforeChargeCheck } =
+      mountedDelaySelection(mm, contextOf(id, mm), overrideEntries?.get(id));
     return {
       mountId: id, mountName: Object.hasOwn(names, id) ? names[id]! : id,
       motorIdentity: mm.meta.motorId ?? motorIdentity(mm.meta, mm.spec.designation),
@@ -112,6 +117,7 @@ export function delayMountsOf(assigned: readonly (readonly [string, MountMotor])
       ...(constraint ? { constraint } : {}),
       ...(policy && policy.kind !== 'unknown' ? { entry } : {}),
       ...(legacyAuto ? { legacyAuto: true } : {}),
+      ...(autoBeforeChargeCheck ? { autoBeforeChargeCheck: true } : {}),
       ...(adviseFixed?.has(id) ? { adviseFixed: true } : {}),
     };
   });
@@ -204,12 +210,13 @@ export function validDelayResolution(value: unknown): value is DelayResolution {
 
 /** Compare policy by mount after the caller has checked the run's motor provenance. */
 export function resolutionMatchesPolicy(r: unknown, mounts: readonly DelayMount[],
-  { allowLegacyAuto = false }: { allowLegacyAuto?: boolean } = {}): r is DelayResolution {
+  { allowLegacyAuto = false, ignoreMissingCharge = false }: { allowLegacyAuto?: boolean; ignoreMissingCharge?: boolean } = {}): r is DelayResolution {
   const policy = policyVersionFor(mounts);
   if (!validDelayResolution(r) || r.mounts.length !== mounts.length) return false;
   const recorded = new Map(r.mounts.map(m => [m.mountId, m]));
   return mounts.every((m) => {
     const flown = recorded.get(m.mountId);
+    const mode = ignoreMissingCharge && m.autoBeforeChargeCheck ? 'auto' : m.mode;
     if (flown?.mode === 'auto') {
       // An unconstrained v1 target uses the same rounding as v3 even if
       // another mount now has a checked policy and advances the vector version.
@@ -219,10 +226,10 @@ export function resolutionMatchesPolicy(r: unknown, mounts: readonly DelayMount[
       const retainedAuto = allowLegacyAuto && m.legacyAuto === true
         && (flown.exception === 'plugged-on-charge'
           || (m.entry !== undefined && delayOptions(m.entry)[0] === Infinity));
-      return (m.mode === 'auto' || retainedAuto)
+      return (mode === 'auto' || retainedAuto)
         && sameVersion && stableJson(flown.constraint) === stableJson(m.constraint);
     }
-    return flown?.mode === m.mode && readDelay(flown.flownDelay) === m.delay;
+    return flown?.mode === mode && readDelay(flown.flownDelay) === m.delay;
   });
 }
 
@@ -347,7 +354,9 @@ export async function solveAutoDelays(input: {
   const advisory = input.mounts.filter((m) => m.adviseFixed && m.mode !== 'auto');
   const policy = policyVersionFor(input.mounts);
   let vector = new Map(input.mounts.map((m) => [m.mountId, m.delay]));
-  const fixed = (): MountDelayRecord[] => input.mounts.map(({ delay, entry, adviseFixed: _advice, legacyAuto: _legacyAuto, ...m }) => {
+  const fixed = (): MountDelayRecord[] => input.mounts.map(({
+    delay, entry, adviseFixed: _advice, legacyAuto: _legacyAuto, autoBeforeChargeCheck: _oldAuto, ...m
+  }) => {
     const motorPolicy = entry ? delayPolicy(entry) : undefined;
     const pluggedOnly = !!motorPolicy && fixedPluggedOnly(motorPolicy);
     const custom = m.mode !== 'auto' && isCustomMotorDelay(motorPolicy, m.constraint, delay);

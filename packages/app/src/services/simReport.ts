@@ -1514,7 +1514,13 @@ function runMatchesDelayPolicy(run: SimRun, cur: DesignMatchKey): boolean | null
     || r.mounts.length !== cur.delayMounts.length) return null;
   const recordedIds = new Set(r.mounts.map(m => m.mountId));
   if (!cur.delayMounts.every(m => recordedIds.has(m.mountId))) return null;
-  return resolutionMatchesPolicy(r, cur.delayMounts);
+  const version = /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(run.appVersion ?? '');
+  if (version) {
+    const ignoreMissingCharge = Number(version[1]) === 0 && Number(version[2]) <= 290;
+    return resolutionMatchesPolicy(r, cur.delayMounts, { ignoreMissingCharge });
+  }
+  return resolutionMatchesPolicy(r, cur.delayMounts)
+    || resolutionMatchesPolicy(r, cur.delayMounts, { ignoreMissingCharge: true });
 }
 
 /** Join saved delay evidence to a reopened tree only by its recorded mount paths. */

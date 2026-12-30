@@ -5079,7 +5079,9 @@ describe('lane C2 save and share fidelity', () => {
     await type(document.getElementById('scale-factor') as HTMLInputElement, '2');
     await act(async () => { button(document, 'Scale to 200').click(); });
     const snapshots = async () => {
+      const saves = vi.mocked(saveFile).mock.calls.length;
       await saveAs(host, 'Save .ork');
+      await waitFor(() => vi.mocked(saveFile).mock.calls.length > saves, 'scaled configuration .ork save');
       const r = importOrk(lastSaveXml());
       return r.configs.map(c => c.stageMassOverrides?.[r.tree.components[0]!.id!]);
     };

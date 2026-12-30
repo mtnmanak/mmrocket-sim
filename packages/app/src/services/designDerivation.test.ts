@@ -485,6 +485,22 @@ describe('provenanceKeyOf', () => {
     expect(runMatchesDesign(run, changed)).toBe(false);
   });
 
+  it('keeps the v0.290 Auto comparison for a mount that now flies at a provisional delay', () => {
+    const sustainer = testMotor(true, 5);
+    const assigned: [string, MountMotor][] = [['m-sus', sustainer], ['m-boo', testMotor(false, Infinity)]];
+    const key = provenanceKeyOf({
+      tree: TWO_STAGE, physicsKey: physicsKeyOf(TWO_STAGE.components), assigned, hardwareDeltaKg: 0,
+      launch: DEFAULT_CONDITIONS, aero: { aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false },
+    });
+    const legacy = { ...key, aeroModel: 'classic', rogersKbf: false, appVersion: '0.290',
+      physicsRevision: PHYSICS_REVISION, delayResolution: testResolution(assigned, [7, Infinity]) } as unknown as SimRun;
+    const modern = { ...legacy, appVersion: '0.291',
+      delayResolution: testResolution([['m-sus', testMotor(false, 5)], assigned[1]!], [5, Infinity]) };
+    expect(changedSinceRun(legacy, key)).toEqual([]);
+    expect(changedSinceRun(modern, key)).toEqual([]);
+    expect(changedSinceRun({ ...legacy, appVersion: modern.appVersion }, key)).toEqual(['the motor delay policy']);
+  });
+
   const withNozzle = (stageId: string): RocketTree => ({
     ...TWO_STAGE,
     components: TWO_STAGE.components.map((s) => (s.id === stageId ? { ...s, nozzleExitDiameter: 0.02 } : s)),

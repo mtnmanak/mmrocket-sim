@@ -1603,71 +1603,63 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
         setSaveMyPart(false);
         setPickerCloses((n) => n + 1);
       }} />}
-      {(linked || detachNote) && (
-        <>
-          {/* Tier (c): the row this part is linked to, with Detach — and the
-              marker for any figure that has no box of its own in this panel
-              (a coupler's outside diameter, a lug's material). */}
-          {linked && (
-            <div className="catalogue-line">
-              <span>
-                Catalogue: <strong>{rowName}</strong>
-                {catalogueIsCurrent && !catalogueFailed && !row && (match
-                  ? (match.customCollision
-                    ? ' — this part number has several definitions in My parts. Give them different part numbers to tell them apart.'
-                    : ' — this part number has several sizes or shapes. Check the actual part dimensions before using catalogue values.')
-                  : ' — not in this browser’s catalogue, so nothing here is compared with it')}
+      <div role="status" className={detachNote ? undefined : 'sr-only'}>
+        {detachNote && <p className="print-note">{detachNote}</p>}
+      </div>
+      {/* Tier (c): the catalogue link, Detach and figures with no box of their own. */}
+      <div className={linked ? 'catalogue-line' : 'sr-only'}>
+        {linked && <span>
+          Catalogue: <strong>{rowName}</strong>
+          {catalogueIsCurrent && !catalogueFailed && !row && (match
+            ? (match.customCollision
+              ? ' — this part number has several definitions in My parts. Give them different part numbers to tell them apart.'
+              : ' — this part number has several sizes or shapes. Check the actual part dimensions before using catalogue values.')
+            : ' — not in this browser’s catalogue, so nothing here is compared with it')}
+        </span>}
+        <span role="status">{linked && catalogueFailed && 'The parts catalogue could not be loaded, so nothing here is compared with it.'}
+          {linked && catalogueChunkFailed && ` ${CHUNK_LOAD_GUIDANCE}`}</span>
+        {linked && <>
+          {catalogueFailed && !catalogueChunkFailed && <button type="button" className="finish-all-btn" onClick={event => {
+            handoffFocusAfterCommit(event.currentTarget, () => setRead(null), () => document.getElementById(idFor('detach')));
+          }}>Retry</button>}
+          <button type="button" className="finish-all-btn" id={idFor('detach')} onClick={event => {
+            handoffFocusAfterCommit(event.currentTarget, detach, () => document.getElementById(idFor('name')));
+          }}
+            aria-label={`Detach from the catalogue: ${rowName}`}
+            title="Unlink this part from its catalogue row. Every value stays as it is; the part is no longer compared with the catalogue.">
+            Detach
+          </button>
+          {diffs.filter((d) => !placed.has(d.key)).map((d) => {
+            const radius = /Radius$/.test(d.key);
+            const asDia = radius && prefs.radiusMode === 'diameter';
+            const words = asDia ? d.words.replace(/radius/g, 'diameter') : d.words;
+            const fig = (v: unknown): string => {
+              if (typeof v !== 'number') return String(v);
+              if (d.key === 'density') {
+                return `${fmtFieldValue(siToUi('density', prefs.units.density, v), prefs.fieldPrecision)} ${prefs.units.density}`;
+              }
+              return /Radius$|^length$|Length$|^thickness$/.test(d.key) ? lengthFigure(asDia ? v * 2 : v) : fmtFieldValue(v, prefs.fieldPrecision);
+            };
+            const figure = fig(d.want);
+            const warning = d.key === 'outerRadius' && row?.kind === 'CenteringRing' && isBundledPreset(row)
+              ? ringDiameterWarning(row, prefs.units.length) : undefined;
+            return (
+              <span key={d.key} className="catalogue-diff-item">
+                {words}:{' '}
+                <CatalogueChip figure={figure} label={words} focusId={idFor('detach')}
+                  tip={catalogueTip(d, figure, d.have === undefined ? 'nothing stated' : fig(d.have))}
+                  onUse={() => {
+                    if (warning) {
+                      showPresetNote(node, warning);
+                      return;
+                    }
+                    onCommitPatch(limitCatalogue(d.patch));
+                  }} />
               </span>
-              <span role="status">{catalogueFailed && 'The parts catalogue could not be loaded, so nothing here is compared with it.'}
-                {catalogueChunkFailed && ` ${CHUNK_LOAD_GUIDANCE}`}</span>
-              {catalogueFailed && !catalogueChunkFailed && <button type="button" className="finish-all-btn" onClick={event => {
-                handoffFocusAfterCommit(event.currentTarget, () => setRead(null), () => document.getElementById(idFor('detach')));
-              }}>Retry</button>}
-              <button type="button" className="finish-all-btn" id={idFor('detach')} onClick={event => {
-                handoffFocusAfterCommit(event.currentTarget, detach, () => document.getElementById(idFor('name')));
-              }}
-                aria-label={`Detach from the catalogue: ${rowName}`}
-                title="Unlink this part from its catalogue row. Every value stays as it is; the part is no longer compared with the catalogue.">
-                Detach
-              </button>
-              {diffs.filter((d) => !placed.has(d.key)).map((d) => {
-                const radius = /Radius$/.test(d.key);
-                const asDia = radius && prefs.radiusMode === 'diameter';
-                const words = asDia ? d.words.replace(/radius/g, 'diameter') : d.words;
-                const fig = (v: unknown): string => {
-                  if (typeof v !== 'number') return String(v);
-                  if (d.key === 'density') {
-                    return `${fmtFieldValue(siToUi('density', prefs.units.density, v), prefs.fieldPrecision)} ${prefs.units.density}`;
-                  }
-                  return /Radius$|^length$|Length$|^thickness$/.test(d.key) ? lengthFigure(asDia ? v * 2 : v) : fmtFieldValue(v, prefs.fieldPrecision);
-                };
-                const figure = fig(d.want);
-                const warning = d.key === 'outerRadius' && row?.kind === 'CenteringRing' && isBundledPreset(row)
-                  ? ringDiameterWarning(row, prefs.units.length) : undefined;
-                return (
-                  <span key={d.key} className="catalogue-diff-item">
-                    {words}:{' '}
-                    <CatalogueChip figure={figure} label={words} focusId={idFor('detach')}
-                      tip={catalogueTip(d, figure, d.have === undefined ? 'nothing stated' : fig(d.have))}
-                      onUse={() => {
-                        if (warning) {
-                          showPresetNote(node, warning);
-                          return;
-                        }
-                        onCommitPatch(limitCatalogue(d.patch));
-                      }} />
-                  </span>
-                );
-              })}
-            </div>
-          )}
-          {/* Mounted while the part is linked, so Detach's sentence lands in a
-              live region that already exists (PresetPicker's note, for why). */}
-          <div role="status" className={detachNote ? undefined : 'sr-only'}>
-            {detachNote && <p className="print-note">{detachNote}</p>}
-          </div>
-        </>
-      )}
+            );
+          })}
+        </>}
+      </div>
       <div role="status">{savedPartNote && <Note as="p" tier={savedPartTier} className="hint">{savedPartNote}</Note>}</div>
         <Note as="p" tier={presetNote ? 'caution' : 'information'} className={presetNote ? 'print-note print-note-warn' : 'sr-only'} role="status">
           {presetNote}
