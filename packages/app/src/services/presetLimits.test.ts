@@ -71,13 +71,19 @@ describe('limitPatch — a preset patch brought inside the limits table', () => 
   it('every row the shipped catalogue offers picks inside the limits table', async () => {
     const presets = await loadPresets();
     const offenders: string[] = [];
+    // Rows that the pick refuses because their bore is not smaller than the outside. A regeneration that
+    // brings another one fails here.
+    const refused: string[] = [];
     for (const [type, kind] of Object.entries(KIND_FOR_TYPE) as [ComponentType, string][]) {
       for (const row of presets.filter((p) => p.kind === kind)) {
-        limitPatch({ id: 'n', type } as ComponentNode, presetPatch(type, row), offenders);
+        const notes: string[] = [];
+        limitPatch({ id: 'n', type } as ComponentNode, presetPatch(type, row, undefined, undefined, { notes }), offenders);
+        if (notes.some(n => n.includes('inside diameter is not smaller'))) refused.push(`${row.manufacturer} ${row.partNo}`);
       }
     }
     expect(presets.length).toBeGreaterThan(4000);
     expect(offenders, offenders.join('\n')).toEqual([]);
+    expect([...new Set(refused)].sort()).toEqual(['AeroTech CP-1.9', 'AeroTech CP-2.6', 'Quest CR2924, Q14022', 'SEMROC RA-55-70']);
   });
 
   it('hands back the same patch, and no note, when nothing is out of limits', () => {
