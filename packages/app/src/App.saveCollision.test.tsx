@@ -114,7 +114,7 @@ function button(host: ParentNode, text: string): HTMLButtonElement {
 const status = (host: HTMLElement) => host.querySelector('[aria-label="Design save status"]')?.textContent;
 const shownName = (host: HTMLElement) => host.querySelector('.vitals-item-name .vitals-value')?.textContent;
 
-async function openTab(host: HTMLElement, name: 'Design' | 'Motors & Configuration' | 'Results'): Promise<void> {
+async function openTab(host: HTMLElement, name: 'Design' | 'Fly' | 'Motors & Configuration' | 'Results'): Promise<void> {
   const b = [...host.querySelectorAll<HTMLButtonElement>('.workspace-tabs button')]
     .find((x) => x.textContent?.trim() === name);
   if (!b) throw new Error(`no tab "${name}"`);
@@ -495,21 +495,33 @@ it('S1d-b8 r3 preserves the new import notice when the old schematic is still en
   expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/disk full.*browser's downloads.*\.png/);
 }, 30000);
 
-it.each([false, true])('BL-5 reveals completed Results only if the user stayed at the handoff (scrolled: %s)', async scrolled => {
+it.each(['offscreen', 'below', 'covered', 'wheel', 'visible', 'clamped', 'already visible'])('BL-5 reveals the start of Results when needed (%s)', async scenario => {
+  if (scenario === 'covered') localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ tourOff: true, stickyWorkspaceBar: true }));
   const host = await mountApp();
   await waitFor(starterStored, 'starter motor');
   let scrollY = 0;
   vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrollY);
+  const results = () => host.querySelector('.results-column');
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.matches('.workspace-bar, .vitals-strip')) return new DOMRect(0, 0, 360, 40);
+    if (this !== results()) return new DOMRect();
+    const top = scenario === 'below' ? window.innerHeight + 10 : scenario === 'covered' ? 20
+      : scenario === 'visible' || scenario === 'already visible' && scrollY === 0 ? 100 : -150;
+    return new DOMRect(0, top, 360, 600);
+  });
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
   const flyBuiltDesign = simulateDesign.flyBuiltDesign;
   vi.spyOn(simulateDesign, 'flyBuiltDesign').mockImplementation((...args) => {
-    if (scrolled) scrollY = 100;
+    if (scenario === 'wheel') window.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }));
+    if (scenario === 'clamped' || scenario === 'already visible') scrollY = 100;
     return flyBuiltDesign(...args);
   });
+  if (scenario === 'already visible') await openTab(host, 'Results');
+  else await openTab(host, scenario === 'offscreen' ? 'Fly' : 'Motors & Configuration');
   await fly(host);
-  const results = host.querySelector('.results-column');
-  expect(results).toBe(document.activeElement);
-  expect(scroll.mock.contexts.includes(results)).toBe(!scrolled);
+  expect(results()).toBe(document.activeElement);
+  const calls = scroll.mock.calls.filter((_, index) => scroll.mock.contexts[index] === results());
+  expect(calls).toEqual(['offscreen', 'below', 'covered', 'clamped'].includes(scenario) ? [[{ block: 'start' }]] : []);
 }, 30000);
 
 it('BL-6 leaves the empty export status silent', async () => {
@@ -532,6 +544,36 @@ it('A1108:44 marks an incomplete copy dirty when it becomes the named file', asy
   await writtenTo('Incomplete.ork');
   expect(host.textContent).toContain('Incomplete.ork');
   expect(status(host)).toBe('Unsaved changes');
+}, 30000);
+
+it('A1108:44 keeps a newer complete download saved after an earlier incomplete write', async () => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  const exportOrk = orkFile.exportOrk;
+  let omit = true;
+  vi.spyOn(orkFile, 'exportOrk').mockImplementation(data => {
+    if (!data.onOmittedMotor || !omit) return exportOrk(data);
+    data.onOmittedMotor();
+    return exportOrk({ ...data, motors: {} });
+  });
+  const release = hold('Incomplete.ork');
+  pickNext('Incomplete.ork');
+  const firstPicker = (window as PickerWin).showSaveFilePicker as ReturnType<typeof vi.fn>;
+  await saveAs(host, 'Save .ork');
+  await waitFor(() => firstPicker.mock.calls.length === 1, 'the incomplete save picker');
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  omit = false;
+  (window as PickerWin).showSaveFilePicker = vi.fn(async () => { throw new Error('Chosen folder unavailable'); });
+  try {
+    await saveAs(host, 'Save .ork');
+    await waitFor(() => download.mock.calls.length === 1, 'the complete download');
+    expect(status(host)).toBe('No unsaved changes');
+  } finally {
+    await act(async () => release());
+  }
+  await writtenTo('Incomplete.ork');
+  expect(status(host)).toBe('No unsaved changes');
+  expect(await guarded(host)).toBe(false);
 }, 30000);
 
 it.each(['component export', 'share link'])('S2-b3/S2-b4 queues an earlier %s behind a save warning', async action => {

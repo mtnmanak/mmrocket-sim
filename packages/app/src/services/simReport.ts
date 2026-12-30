@@ -453,6 +453,15 @@ function formatStabilityValues(
 /** K16 (open-items.md): every opening-speed readout uses the comment's tiers. */
 export type DeploymentVerdict = boolean | 'caution' | null;
 
+/** The descent rate under the last group before landing. Co-deployed devices share that rate. */
+export function drogueDescentRate(deployments: readonly DeploymentReport[] = []): number | null | undefined {
+  for (let index = deployments.length - 1; index >= 0; index--) {
+    const device = deployments[index];
+    if (device && !device.isLanding) return device.descentRate;
+  }
+  return undefined;
+}
+
 export type RecoveryRole = 'drogue' | 'main' | 'unknown';
 export function deploymentRole(d: Pick<DeploymentReport, 'role' | 'isLanding'>): RecoveryRole {
   if (d.role === 'drogue' || d.role === 'main' || d.role === 'unknown') return d.role;

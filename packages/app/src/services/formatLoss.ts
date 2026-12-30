@@ -47,8 +47,8 @@ export interface FormatLossInput {
   storedNozzleTree?: RocketTree;
   /** The same computed component snapshot passed to the real RockSim save. */
   compInfo?: Record<string, RktPartInfo>;
-  /** The same loaded figures passed to the real RASAero save. */
-  cdx1Figures?: Cdx1LaunchFigures;
+  /** The figures passed to the real RASAero save. null means the build is unavailable. */
+  cdx1Figures?: Cdx1LaunchFigures | null;
   /** Active/detached layered tuples, supplied with the component-default tree. */
   overrides?: FlightOverrides;
   motors: Record<string, OrkExportMotor>;
@@ -174,6 +174,9 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       motors: input.motors, overrides: input.overrides, launch: input.launch, ...input.cdx1Figures,
       stageActiveness: active?.stageActiveness, notes: losses, units: input.units, dryRun: true, staging });
   } catch (e) { refused = e instanceof Error ? e.message : String(e); }
+  if (!refused && format === 'cdx1' && asStageNodes(input.tree).length > 1 && input.cdx1Figures === null) {
+    refused = 'The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.';
+  }
   // Remaining loss predicates must inspect the same effective settings as the writer.
   input = { ...input,
     motors: exportIgnitions(input.tree, input.motors, input.overrides ?? {})!,

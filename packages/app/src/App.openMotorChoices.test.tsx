@@ -411,7 +411,8 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
   expect(notice()).toContain(openedGuideNote);
 }, 30_000);
 
-it.each(['EX', 'empty'])('O10 applies the RockSim booster answer (%s) and keeps the plugged upper-stage advice', async answer => {
+it.each(['EX', 'empty', 'repick matched', 'repick unknown'])('O10/A1009:1 handles the RockSim booster answer (%s)', async answer => {
+  const unknown = answer === 'repick unknown';
   const boosterText = 'F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0';
   const booster = parseEng(boosterText)[0]!;
   const rival = { ...exToDbEntry(booster), motorId: 'rkt-auto-booster', manufacturerAbbrev: 'AeroTech', delays: '' };
@@ -427,8 +428,8 @@ it.each(['EX', 'empty'])('O10 applies the RockSim booster answer (%s) and keeps 
   const xml = `<RockSimDocument><DesignInformation><RocketDesign><Name>Staging choice</Name><StageCount>2</StageCount>
     <Stage3Parts>${body(3, 'Upper')}</Stage3Parts><Stage2Parts>${body(2, 'Booster')}</Stage2Parts><Stage1Parts/>
     <SimulationResultsList><SimulationResults>
-      <Stage3Engines><EngineSet><EngineCode>G51</EngineCode><EngineMfg>AeroTech</EngineMfg>
-        <MountSerialNo>3</MountSerialNo><EjectionDelay>-2</EjectionDelay><IgnitionDelay>1.1</IgnitionDelay></EngineSet></Stage3Engines>
+      <Stage3Engines><EngineSet><EngineCode>${unknown ? 'Unlisted G51' : 'G51'}</EngineCode><EngineMfg>AeroTech</EngineMfg>
+        <MountSerialNo>3</MountSerialNo><EjectionDelay>${answer.startsWith('repick') ? '3' : '-2'}</EjectionDelay><IgnitionDelay>1.1</IgnitionDelay></EngineSet></Stage3Engines>
       <Stage2Engines><EngineSet><EngineCode>F67</EngineCode><EngineMfg>Enerjet</EngineMfg>
         <MountSerialNo>2</MountSerialNo><EjectionDelay>-1</EjectionDelay><IgnitionDelay>0</IgnitionDelay></EngineSet></Stage2Engines>
     </SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`;
@@ -448,12 +449,15 @@ it.each(['EX', 'empty'])('O10 applies the RockSim booster answer (%s) and keeps 
       return resolveFlightState(tree, savedConfigs ?? [], activeConfigId ?? null, detachedOverrides ?? {}, mountMotors ?? {})
         .mountMotors[upperId]?.ignition;
     };
-    expect(stored().mountMotors?.[upperId]?.ignition).toEqual({ event: 'burnout', delay: 1.1 });
-    expect(effectiveIgnition()).toEqual({ event: 'burnout', delay: 1.1 });
-    expect(notice()).toContain('set to Auto (optimal)');
-    expect(notice()).toContain('after that stage\'s burnout');
-    expect(notice()).toContain('Motor G51: plugged');
-    expect(notice()).toMatch(/launch conditions keep the settings you had/i);
+    if (!unknown) expect(stored().mountMotors?.[upperId]?.ignition).toEqual({ event: 'burnout', delay: 1.1 });
+    else expect(stored().unmatchedRefs?.[upperId]?.designation).toContain('Unlisted G51');
+    if (!answer.startsWith('repick')) {
+      expect(effectiveIgnition()).toEqual({ event: 'burnout', delay: 1.1 });
+      expect(notice()).toContain('set to Auto (optimal)');
+      expect(notice()).toContain('after that stage\'s burnout');
+      expect(notice()).toContain('Motor G51: plugged');
+      expect(notice()).toMatch(/launch conditions keep the settings you had/i);
+    }
 
     if (answer === 'empty') {
       const empty = [...dialog()!.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
@@ -478,6 +482,26 @@ it.each(['EX', 'empty'])('O10 applies the RockSim booster answer (%s) and keeps 
     await waitFor(() => !dialog());
     act(() => { flush(); });
     await waitFor(() => Object.values(stored().mountMotors ?? {}).some(m => m.meta.exMotorId === booster.motorId));
+    if (answer.startsWith('repick')) {
+      const picker = vi.spyOn(motorPicker, 'MotorPicker');
+      try {
+        await act(async () => button('Motors & Configuration').click());
+        const props = picker.mock.calls.map(([p]) => p).find(p => p.primaryControlId === `cfg-mount-${upperId}-motor`)!;
+        const picked = testMotor(false, 5);
+        await act(async () => props.onSelect(picked.label, picked.spec, picked.meta));
+        flush();
+        expect(stored().mountMotors?.[upperId]?.label).toBe(picked.label);
+        for (const redo of [false, true]) {
+          await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: redo })));
+          flush();
+          expect(stored().mountMotors?.[upperId]?.label).toBe(picked.label);
+          expect(stored().unmatchedRefs?.[upperId]).toBeUndefined();
+          expect(effectiveIgnition()).toEqual({ event: redo ? 'ejectioncharge' : 'burnout', delay: 1.1 });
+          expect(host.querySelector('.design-save-status')?.textContent).toBe('Unsaved changes');
+        }
+      } finally { picker.mockRestore(); }
+      return;
+    }
     expect(stored().mountMotors?.[upperId]?.ignition).toEqual({ event: 'ejectioncharge', delay: 1.1 });
     expect(notice()).toContain('this takes 6 s');
     expect(notice()).not.toContain('set to Auto (optimal)');

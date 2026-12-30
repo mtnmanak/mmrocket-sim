@@ -5,7 +5,7 @@ import { isDesignFileMotor, legacyExLibraryMatch, type ExLibraryEntry } from './
 import type { RepairedMotorSpec } from './thrustcurve.js';
 import { delayOptions } from './motorDelayPolicy.js';
 import { refToExportMotor } from './motorMatch.js';
-import { mountedDelaySelection, type MountDelayContext } from './autoDelaySolver.js';
+import { mountDelayContexts, mountedDelaySelection, type MountDelayContext } from './autoDelaySolver.js';
 import { displayNamedMotorManufacturer } from './motorManufacturer.js';
 import { manufacturerMatches, sameExManufacturer, sameMotorManufacturer } from './motorDb.js';
 import type { OrkExportMotor, OrkMotorRef } from './orkFile.js';
@@ -97,9 +97,10 @@ export function orkMotorDelay(
   const { autoSelected, auto, legacyAuto, delay } = mountedDelaySelection(mm, context);
   const flown = auto || legacyAuto ? flownS : undefined;
   // Until Auto has flown, write a sold-plugged motor without a charge, also while its ignition is off (Never).
-  const provisional = (auto || autoSelected) && listed?.length && listed.every(d => !Number.isFinite(d)) ? Infinity : delay;
+  const provisional = !context?.missingCharge && (auto || autoSelected) && listed?.length && listed.every(d => !Number.isFinite(d)) ? Infinity : delay;
   // Keep the user's Auto selection if this mount can be enabled again.
-  return { delay: flown ?? provisional, auto: autoSelected || flown !== undefined, fromFlight: flown !== undefined };
+  return { delay: flown ?? provisional, auto: autoSelected || flown !== undefined, fromFlight: flown !== undefined,
+    unlit: autoSelected && !auto };
 }
 
 /**
@@ -141,7 +142,7 @@ export function toOrkMotor(
   // <type> uses desktop Motor.Type names. Retain a compatible file value
   // when its identity matches; omit it when neither source knows the type.
   const listed = exFields?.exDelays ? delayOptions({ delays: exFields.exDelays }) : undefined;
-  const { delay, auto, fromFlight } = orkMotorDelay(mm, flownS, context, listed);
+  const { delay, auto, fromFlight, unlit } = orkMotorDelay(mm, flownS, context, listed);
   const loadedType = ex ? undefined : mm.meta?.type === 'SU' ? 'single'
     : mm.meta?.type === 'reload' ? 'reload'
     : mm.meta?.type === 'hybrid' ? 'hybrid'
@@ -171,7 +172,7 @@ export function toOrkMotor(
     length: mm.spec?.length ?? 0,
     delay,
     ...(auto ? { autoDelay: true as const } : {}),
-    ...(auto ? { autoDelayFrom: fromFlight ? 'flown' as const : 'provisional' as const } : {}),
+    ...(auto ? { autoDelayFrom: fromFlight ? 'flown' : unlit ? 'unlit' : 'provisional' } : {}),
     ignitionEvent: mm.ignition?.event,
     ignitionDelay: mm.ignition?.delay,
     // The weighed pad mass rides out with the motor it was weighed with; the
@@ -295,10 +296,10 @@ export function orkMotorSet(input: OrkMotorSetInput): Record<string, OrkExportMo
     }
   };
   if (first === 'refs') addRefs();
-  for (const [id, mm] of Object.entries(records)) {
-    if (!mountIds.has(id)) continue;
-    const ignitionEvent = own(input.ignitions, id)?.event;
-    motors[id] = toOrkMotor(mm, flownDelay(flown, configKey, id), lookupExLibrary, false, { tree, mountId: id, ignitionEvent });
+  const assigned = Object.entries(records).filter(([id]) => mountIds.has(id));
+  const contextOf = mountDelayContexts(tree, assigned, input.ignitions ? { ignitions: input.ignitions } : undefined);
+  for (const [id, mm] of assigned) {
+    motors[id] = toOrkMotor(mm, flownDelay(flown, configKey, id), lookupExLibrary, false, contextOf(id, mm));
   }
   if (first !== 'refs') addRefs();
   const kept = padMassOnPrimaryOnly(motors, tree);

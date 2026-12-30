@@ -1115,11 +1115,6 @@ export function clusterCountPatch(node: ComponentNode, cluster: string, presets:
   return countMassPatch(node, { cluster }, presets);
 }
 
-/** A file can supply a lug count even though lugs have no count field in the editor. */
-export function instanceCountPatch(node: ComponentNode, instanceCount: number, presets: readonly Preset[] | null): Partial<ComponentNode> {
-  return countMassPatch(node, { instanceCount }, presets);
-}
-
 function countMassPatch(node: ComponentNode, patch: Partial<ComponentNode>, presets: readonly Preset[] | null): Partial<ComponentNode> {
   const held = numOpt(node, 'overrideMass');
   const from = componentMassCopies(node), to = componentMassCopies({ ...node, ...patch });

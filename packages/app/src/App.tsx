@@ -29,7 +29,7 @@ import { prepareOrkExport, exportMotorsMap as assembleExportMotors,
 import { OpenMotorDialog } from './components/OpenMotorDialog.js';
 import { applyOpenMotorChoices, collectOpenMotorIdentities, commitOpenMotorChoices, refreshOpenMotorFileIds, type OpenMotorIdentity, type OpenMotorState } from './services/openMotorChoices.js';
 import { activeFlightOverrides, holdsOverrides, overrideFor, resolveFlightState, resetOverride, setOverride, sparsify,
-  workingSettingsOwnOverrides, isWorkingSettings, inactiveStageNames, stageActivenessWith } from './services/flightState.js';
+  workingSettingsOwnOverrides, isWorkingSettings, inactiveStageNames, stageActivenessWith, useOverrideEverywhere as applyOverrideEverywhere } from './services/flightState.js';
 import type { ComponentFlightTuple } from './services/flightOverrideText.js';
 import { deploymentTuple } from './services/foreignConfigLayers.js';
 import type { DeploymentTuple, FlightOverrides, FlightTree, IgnitionTuple, SeparationTuple } from './model/design.js';
@@ -191,7 +191,7 @@ import { useVersionCheck } from './services/versionCheck.js';
 import { applyUpdate, SAVE_BEFORE_RELOAD, setIsUntouched, setReloadHold, settleReloadHold, useSwUpdate } from './services/swUpdate.js';
 import { pageActivity } from './services/pageActivity.js';
 import { DebugLogDownload } from './components/DebugLogDownload.js';
-import { knownUnlitIgnition } from './services/ignitionEvent.js';
+import { knownIgnitionEvent, knownUnlitIgnition } from './services/ignitionEvent.js';
 import { sessionDebugLog } from './services/sessionDebugLog.js';
 import { offlineStatusText, useOfflineStatus } from './services/offlineStatus.js';
 import { hasIgnitionSourceStage,
@@ -378,11 +378,14 @@ type FileNote = HeldNote & {
   motorAnswer?: { revision: object; provisional: ImportNote[]; confirmed: ImportNote[] };
 };
 
-/** A pick that corrected a stated launch weight, and the mounts it changed. The history entries hold the motors of both sides. */
+/** A motor answer can replace the answered records and recalculate ignition on other mounts. */
+type MotorAnswerMountChanges = { mountIds: string[]; ignitionIds: string[] };
+
+/** The history entries hold the motor records on both sides of these edits. */
 type MotorHistoryRevision = {
   correction?: { previous: MotorHistoryRevision; mountIds: string[]; configId: string | null };
-  answer?: { previous: MotorHistoryRevision; configId: string | null; mountIds: string[];
-    configs: Map<string, { mountIds: string[]; nozzleIds: string[] }> };
+  answer?: MotorAnswerMountChanges & { previous: MotorHistoryRevision; configId: string | null;
+    configs: Map<string, MotorAnswerMountChanges & { nozzleIds: string[] }> };
   curve?: { previous: MotorHistoryRevision; mountId: string; configId: string | null;
     motorId: string; fileThrusts: number[]; asFiled: boolean };
 };
@@ -390,6 +393,48 @@ type MotorHistoryRevision = {
 function changedMotorEntries<T>(before: Record<string, T> = {}, after: Record<string, T> = {}): string[] {
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter(id => ownEntry(before, id) !== ownEntry(after, id));
+}
+
+function recordedIgnition(motor?: MountMotor, ref?: OrkMotorRef) {
+  return motor?.ignition ?? { event: ref?.ignitionEvent, delay: ref?.ignitionDelay };
+}
+
+function changedAnswerMounts(
+  beforeMotors: Record<string, MountMotor>, afterMotors: Record<string, MountMotor>,
+  beforeRefs: Record<string, OrkMotorRef> | undefined, afterRefs: Record<string, OrkMotorRef> | undefined,
+  answered: ReadonlySet<string> | undefined,
+): MotorAnswerMountChanges {
+  const changed = new Set([...changedMotorEntries(beforeMotors, afterMotors), ...changedMotorEntries(beforeRefs, afterRefs)]);
+  const mountIds: string[] = [];
+  const ignitionIds: string[] = [];
+  for (const id of changed) {
+    if (answered?.has(id)) {
+      mountIds.push(id);
+    } else {
+      const before = recordedIgnition(ownEntry(beforeMotors, id), ownEntry(beforeRefs, id));
+      const after = recordedIgnition(ownEntry(afterMotors, id), ownEntry(afterRefs, id));
+      if (before.event !== after.event || before.delay !== after.delay) ignitionIds.push(id);
+    }
+  }
+  return { mountIds, ignitionIds };
+}
+
+function restoreAnswerMounts(
+  motors: Record<string, MountMotor>, refs: Record<string, OrkMotorRef>,
+  savedMotors: Record<string, MountMotor>, savedRefs: Record<string, OrkMotorRef>,
+  { mountIds, ignitionIds }: MotorAnswerMountChanges,
+) {
+  const restoredMotors = restoreMotorEntries(motors, savedMotors, mountIds);
+  const restoredRefs = restoreMotorEntries(refs, savedRefs, mountIds);
+  for (const id of ignitionIds) {
+    const ignition = recordedIgnition(ownEntry(savedMotors, id), ownEntry(savedRefs, id));
+    const motor = ownEntry(restoredMotors, id);
+    const ref = ownEntry(restoredRefs, id);
+    const event = knownIgnitionEvent(ignition.event);
+    if (motor && event !== null) restoredMotors[id] = { ...motor, ignition: { event, delay: ignition.delay ?? 0 } };
+    if (ref) restoredRefs[id] = { ...ref, ignitionEvent: ignition.event, ignitionDelay: ignition.delay };
+  }
+  return { motors: restoredMotors, refs: restoredRefs };
 }
 
 function restoreMotorEntries<T>(current: Record<string, T>, saved: Record<string, T>, ids: readonly string[]): Record<string, T> {
@@ -661,7 +706,7 @@ export function App() {
         const correction = undoCorrection ?? redoCorrection;
         const answer = currentRevision.answer?.previous === motorRevision ? currentRevision.answer
           : motorRevision.answer?.previous === currentRevision ? motorRevision.answer : undefined;
-        const mountIds = correction?.mountIds ?? answer?.mountIds ?? [];
+        const mountIds = correction?.mountIds ?? [];
         // Unloading every motor is a boundary, as for the detached settings: past it, the tree alone comes back.
         const acrossUnload = !!(correction || answer) && detachedEpoch !== detachedHistoryEpoch.current;
         motorAnswerRevision.current = motorRevision;
@@ -684,15 +729,20 @@ export function App() {
         const detachedOwner = answer && activeConfigId === null && answer.configId !== null && !savedConfigs.some(c => c.id === answer.configId);
         const workingConfig = answer && !detachedOwner && answer.configId !== activeConfigId
           ? motorState.savedConfigs.find(c => c.id === activeConfigId) : undefined;
-        const workingIds = answer && !detachedOwner && answer.configId !== activeConfigId
-          ? answer.configs.get(activeConfigId ?? '')?.mountIds ?? [] : mountIds;
-        if (!acrossUnload && (!answer || workingIds.length)) {
-          restoringMotors.current = correction || answer
-            ? restoreMotorEntries(mountMotorsRef.current, workingConfig?.motors ?? motorState.mountMotors, workingIds) : motorState.mountMotors;
-          setMountMotors(restoringMotors.current);
-          setUnmatchedRefs(correction || answer
-            ? restoreMotorEntries(unmatchedRefsRef.current, workingConfig ? workingConfig.unmatchedRefs ?? {} : motorState.unmatchedRefs, workingIds)
-            : motorState.unmatchedRefs);
+        const workingChanges = answer && !detachedOwner && answer.configId !== activeConfigId
+          ? answer.configs.get(activeConfigId ?? '') : answer;
+        if (!acrossUnload && (!answer || workingChanges?.mountIds.length || workingChanges?.ignitionIds.length)) {
+          const savedMotors = workingConfig?.motors ?? motorState.mountMotors;
+          const savedRefs = workingConfig ? workingConfig.unmatchedRefs ?? {} : motorState.unmatchedRefs;
+          const restored = workingChanges
+            ? restoreAnswerMounts(mountMotorsRef.current, unmatchedRefsRef.current, savedMotors, savedRefs, workingChanges)
+            : correction ? {
+              motors: restoreMotorEntries(mountMotorsRef.current, savedMotors, mountIds),
+              refs: restoreMotorEntries(unmatchedRefsRef.current, savedRefs, mountIds),
+            } : { motors: savedMotors, refs: savedRefs };
+          restoringMotors.current = restored.motors;
+          setMountMotors(restored.motors);
+          setUnmatchedRefs(restored.refs);
         }
         // Configuration names and deletions are not tree-history edits; keep
         // them when crossing a motor answer (audit 2026-10-11, S2-1).
@@ -702,8 +752,7 @@ export function App() {
           if (answer) {
             const changes = answer.configs.get(c.id);
             if (!changes) return c;
-            const motors = restoreMotorEntries(c.motors, old.motors, changes.mountIds);
-            const refs = restoreMotorEntries(c.unmatchedRefs ?? {}, old.unmatchedRefs ?? {}, changes.mountIds);
+            const { motors, refs } = restoreAnswerMounts(c.motors, c.unmatchedRefs ?? {}, old.motors, old.unmatchedRefs ?? {}, changes);
             const nozzles = restoreMotorEntries(c.nozzles ?? {}, old.nozzles ?? {}, changes.nozzleIds);
             const unmatched = Object.values(refs).map(ref => ref.designation);
             return { ...c, motors, unmatchedRefs: unmatched.length || old.unmatchedRefs ? refs : undefined,
@@ -3191,11 +3240,24 @@ export function App() {
     // Flying hands off to the Results workspace — land the user there, focus
     // included: on the Results <main>, before the flight blocks the thread,
     // because the button just pressed is gone or disabled (see resultsMainRef).
+    const visibleTop = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--workspace-bar-h')) || 0;
+    const previousResults = resultsMainRef.current?.getBoundingClientRect();
+    const resultsWereVisible = previousResults !== undefined
+      && previousResults.bottom > visibleTop() && previousResults.top < window.innerHeight;
+    // Results can shrink and clamp the scroll position without any input from the user.
+    const scrollInput = new AbortController();
+    let userMoved = false;
+    const noteScrollInput = () => { userMoved = true; };
+    const inputOptions = { capture: true, passive: true, signal: scrollInput.signal };
+    for (const event of ['wheel', 'touchmove', 'pointerdown']) window.addEventListener(event, noteScrollInput, inputOptions);
+    window.addEventListener('keydown', event => {
+      if ([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) noteScrollInput();
+    }, inputOptions);
     setTab('results');
     void afterPaint().then(async () => {
       const resultsMain = resultsMainRef.current;
       resultsMain?.focus({ preventScroll: true });
-      const scrollAtHandoff = window.scrollY;
+      let resultsLanded = false;
       try {
         // THE LAUNCH — services/simulateDesign.ts's flyBuiltDesign (2026-10-01):
         // the flight (flightRunner.flyLaunch: the probe, the Auto upgrade, the
@@ -3279,12 +3341,7 @@ export function App() {
         // the history table come back to these charts.
         setResult({ runId: run.id, value: res });
         setLastRun(run);
-        void afterPaint().then(() => {
-          if (resultsMain?.isConnected && document.activeElement === resultsMain && stillFlown()
-            && request === bandRequest.current.id && window.scrollY === scrollAtHandoff) {
-            resultsMain.scrollIntoView({ block: 'start' });
-          }
-        });
+        resultsLanded = true;
         setInspectedSummary(null);
         setLastSimCost({ ms: execMs, ...(launch.timeStepS != null ? { timeStepS: launch.timeStepS } : {}) });
         // A flight is work even though it does not touch the design, and the
@@ -3375,6 +3432,15 @@ export function App() {
       } finally {
         releaseFlightBuild();
         setSimulating(false);
+        if (!resultsLanded || resultsWereVisible) scrollInput.abort();
+        else void afterPaint().then(() => {
+          scrollInput.abort();
+          if (!userMoved && resultsMain?.isConnected && document.activeElement === resultsMain
+            && stillFlown() && request === bandRequest.current.id) {
+            const { top } = resultsMain.getBoundingClientRect();
+            if (top < visibleTop() || top >= window.innerHeight) resultsMain.scrollIntoView({ block: 'start' });
+          }
+        });
       }
     });
   };
@@ -4041,8 +4107,8 @@ export function App() {
         const namesCurrentFile = saveId > appliedSave.current
           || (out.kind === 'saved' && out.destination && out.destination === appliedSaveDestination.current);
         if (omittedMotor) {
-          // An opened design can have a clean mark before any destination is tracked.
-          if (namesCurrentFile || overwritesSavedOrk || !appliedOrkSaveDestination.current) {
+          // An opened design and a complete download can both have a clean mark without a destination.
+          if (overwritesSavedOrk || (saveId > appliedOrkSave.current && (namesCurrentFile || !appliedOrkSaveDestination.current))) {
             if (namesCurrentFile) {
               appliedOrkSave.current = Math.max(appliedOrkSave.current, saveId);
               appliedOrkSaveDestination.current = null;
@@ -4116,7 +4182,7 @@ export function App() {
           ? cdx1StageFigures(exportTree, Object.fromEntries(assigned.filter(([id]) => !refusedMountIds.includes(id))
             .map(([id, mm]) => [id, flownSpec(id, mm.spec, built.hardware)])), built.info)
           : undefined,
-      } : undefined,
+      } : format === 'cdx1' ? null : undefined,
     };
   };
   const lossyExportFailed = (format: LossyFormat, e: unknown, generation: number, saveId: number) =>
@@ -4169,7 +4235,7 @@ export function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on lossInput's inputs, not its per-render identity
   }, [replacing, designFile, designSnapshot, unmatchedRefs, flownForAutosave, flightDataNow,
     prefs.units.altitude, prefs.units.length, prefs.units.pressure, built, catalogue, exLibraryRevision, fileMachAlt, cdx1NamesStatus]);
-  const replaceLoss = replacementLossNote(designFile, replaceReport);
+  const replaceLoss = [replaceReport?.refused, replacementLossNote(designFile, replaceReport)].filter(Boolean).join(' ') || null;
 
   const saveLossy = async (format: LossyFormat, accepted?: FormatLossReport) => {
     const releaseSave = holdFileSave();
@@ -4205,9 +4271,6 @@ export function App() {
       requireCurrentExportInput(generation, current.snapshot, current.unmatchedRefs);
       data = current.lossInput(format, { refresh, forSave: true });
       report = checkFormatLossSafely(format, data);
-      if (!report.refused && format === 'cdx1' && stages(data.tree).length > 1 && !data.cdx1Figures) {
-        report.refused = 'The app could not calculate the stage weights and CGs. Fix the design before saving .CDX1.';
-      }
     } catch (e) {
       // The input is the writer's own (the motor set): what cannot be
       // assembled cannot be written, so report it as a failed write would.
@@ -4756,15 +4819,17 @@ export function App() {
   };
   const adoptComponentOverrideEverywhere = (node: ComponentNode) => {
     const id = node.id!;
-    const recovery = node.type === 'parachute' || node.type === 'streamer';
-    const tuple = recovery ? overrideFor(activeOverrides.deployments, id) : overrideFor(activeOverrides.separations, id);
+    const family = node.type === 'parachute' || node.type === 'streamer' ? 'deployments' : 'separations';
+    const tuple = overrideFor<ComponentFlightTuple>(activeOverrides[family], id);
     if (!tuple) return;
-    // Clear every owner, including detached choices, in the SAME history step (FC-5).
-    commitFlightLayers({ tree: updateNode(tree, id, { ...tuple }),
-      configs: savedConfigs.map(c => recovery ? { ...c, deployments: resetOverride(c.deployments, id) }
-        : { ...c, separations: resetOverride(c.separations, id) }),
-      detached: recovery ? { ...detachedOverrides, deployments: resetOverride(detachedOverrides.deployments, id) }
-        : { ...detachedOverrides, separations: resetOverride(detachedOverrides.separations, id) },
+    // Clear every owner, including detached choices, in the same history step (FC-5).
+    const { defaultTuple, overrideMaps } = applyOverrideEverywhere<ComponentFlightTuple, Partial<ComponentFlightTuple>>(
+      id, tuple, [...savedConfigs.map(config => config[family]), detachedOverrides[family]],
+    );
+    commitFlightLayers({
+      tree: updateNode(tree, id, { ...defaultTuple }),
+      configs: savedConfigs.map((config, index) => ({ ...config, [family]: overrideMaps[index] })),
+      detached: { ...detachedOverrides, [family]: overrideMaps[savedConfigs.length] },
     });
   };
 
@@ -5998,7 +6063,7 @@ export function App() {
         </Note>
         <Note tier={earlierSaveNote?.tier ?? 'information'}
           role="status" className={`earlier-save-note ${earlierSaveNote ? 'file-note' : 'sr-only'}`}>
-          {earlierSaveNote && <>{earlierSaveNote.stopped ? '' : 'An earlier export finished: '}{earlierSaveNote.text}
+          {earlierSaveNote && <>{earlierSaveNote.stopped ? '' : earlierSaveNote.tier === 'danger' ? 'An earlier export failed: ' : 'An earlier export finished: '}{earlierSaveNote.text}
           {' '}<button className="file-btn" onClick={event => {
             if (earlierSaveNotes.length === 1) handoffHeaderFocus(event.currentTarget, fileMenuButton.current);
             setEarlierSaveNotes(previous => previous.slice(1));
@@ -6219,21 +6284,23 @@ export function App() {
             const spent = reconcileAllIncludedMotors(chosenTree, attachedSet(next.mountMotors), statedWeightText);
             const fitNotes: ImportNote[] = motorFitWarnings(spent.tree, Object.entries(next.mountMotors), prefs.units)
               .map(w => ({ kind: 'I12.motor-fit', tier: 'caution', text: w.message }));
-            const changedMounts = (beforeMotors: typeof mountMotors, afterMotors: typeof mountMotors,
-              beforeRefs?: typeof unmatchedRefs, afterRefs?: typeof unmatchedRefs) => [...new Set([
-              ...changedMotorEntries(beforeMotors, afterMotors), ...changedMotorEntries(beforeRefs, afterRefs),
-            ])];
-            const configs = new Map<string, { mountIds: string[]; nozzleIds: string[] }>();
+            const answered = new Map<string | null, Set<string>>();
+            for (const { locations } of identities) for (const { configId, mountId } of locations) {
+              let mounts = answered.get(configId);
+              if (!mounts) answered.set(configId, mounts = new Set());
+              mounts.add(mountId);
+            }
+            const configs = new Map<string, MotorAnswerMountChanges & { nozzleIds: string[] }>();
             for (const config of next.savedConfigs) {
               const before = savedConfigs.find(row => row.id === config.id);
               if (!before) continue;
-              const mountIds = changedMounts(before.motors, config.motors, before.unmatchedRefs, config.unmatchedRefs);
+              const changes = changedAnswerMounts(before.motors, config.motors, before.unmatchedRefs, config.unmatchedRefs, answered.get(config.id));
               const nozzleIds = changedMotorEntries(before.nozzles, config.nozzles);
-              if (mountIds.length || nozzleIds.length) configs.set(config.id, { mountIds, nozzleIds });
+              if (changes.mountIds.length || changes.ignitionIds.length || nozzleIds.length) configs.set(config.id, { ...changes, nozzleIds });
             }
             const answerRevision: MotorHistoryRevision = { answer: {
               previous: motorAnswerRevision.current, configId: activeConfigId, configs,
-              mountIds: changedMounts(mountMotors, next.mountMotors, unmatchedRefs, next.unmatchedRefs),
+              ...changedAnswerMounts(mountMotors, next.mountMotors, unmatchedRefs, next.unmatchedRefs, answered.get(activeConfigId)),
             } };
             commitOpenMotorChoices(next, {
               commitStep: () => {
@@ -6835,7 +6902,7 @@ export function App() {
               <DragPanel rocket={built.rocket} supersonicModel={effectiveSupersonic || aeroMode === 'hybrid'} hybridModel={aeroMode === 'hybrid'}
                 effectiveKbf={effectiveKbf}
                 multiStage={nozzleStages(flownTree).length > 1}
-                multipleMotors={installedAssigned.reduce((count, [id]) => count + mountMotorCount(flownTree, id), 0) > 1}
+                multipleMotors={assignedCopies > 1}
                 aeroLabel={currentModelLabel({ aeroMode, effectiveKbf, autoSupersonic })}
                 designName={tree.name} fileMachAlt={fileMachAlt} unresolvedLoadout={unresolvedLoadout}
                 open={dragOpen} onOpenChange={setDragOpen} />
@@ -7404,7 +7471,7 @@ export function App() {
 
           <ConfigOverview configs={stabilityRangeInput.configs}
             configurationLoading={configurationLoading}
-            activeConfigId={activeConfigId} tree={tree} onApply={applyConfig}
+            activeConfigId={activeConfigId} tree={tree} onApply={applyConfig} refusedMountIds={refusedMountIds}
             onShowPart={(id, family) => setConfigPartTarget({ id, family })} />
         </main>
         )}
@@ -7510,7 +7577,7 @@ export function App() {
                     realFlights: realFlightStore.getSnapshot().records.filter(flight => flight.runId === reportRun.id),
                   });
                 } catch (e) {
-                  saveReceipt(generation, saveId, `Flight-data bundle could not be prepared: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'information');
+                  saveReceipt(generation, saveId, `Flight-data bundle could not be prepared: ${noteText(e instanceof Error ? e.message : String(e))}`, 'error', 'danger');
                 } finally {
                   preparingBundles.current.delete(request);
                 }

@@ -59,6 +59,20 @@ function mountEditable(initial: ComponentNode) {
 const subsBoxes = (): HTMLInputElement[] =>
   [...host.querySelectorAll('.override-subs input[type=checkbox]')] as HTMLInputElement[];
 
+it.each([
+  { outerRadius: 0, bodyRadius: 0.02, cd: 0.2, covered: false, warns: true },
+  { outerRadius: 0, bodyRadius: 0.02, cd: 0, covered: false, warns: false },
+  { outerRadius: 0, bodyRadius: 0.02, cd: 0.2, covered: true, warns: false },
+  { outerRadius: undefined, bodyRadius: 0, cd: 0.2, covered: false, warns: true },
+])('S13a-11-1 reports drag only from an effective Cd override on zero-radius tubes ($outerRadius, $bodyRadius, $cd, $covered)',
+  ({ outerRadius, bodyRadius, cd, covered, warns }) => {
+    const node: ComponentNode = { id: 'tube-fins', type: 'tubefinset', outerRadius, overrideCD: cd, length: 0.08 };
+    const tree = treeOf({ ...stage(covered ? { overrideCD: 0.4, overrideSubcomponentsCD: true } : {}),
+      children: [{ id: 'body', type: 'bodytube', outerRadius: bodyRadius, length: 0.4, children: [node] }] });
+    act(() => root.render(<PrefsProvider><PropertyPanel tree={tree} node={node} onPatch={() => {}} /></PrefsProvider>));
+    expect(host.textContent?.includes('The Cd override still applies once per tube at zero diameter')).toBe(warns);
+  });
+
 it('J6 says an internal-part Cd override does not affect flight', () => {
   mount({ id: 'inner', type: 'innertube', overrideCD: 1 });
   expect(host.textContent).toContain('does not affect flight');

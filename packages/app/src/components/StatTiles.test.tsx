@@ -73,7 +73,8 @@ const GOOD = {
   launchStaticMarginCal: 1.3, launchStaticMarginPct: 3.5,
   altitudeAtDeployment: 331, velocityAtDeployment: 4.2,
   deployments: [
-    deployment({}),
+    deployment({ device: 'Streamer', time: 6.8, descentRate: 30 }),
+    deployment({ time: 20 }),
     deployment({ device: 'Main', time: 90, isLanding: true, descentRate: 3.4, groundSpeed: 5.1 }),
   ],
   landingRate: 3.4, safeLandingRate: true,

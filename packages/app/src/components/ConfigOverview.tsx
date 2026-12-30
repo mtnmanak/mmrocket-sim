@@ -1,4 +1,5 @@
 import { mountNamesOf } from '../services/designDerivation.js';
+import { installedMounts } from '../services/flightRunner.js';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentNode } from '@online-openrocket/engine';
 import { savedConfigLabel, type FlightTree, type IgnitionTuple, type SavedConfig } from '../model/design.js';
@@ -29,14 +30,14 @@ export function configurationParts(tree: FlightTree): Part[] {
 }
 
 function partValue(part: Part, config: Pick<SavedConfig, 'motors' | 'deployments' | 'separations' | 'ignitions' | 'unmatchedRefs'>,
-  tree: FlightTree, unit: string) {
+  tree: FlightTree, unit: string, sources: ReturnType<typeof installedMounts>, refusedMountIds?: readonly string[]) {
   const { node, family } = part;
   const id = node.id!;
   if (family === 'ignition') {
     const motor = overrideFor(config.motors, id);
     const ignition = overrideFor(config.ignitions, id);
     const describe = (tuple: IgnitionTuple) => {
-      const reason = unlitOverrideReason(tree, id, tuple, Object.entries(config.motors), config);
+      const reason = unlitOverrideReason(tree, id, tuple, sources, config);
       return reason && reason !== 'never' ? `Does ${unlitIgnitionText(reason)}` : describeFlownIgnition(tuple);
     };
     if (!motor) {
@@ -47,8 +48,9 @@ function partValue(part: Part, config: Pick<SavedConfig, 'motors' | 'deployments
         override: !!ignition,
       };
     }
-    return { text: `${motor.label} · ${describe(ignition ?? overrideFor(tree.ignitionDefaults, id) ?? motor.ignition)}`,
-      override: !!ignition };
+    const status = refusedMountIds?.includes(id) ? 'omitted from build'
+      : describe(ignition ?? overrideFor(tree.ignitionDefaults, id) ?? motor.ignition);
+    return { text: `${motor.label} · ${status}`, override: !!ignition };
   }
   const tuple = family === 'recovery' ? overrideFor(config.deployments, id) : overrideFor(config.separations, id);
   const effectiveNode = { ...node, ...tuple };
@@ -59,6 +61,7 @@ function partValue(part: Part, config: Pick<SavedConfig, 'motors' | 'deployments
 type ConfigOverviewProps = {
   configs: SavedConfig[]; activeConfigId: string | null; tree: FlightTree;
   configurationLoading?: boolean;
+  refusedMountIds?: readonly string[];
   onApply: (config: SavedConfig) => void;
   onShowPart: (id: string, family: Part['family']) => void;
 };
@@ -74,7 +77,7 @@ export function ConfigOverview(props: ConfigOverviewProps) {
   </details>;
 }
 
-function ConfigOverviewTable({ configs, activeConfigId, tree, onApply, onShowPart, configurationLoading = false }: ConfigOverviewProps) {
+function ConfigOverviewTable({ configs, activeConfigId, tree, onApply, onShowPart, refusedMountIds, configurationLoading = false }: ConfigOverviewProps) {
   const { prefs } = usePrefs();
   const mountNames = useMemo(() => mountNamesOf(motorMounts(tree)), [tree]);
   const partName = (part: Part) => part.family === 'ignition' ? mountNames[part.node.id!] ?? 'a removed mount' : nameOr(part.node, DISPLAY_NAME[part.node.type]);
@@ -120,6 +123,8 @@ function ConfigOverviewTable({ configs, activeConfigId, tree, onApply, onShowPar
             // name is not a button, and a cell goes to that part's row (review
             // of b9-int, finding 2). The choosers never re-apply it either.
             const active = config.id === activeConfigId;
+            const refused = active ? refusedMountIds : undefined;
+            const sources = installedMounts(Object.entries(config.motors), refused);
             const number = configs.indexOf(config) + 1;
             return <tr key={config.id} aria-current={active ? 'true' : undefined}>
               <th scope="row" tabIndex={active ? -1 : undefined} ref={active ? activeHeading : undefined}>{active ? <span>{label}</span>
@@ -130,7 +135,7 @@ function ConfigOverviewTable({ configs, activeConfigId, tree, onApply, onShowPar
                 {active && <span className="config-active-tag"> — active</span>}
               </th>
               {shownParts.map(part => {
-                const value = partValue(part, config, tree, prefs.units.altitude);
+                const value = partValue(part, config, tree, prefs.units.altitude, sources, refused);
                 const what = `${partName(part)}: ${value.text}${value.override ? ' — override' : ''}`;
                 return <td key={part.node.id}><button className="file-btn" onClick={() => {
                   if (!active && configurationLoading) return;

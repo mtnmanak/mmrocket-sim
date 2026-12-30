@@ -117,9 +117,9 @@ export function workingSettingsOwnOverrides(
  * Supply this family's maps from ALL configurations plus the detached set.
  * Commit the returned default and maps together as one history step (FC-4/5).
  */
-export function useOverrideEverywhere<T extends FlightTuple>(
-  id: string, tuple: T, overrideMaps: readonly OverrideMap<T>[],
-): { defaultTuple: T; overrideMaps: Record<string, T>[] } {
+export function useOverrideEverywhere<T extends FlightTuple, Entry extends Partial<T>>(
+  id: string, tuple: T, overrideMaps: readonly OverrideMap<Entry>[],
+): { defaultTuple: T; overrideMaps: Record<string, Entry>[] } {
   return { defaultTuple: { ...tuple }, overrideMaps: overrideMaps.map(map => resetOverride(map, id)) };
 }
 

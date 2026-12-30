@@ -7,7 +7,7 @@ import { restoredWarnings, storedWarnings } from './storedWarnings.js';
 import { csvCell } from './csvUtil.js';
 import { BAROMETRIC_ALTITUDE_LABEL } from './barometricAltitude.js';
 import { validFlownCurveReport } from './flownCurves.js';
-import { commentAcksAlign, deploymentSpeedBasisLabel, deploymentVerdict, openingVerdict, descentVerdict, formatRunStability, hasPositionKeys, incompleteFlightWarning, missedDeploymentWithUnavailableSpeed, normalizeRunCommentTypes, reachedApogeeAt, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
+import { commentAcksAlign, deploymentSpeedBasisLabel, deploymentVerdict, openingVerdict, descentVerdict, drogueDescentRate, formatRunStability, hasPositionKeys, incompleteFlightWarning, missedDeploymentWithUnavailableSpeed, normalizeRunCommentTypes, reachedApogeeAt, reconcileRunStability, runSafetyLimitsText, runStabilityState, runStoppedEarly, withoutUnavailableSafetyComments, type SimRun } from './simReport.js';
 import { flownMaxFlightTimeS, MAX_FLIGHT_TIME_S_RANGE } from './launchConditions.js';
 import { isAeroModel, validHybridBand } from './aeroProvenance.js';
 import { batchRodExitSpeedLabel, railNeeded, railNeededResultCell, railNeededHeader } from './railNeeded.js';
@@ -847,10 +847,7 @@ function buildColumns(u: UnitSelection | undefined, railThreshold: number | unde
     })
     .join('; ');
   }],
-  [`Drogue descent rate (${sym('velocity', 'm/s')})`, (r) => {
-    const drogue = (r.deployments ?? []).find((d) => !d.isLanding);
-    return cv('velocity', drogue?.descentRate ?? null);
-  }],
+  [`Drogue descent rate (${sym('velocity', 'm/s')})`, (r) => cv('velocity', drogueDescentRate(r.deployments) ?? null)],
   [`Landing rate (${sym('velocity', 'm/s')})`, (r) => cv('velocity', r.landingRate ?? (r.importedSummary ? null : r.groundHitVelocity))],
   ['Landing rate OK', (r) => checkFlag(r, 'maxLandingRate', r.safeLandingRate ?? null)],
   [`Landing distance (${sym('distance', 'm')})`, (r) => cv('distance', r.landingDistanceM ?? null, 1)],

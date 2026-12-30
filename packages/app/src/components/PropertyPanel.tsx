@@ -2370,8 +2370,8 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
         const tab = tabFit;
         if (!tab) return null;
         if ('reason' in tab) return <>
-          <button className="file-btn" style={{ marginTop: 6 }} disabled>Fit fin tab</button>
-          <p className="field-hint">{tab.reason}</p>
+          <button className="file-btn" style={{ marginTop: 6 }} disabled aria-describedby={`${uid}-fin-tab-refusal`}>Fit fin tab</button>
+          <p id={`${uid}-fin-tab-refusal`} className="field-hint">{tab.reason}</p>
         </>;
         return (
           <button
@@ -2474,7 +2474,8 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
           Overrides (blank = calculated)
           {node.type === 'stage' ? ' — whole stage' : ''}
         </h3>
-        {node.type === 'tubefinset' && numOpt(node, 'outerRadius') === 0 && numOpt(node, 'overrideCD') !== undefined && (
+        {node.type === 'tubefinset' && tubeFinDefaultRadius === 0 && (numOpt(node, 'overrideCD') ?? 0) > 0
+          && !suppressingAncestor(tree, node.id!, 'overrideSubcomponentsCD', 'overrideCD') && (
           <Note as="p" tier="caution">The Cd override still applies once per tube at zero diameter. Clear it to remove this drag.</Note>
         )}
         {statedLaunch && (
