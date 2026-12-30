@@ -180,3 +180,8 @@ it('S3a-8: shroud copy distinguishes a measured body curve from the fallback', (
   expect(stats()).toContain('at every Mach');
   expect(stats()).not.toContain('scales with the body');
 }, 60000);
+
+it.each(['protuberance', 'fairing'])('shows the reference-area division in the %s drag readout', type => {
+  mount(onBody({ type }));
+  expect(stats()).toMatch(/÷ [\d.]+ [^=]+ rocket reference area = \+/);
+});

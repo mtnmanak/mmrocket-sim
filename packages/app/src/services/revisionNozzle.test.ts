@@ -18,6 +18,7 @@ const mount: ComponentNode = { type: 'innertube', motorMount: true };
 
 it.each([
   ['a published throat', 0.004, true], ['no published throat', null, false], ['an exit as wide as the throat', 0.01, false],
+  ['an exit just wider than the throat', 0.0099, true], ['an exit about one and a half throats wide', 0.0067, true],
 ] as const)('row 203 marks saved flights as changed only where the correction fades: %s', (_, throatM, marked) => {
   const throat = () => throatM;
   const t = tree({ ...mount, id: 'm' });

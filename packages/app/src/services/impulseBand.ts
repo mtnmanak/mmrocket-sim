@@ -50,7 +50,8 @@ export function flyImpulseBand(input: {
         const result = reflyRun(rocket, { tree, assigned, hardware, primaryMountId, delayS: flight.flownDelayS,
           delayResolution: flight.delayResolution, motorIdentityVerified: true,
           simOptions: kernelSimOptions(launch, { aeroMode: run.aeroModel, effectiveKbf: fly.kbf }), fly, restore: fly });
-        return reachedApogee(result) && Number.isFinite(result.summary.maxAltitude)
+        return result.events.some(event => event.type === 'GROUND_HIT')
+          && reachedApogee(result) && Number.isFinite(result.summary.maxAltitude)
           ? result.summary.maxAltitude : null;
       } catch {
         return null;

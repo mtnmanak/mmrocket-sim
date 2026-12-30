@@ -13,7 +13,7 @@ import { LIGHT_PALETTE, lineStyle, slotOf } from '../chartTheme.js';
 import { directionDash, flightChartCatalogs } from '../flightChartModel.js';
 import { strFromU8, unzipSync } from 'fflate';
 import { flightXlsx } from '../services/flightXlsx.js';
-import * as fileName from '../services/fileName.js';
+import * as saveFile from '../services/saveFile.js';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -599,7 +599,8 @@ describe('flight comparisons wiring', () => {
     const fullFlight = structuredClone(flight);
     fullFlight.series['Cdf'] = [0.01, 0.02, 0.03, 0.02, 0.01];
     fullFlight.branches![0]!.series = fullFlight.series;
-    const full = vi.fn(async () => fullFlight); const download = vi.spyOn(fileName, 'downloadBlob').mockImplementation(async () => {});
+    const full = vi.fn(async () => fullFlight);
+    const download = vi.spyOn(saveFile, 'downloadBlobWithOutcome').mockImplementation(async (_blob, name) => ({ kind: 'downloaded', name }));
     render(flight, full); select('Comparison chart', 'phase'); select('Flight branch', '1'); wheel(overlay());
     await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Flight data (.csv)'))!.click());
     expect(full).toHaveBeenCalledOnce(); const blob = download.mock.calls[0]![0] as Blob; const csv = await blob.text();
@@ -643,7 +644,10 @@ it('pages comparison samples without truncating the recording', () => {
   const details = host.querySelector('details')!;
   act(() => { details.open = true; details.dispatchEvent(new Event('toggle')); });
   expect(host.querySelectorAll('tbody tr')).toHaveLength(100);
+  const pageStatus = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent === 'Samples 1-100 of 205');
+  expect(pageStatus).toBeDefined();
   act(() => button('Next samples').click());
+  expect(pageStatus?.textContent).toBe('Samples 101-200 of 205');
   expect(host.querySelector('tbody td')!.textContent).toBe('100');
   act(() => button('Next samples').click());
   expect(host.querySelectorAll('tbody tr')).toHaveLength(5);
@@ -658,6 +662,11 @@ it('renders constant-altitude samples as separate points and retains their times
   expect(overlay().series).toHaveLength(2);
   expect(overlay().series.slice(1).every((s) => s.points?.show === true)).toBe(true);
   expect(overlay().data).toEqual([[0, 0, 0, 0, 0], [0, 11, 22, 13, 4]]);
+  const image = host.querySelector('.comparison-panel canvas[role="img"]')!;
+  const summary = image.getAttribute('aria-label')!;
+  expect(summary).toContain('5 portions');
+  expect(summary).toContain('highest 22');
+  expect(summary.match(/Point portion/g)).toHaveLength(1);
   const plot = overlay();
   const value = plot.series[1]!.value as (u: uPlot, v: number, si: number, idx: number) => string;
   expect(Array.from(plot.data[1]!).map((v, i) => value(plot as unknown as uPlot, v!, 1, i)))

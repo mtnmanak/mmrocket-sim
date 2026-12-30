@@ -170,7 +170,7 @@ export function finTemplateSvg(
   const dim = (mm: number) => mm !== 0 && Math.abs(mm) < 1 ? fmtSig(mm, 3, 1) : mm.toFixed(1);
   const title = `${rocketName} — ${name}`;
   const quantity = `(cut ${count})`;
-  const cutNote = finTabCutNote(node, tab, 'mm');
+  const cutNote = finTabCutNote(node, tab, 'mm', ctx.tabMaxDepth);
   const details = [
     `root ${dim(rootLenM * 1000)} mm · height ${dim(maxY)} mm`
     + `${thickness !== null ? ` · thickness ${dim(thickness)} mm` : ''}`

@@ -78,7 +78,14 @@ export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection
   if (mixed) return mixed;
   const value = column.value(run);
   if (typeof value !== 'number' || !Number.isFinite(value)) return '';
-  if (column.id === 'maxQAlpha') return fmtSi('pressure', units.pressure, siToUi('angle', units.angle, value));
+  if (column.id === 'maxQAlpha') {
+    const load = siToUi('angle', units.angle, value);
+    const display = siToUi('pressure', units.pressure, load);
+    // At this scale the three-decimal ladder can keep at most one significant digit.
+    return display !== 0 && Math.abs(display) < 0.01
+      ? String(Number(display.toPrecision(4)))
+      : fmtSi('pressure', units.pressure, load);
+  }
   const text = column.quantity ? fmtSi(column.quantity, units[column.quantity], value)
     : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : roundedUnitless(value);
   if (column.id === 'maxAltitude' && mainFlightStoppedClimbing(run)) return `${text} (highest recorded, stopped before apogee)`;

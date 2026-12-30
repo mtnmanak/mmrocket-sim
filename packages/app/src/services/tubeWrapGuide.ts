@@ -77,7 +77,7 @@ export function tubeWrapGeometry(tree: RocketTree, tube: ComponentNode, lengthUn
     const slot = tab
       ? { start: start + tab.x0, end: start + tab.x1, width: thickness } : null;
     const cutNote = isFin && !cant && tube['filled'] !== true
-      ? finTabCutNote(child, tab, lengthUnit) : undefined;
+      ? finTabCutNote(child, tab && { x0: tab.x0, x1: tab.x1 }, lengthUnit) : undefined;
     if (cutNote) {
       const group = cuts.get(cutNote);
       if (group) group.count++;

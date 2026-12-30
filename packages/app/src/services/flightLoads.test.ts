@@ -4,7 +4,8 @@ import { strFromU8, unzipSync } from 'fflate';
 import { flightLoads, loadSeries, withLoadSeries } from './flightLoads.js';
 import { flightDataCsv } from './flightDataCsv.js';
 import { flightXlsx } from './flightXlsx.js';
-import { runsToTable } from './simStore.js';
+import { runsToCsv, runsToTable } from './simStore.js';
+import { tableToXlsx } from './xlsx.js';
 import type { SimRun } from './simReport.js';
 import { INITIAL_UNITS } from '../prefs/units.js';
 import { seriesCatalog } from '../flightChartModel.js';
@@ -16,6 +17,23 @@ const series = (): FlightSeries => ({
   mach: [0, 0.5, 1, 0.5, 3, 4], aoa: [0, 0.2, 0.01, 0.8, 1, 1],
   'ρ': [1.2, 1.2, 1, 1, 1, 1], Vs: [340, 320, 300, 280, 270, 260],
   acceleration: [], mass: [], thrust: [], drag: [], stability: [], cpLocation: [], cgLocation: [],
+});
+
+it('S1d-12 exports finite q·α in bar·deg in the correct CSV and XLSX cells', () => {
+  const units = { ...INITIAL_UNITS, pressure: 'bar' };
+  const runs = [{ when: 0, loads: flightLoads(result()) } as SimRun];
+  const csv = runsToCsv(runs, units).split('\n').map(line => line.split(','));
+  const name = 'Max q·α (bar·deg)';
+  const index = csv[0]!.indexOf(name);
+  expect(index).toBeGreaterThan(0);
+  const expected = 0.0784 * 180 / Math.PI;
+  expect(Number(csv[1]![index])).toBeCloseTo(expected, 5);
+  const { headers, rows } = runsToTable(runs, units);
+  const sheet = strFromU8(unzipSync(tableToXlsx(headers, rows))['xl/worksheets/sheet1.xml']!);
+  const headerCell = sheet.match(/<c r="([A-Z]+)1"[^>]*><is><t[^>]*>Max q·α \(bar·deg\)<\/t><\/is><\/c>/);
+  expect(headerCell?.[1]).toBeDefined();
+  const value = sheet.match(new RegExp(`<c r="${headerCell![1]}2"[^>]*><v>([^<]+)</v></c>`));
+  expect(Number(value?.[1])).toBeCloseTo(expected, 5);
 });
 const result = (): FlightResult => ({ series: series(), events: [
   { type: 'BURNOUT', time: 1.5 }, { type: 'APOGEE', time: 4 },

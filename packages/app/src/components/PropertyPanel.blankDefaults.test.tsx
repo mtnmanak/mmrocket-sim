@@ -129,6 +129,28 @@ describe('PropertyPanel — a blank that flies one known value', () => {
     expect(host.textContent).not.toContain('Entered 900 µm');
   });
 
+  it('retires the roughness clamp receipt when the bore shrinks below the stored roughness limit', () => {
+    const part = { ...makeNode('launchlug'), outerRadius: 0.004, thickness: 0.001 } as ComponentNode;
+    show(part);
+    const field = inputStarting('Custom roughness');
+    act(() => {
+      field.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '400');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => field.blur());
+    const limited = Object.assign({}, part, ...patches) as ComponentNode;
+    expect(limited.surfaceRoughness).toBeCloseTo(300e-6, 12);
+    show(limited);
+    expect(host.textContent).toContain('Entered 400 µm.');
+    show({ ...limited, thickness: 0.002 });
+    expect(host.textContent).not.toContain('Entered 400 µm.');
+    expect(host.textContent).toContain('is not used');
+    show({ ...limited, outerRadius: 0.005 });
+    expect(host.textContent).toContain('Range 0 to 400 µm');
+    expect(host.textContent).not.toContain('Entered 400 µm.');
+  });
+
   it('a parachute saved with no canopy diameter shows the 0.3 m the kernel flies, and steps from it', () => {
     // ComponentFactory :426 dbl(node, "diameter", 0.3). The box was empty with
     // no placeholder and ▴ committed nothing, while the kernel flew 0.3 m and

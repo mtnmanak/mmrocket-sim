@@ -7,7 +7,7 @@ import { usePrefs } from '../prefs/PrefsContext.js';
 import { INITIAL_UNITS, type UnitSelection, noticeQuantity, fmtAltitude, fmtSi, niceStep, siToUi, uiToSi, type Quantity } from '../prefs/units.js';
 import {
   densityAltitudeM, isaPressurePa, isaTemperatureK, PAD_PRESSURE_HPA_RANGE, PAD_TEMP_C_RANGE, padAir,
-  padPressureIssue, SITE_ALTITUDE_M_RANGE,
+  padPressureIssue, SITE_ALTITUDE_M_RANGE, usesGeopotentialIsa,
 } from '../services/atmosphere.js';
 import { APPLY_KEYS, sigmaEstimateForWeather, sigmaWeatherSource, weatherWindSource, type ApplyKey, type WeatherSnapshot } from '../services/weatherSnapshot.js';
 import { GustEstimate } from './GustEstimate.js';
@@ -381,8 +381,8 @@ export const densityAltitudeHelp = (units: UnitSelection = INITIAL_UNITS): strin
   + 'filled in from your Site altitude — so with both boxes blank it equals your site altitude, and a '
   + `hot afternoon or a low barometer pushes it up (roughly ${noticeQuantity('altitude', 110 * 0.3048, units, { parenthesized: true, grouped: true })} for warming from ${noticeQuantity('temperature', 288.15, units, { parenthesized: true, grouped: true })} to ${noticeQuantity('temperature', 289.15, units, { parenthesized: true, grouped: true })} at a ${noticeQuantity('altitude', 4000 * 0.3048, units, { parenthesized: true, grouped: true })} `
   + 'field). A readout, not a setting: the flight already flies this air. It is not the same as '
-  + 'launching from that altitude — the speed of sound and the motor’s pressure thrust still follow '
-  + 'your real temperature and pressure. Dry air: humid air is slightly thinner, so on a muggy day '
+  + 'launching from that altitude. The speed of sound follows the actual temperature. Models that '
+  + 'include motor pressure thrust use the actual pressure. Dry air: humid air is slightly thinner, so on a muggy day '
   + 'the true figure is a few hundred feet higher.';
 
 export const DENSITY_ALTITUDE_HELP = densityAltitudeHelp();
@@ -530,8 +530,9 @@ function PadPressureCaution({ value, atmosphereModel }: { value: LaunchCondition
       <><strong>{noticeQuantity('pressure', value.pressureHPa! * 100, prefs.units)} is about sea-level
         pressure</strong>, and this pad is {site} up, where a barometer reads about{' '}
         {standing}. That looks like an altimeter setting rather than what the pad reads. The flight would
-        then fly air that is too dense — more drag, and less of the extra thrust a motor
-        gains as the air thins — so it under-predicts apogee.{' '}
+        then fly air that is too dense — more drag
+        {usesGeopotentialIsa(atmosphereModel) && ', and, when the app applies nozzle pressure corrections, less of the extra thrust a motor gains as the air thins'}
+        {' '}— so it under-predicts apogee.{' '}
         Clear the field and the app uses {standing}, the standing pressure for your site
         altitude.</>
       {' '}See <em>Launch Conditions</em> in the Guide.

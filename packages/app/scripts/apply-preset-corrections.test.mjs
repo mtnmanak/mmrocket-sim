@@ -21,7 +21,11 @@ const scratch = tmpdir();
 const shipped = JSON.parse(readFileSync(join(here, '../src/data/presets.json'), 'utf8'));
 const rocketariumRing = 'CenteringRing|rocketarium|cr5080w';
 const correctedRingDescription = '2.556 x 0.978 x 0.125 in lite-ply';
-shipped.presets.find(p => presetKey(p) === rocketariumRing).description = correctedRingDescription;
+const shippedRing = shipped.presets.find(p => presetKey(p) === rocketariumRing);
+it('S3d-g5 ships the corrected Rocketarium CR5080-W description and dimensions in metres', () => {
+  expect(shippedRing).toMatchObject({ description: correctedRingDescription,
+    insideDiameter: 0.0248412, outsideDiameter: 0.0649224, length: 0.003175 });
+});
 // r3 leaves catalogue regeneration to Claude. Existing CLI fixtures start from
 // the corrected baseline; the recovery cases below independently reinsert all
 // five bad LOC densities, then require their exact removal and repeat safety.

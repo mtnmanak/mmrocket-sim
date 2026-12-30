@@ -82,6 +82,18 @@ it('Dec21:S4b-9 reports an omitted STL tab in the chosen length unit', async () 
   expect(alertTexts().join(' ')).toContain('No fin tab is drawn: the 5 in entered has no usable depth at the root.');
 });
 
+it('S7c-b9 reports a tab that fits in length but is cut shallower in STL', async () => {
+  vi.mocked(downloadBlobWithOutcome).mockResolvedValueOnce({ kind: 'downloaded', name: 'fin.stl' });
+  const fin = { ...makeNode('trapezoidfinset'), id: 'cut', rootChord: 0.1, tabLength: 0.06, tabHeight: 0.02 };
+  const body = { ...tube, outerRadius: 0.012, children: [fin] };
+  const design = { ...tree, components: [{ ...tree.components[0]!, children: [body] }] };
+  mount(fin, design);
+  const stl = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('STL for printing'))!;
+  await act(async () => { stl.click(); await vi.dynamicImportSettled(); });
+  expect(downloadBlobWithOutcome).toHaveBeenCalledOnce();
+  expect(alertTexts().join(' ')).toContain('Fin tab: 12 mm deep as drawn, 20 mm entered.');
+});
+
 it.each(['preview', 'export'])('Dec21:S4a-b6 uses the chosen unit in the wrap %s', async surface => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: IMPERIAL_UNITS }));
   const fin = { ...makeNode('trapezoidfinset'), id: 'clip', name: 'Test fins',

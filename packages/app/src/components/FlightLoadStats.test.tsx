@@ -69,6 +69,8 @@ it('shows the flight window, preferred angle unit, sample details and unavailabl
   const run = { when: 0, loads: { maxQ: peak, maxQAlpha: { ...peak, value: 200 } } } as SimRun;
   try {
     act(() => root.render(<PrefsProvider><FlightLoadStats run={run} /></PrefsProvider>));
+    expect([...host.querySelectorAll('th[scope="row"]')].map(th => th.textContent))
+      .toEqual(['Max dynamic pressure (max Q)', 'Max q·α', 'At max q·α']);
     expect(host.textContent).toContain('20 mbar at 2.000 s; 328 ft AGL');
     expect(host.textContent).toContain('114.592 mbar·°');
     expect(host.textContent).toContain('Mach 0.500; α 5.7°');

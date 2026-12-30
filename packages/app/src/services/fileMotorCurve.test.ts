@@ -22,7 +22,7 @@ import { stageMotors } from './nozzleFollow.js';
 import { collectOpenMotorIdentities } from './openMotorChoices.js';
 import { exportOrk, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
 import { planHeadlessImport, simulateFile, simulateImported } from './simulateFile.js';
-import { applyCatalogueCurveChoice, bundledOnlyFetchSpec, type RepairedMotorSpec } from './thrustcurve.js';
+import { applyCatalogueCurveChoice, bundledOnlyFetchSpec, NoPublishedCurveError, type RepairedMotorSpec } from './thrustcurve.js';
 import { statedWeightTextFor } from './unitText.js';
 import { currentXmlParser, setXmlParser } from './xmlParse.js';
 import { createJsXmlParser } from './xmlParseJs.js';
@@ -372,11 +372,14 @@ it.each([0, 10])('4 preserves the withheld result with a case widened by %s mm',
 });
 
 it('5 uses a file curve for a known unpublished curve but preserves a temporary load failure', async () => {
-  const row = MOTOR_DB.find(m => m.designation === 'N1100W-PS' && m.manufacturerAbbrev === 'AeroTech')!;
-  const motor = { ...unknownMotor, designation: row.designation, manufacturer: row.manufacturerAbbrev,
-    diameter: row.diameter / 1000, length: row.length / 1000 };
-  const parsed = await parse(archive(design(motor), { [member()]: strToU8(curve({ diameter: row.diameter, length: row.length })) }));
-  const loaded = await planHeadlessImport({ ...parsed });
+  const parsed = await parse(archive(design(knownMotor), {
+    [member()]: strToU8(curve({ diameter: known.diameter, length: known.length })),
+  }));
+  const resolved = await resolveImportMotors(parsed, (ref, resolveRow) => matchImportedMotor(ref, {
+    resolveRow, exMotors: [], findDb: () => known,
+    fetchSpec: async () => { throw new NoPublishedCurveError(known.designation); },
+  }));
+  const loaded = planImport(parsed, resolved, ctx);
   expect(onlyMotor(loaded.snapshot.mountMotors)?.meta.exMotorId).toMatch(/^ex:file-/);
   expect(onlyMotor(loaded.snapshot.mountMotors)?.spec.thrusts).toEqual([0, 30, 30, 0]);
   expect((onlyMotor(loaded.snapshot.mountMotors)?.spec as RepairedMotorSpec).curveScale).toBeUndefined();
@@ -386,16 +389,24 @@ it('5 uses a file curve for a known unpublished curve but preserves a temporary 
 });
 
 it('6 uses a usable file curve before another maker and preserves the old question on refusal', async () => {
-  const row = MOTOR_DB.find(m => m.designation === '2245K1075-P' && m.manufacturerAbbrev === 'AMW')!;
-  const ref = { ...unknownMotor, designation: 'K1075-SK', manufacturer: 'Cesaroni Technology Inc.',
+  const row = { ...known, designation: 'ZQ333X' };
+  const ref = { ...unknownMotor, designation: 'ZQ333N', manufacturer: 'Fixture maker',
     diameter: row.diameter / 1000, length: row.length / 1000 };
+  const match = (ref: OrkMotorRef, resolveRow: typeof resolveDbRow) => matchImportedMotor(ref, {
+    resolveRow, exMotors: [], findDb: () => row,
+    fetchSpec: async (_row, delay) => ({
+      designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000,
+      times: [0, 0.1, 1], thrusts: [0, 30, 0], masses: [0.025, 0.02, 0.015], cgX: row.length / 2000,
+      ejectionDelay: delay,
+    }),
+  });
   const xml = design(ref);
   const base = await parse(archive(xml));
-  const original = Object.values((await resolveImportMotors(base, offline)).working)[0]!;
+  const original = Object.values((await resolveImportMotors(base, match)).working)[0]!;
   expect(original.otherMaker).toBeDefined();
   for (const attached of [strToU8('bad curve'), strToU8(curve({ diameter: row.diameter, length: row.length }))]) {
     const parsed = await parse(archive(xml, { [member()]: attached }));
-    const resolved = await resolveImportMotors(parsed, offline);
+    const resolved = await resolveImportMotors(parsed, match);
     const result = Object.values(resolved.working)[0]!;
     const plan = planImport(parsed, resolved, ctx);
     const questions = collectOpenMotorIdentities(parsed, resolved, plan.snapshot);

@@ -49,6 +49,51 @@ const more = () => host.querySelector<HTMLButtonElement>('.notice-more');
 const shown = () => [...host.querySelectorAll('.notice-list > .notice-item .notice-text')]
   .map(text => text.textContent);
 
+it('BL-3 keeps the spoken file notice when a retired line is removed, and announces a new line', () => {
+  const base = { id: 'file-note', severity: 'info', expand: true } as const;
+  const retained = { kind: 'test.kept', tier: 'information', text: 'Imported a saved run.' } as const;
+  const retired = { kind: 'test.plugged', tier: 'caution', text: 'Motor was plugged.' } as const;
+  const opening = { ...base, text: 'Loaded rocket.\nMotor was plugged.\nImported a saved run.',
+    group: { heading: 'Loaded rocket.', lines: [retired, retained] } };
+  draw([opening]);
+  const region = host.querySelector('.notice-announce[role="status"]')!;
+  const message = region.firstElementChild;
+  expect(message?.textContent).toContain('Loaded rocket.');
+  draw([{ ...opening, text: 'Loaded rocket.\nImported a saved run.', group: { ...opening.group, lines: [retained] } }]);
+  expect(region.firstElementChild).toBe(message);
+  draw([{ ...opening, text: 'Loaded rocket.\nAnother motor is missing.', group: { ...opening.group,
+    lines: [{ ...retired, text: 'Another motor is missing.' }] } }]);
+  expect(region.firstElementChild?.textContent).toContain('Another motor is missing.');
+});
+
+it('BL-3 stays closed and silent for retirement or lower severity, then opens and speaks on escalation or addition', () => {
+  const caution = { kind: 'test.delay', tier: 'caution', text: 'The motor was plugged.' } as const;
+  const information = { kind: 'test.import', tier: 'information', text: 'Imported a saved run.' } as const;
+  const update = (severity: Notice['severity'], lines: (typeof caution | typeof information)[]) => {
+    draw([{ id: 'file-note', severity, text: ['Loaded rocket.', ...lines.map(l => l.text)].join('\n'),
+      group: { heading: 'Loaded rocket.', lines } }]);
+  };
+  update('warn', [caution, information]);
+  act(() => toggle().click());
+  const alert = host.querySelector('.notice-announce[role="alert"]')!;
+  const status = host.querySelector('.notice-announce[role="status"]')!;
+  const first = alert.firstElementChild;
+  expect(first?.textContent).toContain('Loaded rocket.');
+  update('warn', [information]);
+  expect.soft(toggle().getAttribute('aria-expanded')).toBe('false');
+  expect.soft(alert.firstElementChild).toBe(first);
+  update('info', [information]);
+  expect.soft(toggle().getAttribute('aria-expanded')).toBe('false');
+  expect.soft(status.textContent).toBe('');
+  update('warn', [information]);
+  expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  expect(alert.firstElementChild).not.toBe(first);
+  act(() => toggle().click());
+  update('info', [caution, information]);
+  expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  expect(status.textContent).toContain(caution.text);
+});
+
 it.each([false, true])('S3c-b3 keeps focus after dismissing a global receipt (another remains: %s)', another => {
   function Receipts() {
     const [show, setShow] = useState(true);

@@ -184,6 +184,27 @@ const sizing = (over: Partial<Parameters<typeof recoverySizing>[0]> = {}) => rec
   ...over,
 });
 
+it('CR-12 shares bay geometry across multiple fitting catalogue canopies', () => {
+  const tree = tube(0.3);
+  const diameter = diameterForRate(WILDMAN_KG, 1, SEA_LEVEL_DENSITY, MAIN_BAND.target);
+  const presets: Preset[] = Array.from({ length: 4 }, (_, i) => ({
+    kind: 'Parachute', manufacturer: 'Home', partNo: `Canopy ${i + 1}`, description: '',
+    diameter: diameter * (1 + i * 0.01), dragCoefficient: 1, mass: 0.1, packedDiameter: 0.1, packedLength: 0.1,
+  }));
+  const stations = vi.spyOn(position, 'absoluteStations');
+  try {
+    const single = ok(sizing({ tree, presets: presets.slice(0, 1) }));
+    const calls = stations.mock.calls.length;
+    expect(single.main.checkedFits).toBe(1);
+    expect(calls).toBeGreaterThan(0);
+    stations.mockClear();
+    const several = ok(sizing({ tree, presets }));
+    expect(stations).toHaveBeenCalledTimes(calls);
+    expect(several.main.checkedFits).toBe(presets.length);
+    expect(several.main.excludedForFit).toBe(0);
+  } finally { stations.mockRestore(); }
+});
+
 it('keeps the default recovery bands when supplied limits are invalid or inverted', () => {
   const fallback = ok(sizing());
   const invalid = ok(sizing({

@@ -1047,6 +1047,14 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     app: comparisonCensus(fileURLToPath(new NodeURL('../', import.meta.url))),
     api: comparisonCensus(fileURLToPath(new NodeURL('../../../api/src/', import.meta.url))),
   }).toEqual({ ...reviewedCensus, app: { ...reviewedCensus.app,
+    // Dec26 audit E1: the pad caution's pressure-thrust wording follows the
+    // atmosphere model (LaunchPanel 28 -> 29). PropertyPanel 115 -> 117 adds
+    // the existing reference area to two drag readouts. runSummaryColumns
+    // 3 -> 5 converts and formats the saved load in bar or atm. These are
+    // model-specific copy and display conversions with no new flight limits.
+    // S7f-b8 replaces the bar/atm unit gate with a small-value boundary for every unit.
+    // runSummaryColumns.test keeps the ordinary pressure ladder and covers both angle units.
+    'services/runSummaryColumns.ts': 4,
     // Real flight reports compare recorded readings and shared coast bins without
     // assigning flight verdicts. Blue Raven tests cover paired traces, clock offsets and
     // optional file limits. The coast tests cover tilt and force qualification and bin
@@ -1172,7 +1180,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // temperature help compares times of day. Neither adds a physical test.
     // SimResults and flyBuiltDesign tests cover both weighing disclosures.
     // Dec21:S7b-10 also treats roundoff around calm as zero for the full-profile field.
-    'components/LaunchPanel.tsx': reviewedCensus.app['components/LaunchPanel.tsx'] + 2,
+    'components/LaunchPanel.tsx': reviewedCensus.app['components/LaunchPanel.tsx'] + 2 + 1,
     // Dec21:S7a-b10 moves the vent comparisons to runDisplay. Dec21:S13a-13-2 displays the recorded ratio without recomputing the verdict.
     'components/SimResults.tsx': reviewedCensus.app['components/SimResults.tsx'] - 2 + 1 + 1 + 1 + 7 + 8 - 2 + 1,
     // The appended barometric cell converts to the selected altitude unit.
@@ -1214,7 +1222,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'services/autosaveBackup.ts': 2,
     // W4M S7c-5 compares CSV cell counts before mapping. The mixed-width
     // regression keeps a shorter row and rejects both overflowing records.
-    'services/presets.ts': reviewedCensus.app['services/presets.ts'] + 1 + 3, // Dec21:S7c-b8 checks the representable packed sizes before and after fitting.
+    'services/presets.ts': reviewedCensus.app['services/presets.ts'] + 1 + 3 - 2, // Dec26:S10b-b1 uses one refusal for every tube part (presets.test covers equal and inverted bores). Dec21:S7c-b8 checks the representable packed sizes before and after fitting.
     // W3E S11-5 rewrites the check tooltip to describe the automatic cooldown.
     // MotorBrowser.test checks both waits and the immediate manual check.
     // W4-r30 adds two CSS class literals containing "range". MotorBrowser.test
@@ -1339,7 +1347,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // covers the zero-stock hint and click outcome. Its existing print requirement stays fixed.
     // Dec21:S3a-g1 and S3a-b7 show a fallback only when the stored roughness or applicable density cannot fly.
     // v0.285: the canopy mark no longer says that the maker measures the Cd against the vented canopy: one word less, no comparison changed.
-    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 15 + 6 - 1,
+    'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 15 + 6 - 1 + 2,
     // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
     // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
     'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1 + 2 - 1, // Dec26:S4a-b7 removed one sentence; // Dec21:S13b-g1 renders the shared verdict and outside limit.

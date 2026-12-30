@@ -1365,8 +1365,9 @@ describe('flyBuiltDesign flies what 78d3015’s onLaunch flew, number for number
     // A damaged delay mount that names the booster cannot make its path the reported motor's.
     const contradicted = { ...out.run, delayMountId: 'boo-mmt' };
     const identity = runsToTable([out.run, unknownMount, contradicted]);
-    expect.soft(identity.headers.at(-1)).toBe('Motor ID scope');
-    expect.soft(identity.rows.map(row => row.at(-1))).toEqual([
+    expect.soft(identity.headers.slice(-2)).toEqual(['Motor ID scope', 'First booster ending']);
+    const scopeColumn = identity.headers.indexOf('Motor ID scope');
+    expect.soft(identity.rows.map(row => row[scopeColumn])).toEqual([
       'Diameter and Motor ID: reported motor; Mount path: launch mount',
       'Diameter and Motor ID: reported motor; Mount path: launch mount',
       'Diameter and Motor ID: reported motor; Mount path: launch mount',

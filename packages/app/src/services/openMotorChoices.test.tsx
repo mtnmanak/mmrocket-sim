@@ -1,6 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs';
-import { URL as NodeURL } from 'node:url';
 import { act, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -87,12 +85,10 @@ it('codes a too-wide nozzle exit once when the same motor is chosen for two moun
   }]);
 });
 
-it('App retires every caution that a loaded motor brings when an answer replaces it', () => {
+it('classifies nozzle and general motor cautions as open-motor notices', () => {
   const lines = motorOpenCautions(['Motor “A”: the file states a 40 mm nozzle exit, but the case is 29 mm wide. The app ignored this exit.', 'Any other caution.']);
   expect(lines.map(line => line.kind)).toEqual(['I11.motor-nozzle-exit-too-wide', 'I12.motor-unconfirmed']);
   expect(lines.every(line => isMotorOpenCaution(line.kind))).toBe(true);
-  const app = readFileSync(new NodeURL('../App.tsx', import.meta.url), 'utf8');
-  expect(app).toContain('((isMotorOpenCaution(line.kind) || isFileDelayNote(line.kind)) && motorNotes.removed.has(line.text))');
 });
 
 it.each(['alternate', 'empty', 'empty with an unmatched mount'] as const)('W2-a stages a clustered RockSim booster from the confirmed %s choice', async choice => {

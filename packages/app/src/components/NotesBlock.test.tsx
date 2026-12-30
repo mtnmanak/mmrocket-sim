@@ -51,6 +51,19 @@ function click(element: HTMLElement) {
 
 const summaries = () => [...host.querySelectorAll('summary')].map(el => el.textContent);
 
+it('S3b-2 does not move a focused acknowledgement to a surviving note after undo', () => {
+  const controls = { acks: [], onChange: vi.fn() };
+  draw({ surface: 'design', notes: [fit, stability], controls });
+  const removed = button('Acknowledge: Motor fit');
+  const surviving = button('Acknowledge: Margin');
+  removed.focus();
+  draw({ surface: 'design', notes: [stability], controls });
+  expect(removed.isConnected).toBe(false);
+  expect(button('Acknowledge: Margin')).toBe(surviving);
+  expect(document.activeElement).toBe(host.querySelector('.message-caution[tabindex="-1"]'));
+  expect(controls.onChange).not.toHaveBeenCalled();
+});
+
 describe.each(['results', 'fly', 'design'] as const)('%s notes', surface => {
   it('shows the right header threshold and tier markup in all modes', () => {
     draw({ surface, notes: [] });

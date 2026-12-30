@@ -166,6 +166,15 @@ describe('tube wrap geometry (SI, hand-computed)', () => {
     expect(doc.documentElement!.textContent).toContain('Fins 1 / Lug 1');
   });
 
+  it('S7c-b9 shows the slot lengths without implying depth is drawn on the wrap', () => {
+    const { tree, tube } = fixture([0.02, 0.021, 0.022, 0.023].map((tabHeight, i) =>
+      fin({ id: `deep-${i}`, name: `Deep ${i}`, finCount: 1, rootChord: 0.1, tabLength: 0.06, tabHeight })), { outerRadius: 0.012 });
+    const g = tubeWrapGeometry(tree, tube, 'mm');
+    expect(g.lines).toHaveLength(4);
+    for (const line of g.lines) expect(line.slot!.end - line.slot!.start).toBeCloseTo(0.06, 12);
+    expect(g.notes).toEqual([]);
+  });
+
   it('Dec21:S4a-b6 uses the freeform root and explains the clipped offset tab', () => {
     const { tree, tube } = fixture([node('freeformfinset', {
       points: [[0, 0], [0.15, 0.06], [0.1, 0]], finCount: 3, thickness: 0.002,

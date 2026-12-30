@@ -135,7 +135,7 @@ export function FlyScreen({ tree, recoveryDeployments, info, run, motorLabel, mo
     [configs, prefs.configurationSort, configLabels]);
   const motorButton = useRef<HTMLButtonElement>(null);
   const staleWeather = weather ? staleness(launch, weather) : null;
-  const weatherReceipt = weatherReceiptText(launch, weather);
+  const weatherReceipt = weatherReceiptText(launch, weather, { activeOnly: true });
   const windNoteId = useId();
   const windAdvice = groundWindAdvice(launch.windAverage, prefs.units);
   const safety = effectiveSafetyLimits(info?.safetyLimits);
@@ -261,6 +261,8 @@ export function FlyScreen({ tree, recoveryDeployments, info, run, motorLabel, mo
             )}
           </div>
 
+          {recovery?.state === 'ok' && recovery.estimate && recovery.note &&
+            <p className="download-caption">{recovery.note}</p>}
           {/* No flight yet, no line: "Not recorded" is about a run that exists
               and did not record its configuration (review of b9-int). */}
           {safetyDisclosure && <p className="download-caption">{safetyDisclosure}</p>}

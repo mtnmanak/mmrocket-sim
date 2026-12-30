@@ -82,12 +82,17 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
     const axes = members.map((d) => `${d.axis} axis: ${labelled(d)}`).join('; ');
     if (prepared) {
       const range = prepared.xs.length ? `${formatReadout(prepared.xs[0])} to ${formatReadout(prepared.xs.at(-1))} ${altitude.unit}` : 'no data';
-      return `${preset.title}${title.text}. ${axes}. ${preset.x === 'altitude' ? 'Altitude above launch' : labelled(altitude)}: ${range}. `
-        + prepared.runs.map((run, i) => chartSummary({
-          title: `${run.direction} portion ${i + 1}`, x: run.samples.map((s) => s.time),
+      const portions = prepared.runs.length;
+      const directions = prepared.values.map(({ direction, segments, times, row }) => {
+        const indices = [...new Set(segments.flat())].sort((a, b) => times[a]! - times[b]!);
+        return chartSummary({
+          title: `${direction} portions (${segments.length})`, x: indices.map(i => times[i]!),
           at: (t) => `${formatReadout(t)} s`,
-          series: [{ label: labelled(members[0]!), values: run.samples.map((s) => members[0]!.f?.(s.velocity) ?? s.velocity) }],
-        })).join(' ') + (csvNote ? ` ${csvNote}` : '');
+          series: [{ label: labelled(members[0]!), values: indices.map(i => row[i]) }],
+        });
+      });
+      return `${preset.title}${title.text}. ${axes}. ${preset.x === 'altitude' ? 'Altitude above launch' : labelled(altitude)}: ${range}. `
+        + `${portions} ${portions === 1 ? 'portion' : 'portions'}. ` + directions.join(' ') + (csvNote ? ` ${csvNote}` : '');
     }
     return chartSummary({ title: `${preset.title}${title.text}. ${axes}. Time (s)`,
       x: series.time, at: (t) => `${formatReadout(t)} s`,
@@ -291,7 +296,7 @@ export function ComparisonChart({ series, preset, catalog, flightName, plots, on
             </table>
           </div>
           <div className="chart-toolbar">
-            <span>Samples {start + 1}-{Math.min(start + pageSize, series.time.length)} of {series.time.length}</span>
+            <span role="status">Samples {start + 1}-{Math.min(start + pageSize, series.time.length)} of {series.time.length}</span>
             <button className="chart-btn" disabled={start === 0} onClick={event => {
               if (page === 1) handoffFocus(event.currentTarget, tableRegion.current);
               setPage(Math.max(0, page - 1));

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { INITIAL_UNITS, IMPERIAL_UNITS } from '../prefs/units.js';
+import { INITIAL_UNITS, IMPERIAL_UNITS, UNITS, fmtSi } from '../prefs/units.js';
 import type { SimRun } from './simReport.js';
 import { loadRuns } from './simStore.js';
 import { DEFAULT_RUN_COLUMNS, normalizeRunColumns, RUN_SUMMARY_COLUMNS, summaryCell, summaryUnitSuffix } from './runSummaryColumns.js';
@@ -117,7 +117,26 @@ describe('saved-run summary columns (N058)', () => {
     expect.soft(summaryUnitSuffix(column, INITIAL_UNITS)).toBe('·°');
     expect.soft(summaryUnitSuffix(column, { ...INITIAL_UNITS, angle: 'rad' })).toBe('·rad');
   });
-  it.each([0.05, 5, 50, 12345.678])('uses the adjacent pressure ladder for q·alpha at %s', pressure => {
+  it.each([['bar', 0.00025], ['atm', 25 / 101325]])('keeps a small q·alpha visible in %s', (pressure, expected) => {
+    const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'maxQAlpha')!;
+    const run = { loads: { maxQAlpha: { value: 25 } } } as SimRun;
+    const displayed = Number(summaryCell(column, run, { ...INITIAL_UNITS, pressure, angle: 'rad' }));
+    expect(displayed).toBeCloseTo(expected, 7);
+  });
+
+  it.each(UNITS.pressure)('keeps small q·alpha precise and ordinary values on the pressure ladder in $symbol', ({ symbol, toSI }) => {
+    const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'maxQAlpha')!;
+    for (const angle of UNITS.angle) {
+      const units = { ...INITIAL_UNITS, pressure: symbol, angle: angle.symbol };
+      for (const value of [0.000145038, 0.005234, 12.345, 123.456]) {
+        const run = { loads: { maxQAlpha: { value: value * toSI * angle.toSI } } } as SimRun;
+        const expected = value < 0.01 ? Number(value.toPrecision(4)).toString() : fmtSi('pressure', symbol, value * toSI);
+        expect.soft(summaryCell(column, run, units)).toBe(expected);
+      }
+    }
+  });
+
+  it.each([1, 5, 50, 12345.678])('uses the adjacent pressure ladder for q·alpha at %s', pressure => {
     const q = RUN_SUMMARY_COLUMNS.find(c => c.id === 'maxQ')!;
     const qa = RUN_SUMMARY_COLUMNS.find(c => c.id === 'maxQAlpha')!;
     for (const angle of ['°', 'rad']) {

@@ -121,6 +121,20 @@ const groupSummary = (n: Notice): string | null => {
  * never hear the second.
  */
 const noticeKey = (n: Notice): string => `${n.id}\u0000${n.severity}\u0000${n.text}`;
+const sameGroup = (before: Notice, after: Notice) => before.id === after.id && !!before.group && !!after.group
+  && before.group.heading === after.group.heading;
+const isQuietUpdate = (before: Notice, after: Notice): boolean => {
+  if (before.id !== after.id || RANK[after.severity] > RANK[before.severity]) return false;
+  if (!before.group || !after.group) return !before.group && !after.group && before.text === after.text;
+  if (!sameGroup(before, after) || before.group.lines.length < after.group.lines.length) return false;
+  const lines = before.group.lines.slice();
+  return after.group.lines.every(line => {
+    const index = lines.findIndex(old => old.kind === line.kind && old.tier === line.tier && old.text === line.text);
+    if (index < 0) return false;
+    lines.splice(index, 1);
+    return true;
+  });
+};
 const noticeCount = (count: number): string => `${count} notice${count === 1 ? '' : 's'}`;
 
 type NoticeView = 'closed' | 'all' | ReadonlySet<string>;
@@ -164,16 +178,21 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
    */
   const [age, setAge] = useState<{
     textKey: string;
+    notices: readonly Notice[];
     batch: ReadonlyMap<string, number>;
     next: number;
     view: NoticeView;
-  }>({ textKey: '', batch: new Map(), next: 0, view: 'closed' });
+  }>({ textKey: '', notices: [], batch: new Map(), next: 0, view: 'closed' });
   const { view } = age;
   if (age.textKey !== textKey) {
     const batch = new Map<string, number>();
+    const previousKeys = new Map<Notice, string>();
     for (const n of notices) {
       const k = noticeKey(n);
-      batch.set(k, age.batch.get(k) ?? age.next);
+      const earlier = age.batch.has(k) ? k : age.notices.find(old => isQuietUpdate(old, n));
+      const previous = typeof earlier === 'string' ? earlier : earlier && noticeKey(earlier);
+      if (previous !== undefined) previousKeys.set(n, previous);
+      batch.set(k, (previous === undefined ? undefined : age.batch.get(previous)) ?? age.next);
     }
     let nextView = view;
     if (notices.length === 0) {
@@ -182,13 +201,13 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
       // What is in view stays until it goes or the user closes the bar, and whatever
       // arrives while it is open joins it, even in the update that takes the last one
       // away: a receipt ("Saved") must not hide behind the count.
-      const arriving = notices.filter(n => !age.batch.has(noticeKey(n)));
-      const inView = view === 'closed' ? [] : notices.filter(n => view.has(noticeKey(n)));
-      const visible = view !== 'closed' || arriving.some(n => n.severity !== 'info' || n.expand)
+      const arriving = notices.filter(n => !previousKeys.has(n));
+      const inView = view === 'closed' ? [] : notices.filter(n => view.has(previousKeys.get(n) ?? noticeKey(n)));
+      const visible = view !== 'closed' || arriving.some(n => n.severity !== 'info' || n.expand || age.notices.some(old => sameGroup(old, n)))
         ? [...inView, ...arriving] : [];
       nextView = visible.length ? new Set(visible.map(noticeKey)) : 'closed';
     }
-    setAge({ textKey, batch, next: age.next + 1, view: nextView });
+    setAge({ textKey, notices, batch, next: age.next + 1, view: nextView });
   }
   const expanded = view !== 'closed';
   const shown = view === 'all' ? notices : view === 'closed' ? [] : notices.filter(n => view.has(noticeKey(n)));
@@ -205,13 +224,14 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
    * which would announce nothing anyway and would wipe it under StrictMode's
    * double-run of this effect.
    */
-  const onBar = useRef<ReadonlySet<string>>(new Set());
+  const onBar = useRef<readonly Notice[]>([]);
   const [said, setSaid] = useState({ seq: 0, polite: '', assertive: '' });
   const spokenKey = all.map(noticeKey).join('\u0001');
   useEffect(() => {
     const before = onBar.current;
-    onBar.current = new Set(all.map(noticeKey));
-    const fresh = all.filter((n) => !before.has(noticeKey(n)));
+    onBar.current = all;
+    const keys = new Set(before.map(noticeKey));
+    const fresh = all.filter(n => !keys.has(noticeKey(n)) && !before.some(old => isQuietUpdate(old, n)));
     if (fresh.length === 0) return;
     const say = (want: (n: Notice) => boolean) => fresh.filter(want).map(spoken).join(' ');
     setSaid((prev) => ({

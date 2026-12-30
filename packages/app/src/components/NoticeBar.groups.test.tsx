@@ -109,10 +109,11 @@ describe('the collapsed file-open group', () => {
   });
 
   it('Danger outranks Caution; an all-Information group stays unfilled', () => {
-    draw([open([line('caution', 'c'), line('danger', 'd'), line('information', 'i')])]);
+    const receipt = line('information', 'Only a receipt.');
+    draw([open([line('caution', 'c'), line('danger', 'd'), receipt])]);
     expect(bar().querySelector('.notice-item')!.classList.contains('message-danger')).toBe(true);
     expect(bar().querySelector('.notice-oneline')!.textContent).toContain('d — 3 changes');
-    draw([open([line('information', 'Only a receipt.')])]);
+    draw([open([receipt])]);
     const item = bar().querySelector('.notice-item')!;
     expect(item.classList.contains('message-tier')).toBe(false);
     expect(item.querySelector('.notice-oneline')!.textContent).toContain('Only a receipt. — 1 change');

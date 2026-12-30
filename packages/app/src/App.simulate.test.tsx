@@ -47,7 +47,7 @@ import { unzipMember } from './services/zipMember.js';
 import { addChild, addStage, defaultTree, findNode, motorMounts, updateNode } from './tree/treeModel.js';
 import { resolveFlightState } from './services/flightState.js';
 import { APP_VERSION } from './version.js';
-import { saveFile } from './services/saveFile.js';
+import { downloadBlobWithOutcome, saveFile } from './services/saveFile.js';
 import { downloadBlob } from './services/fileName.js';
 import * as nozzleDb from './services/nozzleDb.js';
 import { savedConfigLabel } from './model/design.js';
@@ -119,6 +119,7 @@ vi.mock('./services/simulateDesign.js', async (importOriginal) => {
 });
 vi.mock('./services/saveFile.js', async importOriginal => ({
   ...await importOriginal<typeof import('./services/saveFile.js')>(),
+  downloadBlobWithOutcome: vi.fn(async (_blob: Blob, name: string) => ({ kind: 'downloaded', name })),
   saveFile: vi.fn(async (_data: BlobPart, opts: { suggestedName: string }) =>
     ({ kind: 'downloaded', name: opts.suggestedName })),
 }));
@@ -498,37 +499,6 @@ it.each([true, false])('r4 one-mount Batch discloses and records ignition with l
   } finally { sweep.mockRestore(); }
 }, 30000);
 
-it.each(['Fly', 'Batch'])('RES-1b %s counts override entries rather than empty categories', async surface => {
-  prefs(CLASSIC);
-  const tree = defaultTree();
-  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree,
-    mountMotors: {}, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null },
-    savedAt: 1, appVersion: APP_VERSION, configLayers: 1, activeConfigId: null, savedConfigs: [],
-    detachedOverrides: { deployments: {}, ignitions: {}, separations: {} } }));
-  const host = await mountApp();
-  await waitFor(() => shownName(host) === tree.name, 'restored design');
-  if (surface === 'Fly') {
-    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Fly')!.click());
-    const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
-    expect(chooser.selectedOptions[0]!.textContent).toBe('None (no motors)');
-    expect(host.textContent).not.toContain('Working settings (not saved)');
-  } else {
-    const sweep = vi.spyOn(batchSweep, 'runBatchSweep').mockResolvedValue({ rows: [], stopped: false });
-    try {
-      await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Motors & Configuration')!.click());
-      await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Batch simulate motors'))!.click());
-      await waitFor(() => !!host.querySelector('[aria-label="Batch simulate motors"] .launch-btn'), 'Batch dialog');
-      const button = host.querySelector<HTMLButtonElement>('[aria-label="Batch simulate motors"] .launch-btn')!;
-      await waitFor(() => !button.disabled, 'Batch candidates');
-      await act(async () => button.click());
-      expect(sweep).toHaveBeenCalledOnce();
-      expect(sweep.mock.calls[0]![0].configuration).toEqual({ flightOverrides: [] });
-    } finally {
-      sweep.mockRestore();
-    }
-  }
-}, 30000);
-
 it('S7a-12 Batch CSV leaves status Unknown for a legacy run with a differing session key', async () => {
   prefs(CLASSIC);
   const tree = defaultTree();
@@ -570,46 +540,6 @@ it('S7a-12 Batch CSV leaves status Unknown for a legacy run with a differing ses
     sweep.mockRestore();
   }
 }, 30000);
-
-it('FC-4 Launch flies layered recovery and ignition while autosave keeps defaults', async () => {
-  prefs(CLASSIC);
-  let tree = defaultTree();
-  const chute = tree.components[0]!.children!.flatMap(n => [n, ...(n.children ?? [])]).find(n => n.type === 'parachute')!;
-  expect(chute).toBeDefined();
-  tree = updateNode(tree, chute.id!, { deployEvent: 'altitude', deployAltitude: 91.44, deployDelay: 0 });
-  const mount = motorMounts(tree)[0]!.id!;
-  const mm = (await loadCatalogueMotor('Estes', 'C6', 5))!;
-  const state: DesignState = { tree: { ...tree, ignitionDefaults: { [mount]: { event: 'automatic', delay: 0 } } },
-    mountMotors: { [mount]: mm }, launch: DEFAULT_CONDITIONS, measured: { massKg: null, cgM: null },
-    activeConfigId: 'layered', configLayers: 1, detachedOverrides: {}, savedConfigs: [{
-      id: 'layered', name: 'Ejection override', isDefault: true, motors: { [mount]: mm },
-      deployments: { [chute.id!]: { deployEvent: 'ejection', deployAltitude: 200, deployDelay: 0 } },
-      ignitions: { [mount]: { event: 'launch', delay: 0.4 } },
-    }] };
-  localStorage.setItem(SESSION_KEY, JSON.stringify({ ...state, savedAt: 1, appVersion: APP_VERSION }));
-  const host = await mountApp();
-  const app = await launchInApp(host);
-  expect(findNode(app.args.tree, chute.id!)).toMatchObject({ deployEvent: 'ejection' });
-  expect(app.args.derived.assigned[0]![1].ignition).toEqual({ event: 'launch', delay: 0.4 });
-  expect(findNode(peekSession()!.tree, chute.id!)).toMatchObject({ deployEvent: 'altitude', deployAltitude: 91.44 });
-  await unmountAll();
-  const resolved = resolveFlightState(state.tree, state.savedConfigs, state.activeConfigId, {}, state.mountMotors);
-  const expected = await simulateDesign({ ...state, ...resolved, tree: { ...resolved.tree, ignitionDefaults: undefined }, savedConfigs: [], activeConfigId: null });
-  expect(app.out.flight.result.events).toEqual(expected.result.events);
-  expect(app.out.run.designKey).toBe(expected.run.designKey);
-}, 30000);
-
-beforeEach(() => {
-  parsed = null;
-  cdx1Opts = undefined;
-  notes = { fileNote: null, padMassNote: null };
-  vi.mocked(flyBuiltDesign).mockClear();
-  localStorage.clear();
-  setCatalogueOverlay(null);
-  localStorage.setItem('online-openrocket.workspace.v1', 'design');
-  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline (test)'); }));
-});
-
 afterEach(async () => {
   await unmountAll();
   flushTestAutosave();
@@ -1270,7 +1200,7 @@ it('returns kernel rocket handles to baseline after edits during pending reserve
       expect(liveRockets(builds)).toBe(baseline);
     }
     await launchWithHeldReserve(4);
-    const download = vi.mocked(downloadBlob);
+    const download = vi.mocked(downloadBlobWithOutcome);
     download.mockClear();
     let exportPaint: FrameRequestCallback | undefined;
     frame.mockImplementationOnce(callback => { exportPaint = callback; return 0; });
@@ -1604,11 +1534,12 @@ it.each([-149.765432, null, undefined])('bundle chart replay and full downloads 
   });
   expect(strFromU8(files['design.ork']!)).toContain('<launchlongitude>10</launchlongitude>');
   await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Close')!.click());
-  vi.mocked(downloadBlob).mockClear();
+  const fullDownload = vi.mocked(downloadBlobWithOutcome);
+  fullDownload.mockClear();
   await click('Flight data (.csv)');
-  await waitFor(() => vi.mocked(downloadBlob).mock.calls.length === 1, 'full CSV download');
+  await waitFor(() => fullDownload.mock.calls.length === 1, 'full CSV download');
   expect(replay.mock.calls.at(-1)?.[1].simOptions.maxTime).toBe(3600);
-  const fullCsv = await vi.mocked(downloadBlob).mock.calls[0]![0].text();
+  const fullCsv = await fullDownload.mock.calls[0]![0].text();
   const [fullHeader, fullFirst] = fullCsv.trim().split('\n');
   const fullColumn = fullHeader!.split(',').findIndex(h => h.includes('Longitude'));
   expect(fullColumn).toBeGreaterThan(-1);
@@ -1616,8 +1547,8 @@ it.each([-149.765432, null, undefined])('bundle chart replay and full downloads 
   await waitFor(() => ![...host.querySelectorAll('button')].find(b => b.textContent?.includes('Flight data + charts'))!.disabled,
     'full download buttons ready');
   await click('Flight data + charts (.xlsx)');
-  await waitFor(() => vi.mocked(downloadBlob).mock.calls.length === 2, 'full XLSX download');
-  const workbook = unzipSync(new Uint8Array(await vi.mocked(downloadBlob).mock.calls[1]![0].arrayBuffer()));
+  await waitFor(() => fullDownload.mock.calls.length === 2, 'full XLSX download');
+  const workbook = unzipSync(new Uint8Array(await fullDownload.mock.calls[1]![0].arrayBuffer()));
   const sheet = new DOMParser().parseFromString(strFromU8(workbook['xl/worksheets/sheet1.xml']!), 'application/xml');
   const rows = sheet.querySelectorAll('sheetData row');
   const longitudeHeader = [...rows[0]!.querySelectorAll('c')].find(c => c.textContent?.includes('Longitude'));

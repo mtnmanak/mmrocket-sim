@@ -30,6 +30,14 @@ function manual(motorIdentity: string, flownDelay: number | 'plugged', mountName
   };
 }
 const resolution = (...mounts: ReturnType<typeof manual>[]) => ({ policy: DELAY_POLICY, mounts, probes: 0, elapsedMs: 0 });
+it.each([false, true])('S13a-3-1 explains a factory-plugged motor with another fixed mount: %s', other => {
+  const plugged = { ...manual('Home/Plugged', 'plugged'), pluggedOnly: true };
+  const html = renderToStaticMarkup(<MountDelayReport resolution={{ ...resolution(), policy: 'carrier-ballistic-v3',
+    mounts: other ? [plugged, manual('Home/Delay', 5, 'Second')] : [plugged] }} />);
+  expect(html).toContain('A motor sold only plugged has no charge to time, so it gets no delay advice.');
+  expect(html.includes('Fixed-delay advice needs an established ballistic optimum')).toBe(other);
+});
+
 it.each([['never', 'Did not ignite'], ['after-landing', 'Ignited after landing']] as const)(
   'S7a-1 / Dec21:S7a-b2 qualifies a recorded %s mount without printing its provisional charge', (ignition, text) => {
   const r = resolution(manual('Home/K500', 7));

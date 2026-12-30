@@ -104,3 +104,26 @@ it('draws each legend sample with the plotted line’s device-px dash and width 
   expect(widths).toEqual([5, 5]);
   vi.restoreAllMocks();
 });
+
+it('wraps an overwide legend label and draws one sample beside its first line', async () => {
+  const source = document.createElement('canvas');
+  source.width = 180; source.height = 90;
+  const label = 'Corrective moment coefficient (dimensionless) - decreasing';
+  const width = (text: string) => text.length * 7;
+  const ctx = {
+    fillRect: vi.fn(), fillText: vi.fn<(s: string, x: number, y: number) => void>(), drawImage: vi.fn(),
+    measureText: (s: string) => ({ width: width(s) }), stroke: vi.fn(), save: vi.fn(), restore: vi.fn(),
+    beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), setLineDash: vi.fn(),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob(['png'])));
+  try {
+    await plotPng(source, [], 'white', 'black', { entries: [{ label, color: 'black' }], strokeWidth: 2 });
+    const lines = ctx.fillText.mock.calls;
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.map(([text]) => text).join(' ')).toBe(label);
+    expect(lines.every(([text, x]) => x + width(text) <= source.width - 12)).toBe(true);
+    expect(ctx.stroke).toHaveBeenCalledOnce();
+    expect(ctx.moveTo.mock.calls[0]?.[1]).toBeLessThan(lines[0]![2]);
+  } finally { vi.restoreAllMocks(); }
+});

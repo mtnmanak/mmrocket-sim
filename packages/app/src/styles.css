@@ -3973,7 +3973,8 @@ label.file-btn:focus-within {
   margin-top: 8px;
 }
 
-.simdet-grid td {
+.simdet-grid td,
+.simdet-grid th.simdet-label {
   font-family: var(--font-data);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
@@ -3982,6 +3983,12 @@ label.file-btn:focus-within {
 
 .simdet-label {
   color: var(--text-secondary);
+}
+
+th.simdet-label {
+  font-size: inherit;
+  font-weight: normal;
+  text-align: left;
 }
 
 .simdet-delay {
@@ -5123,7 +5130,8 @@ select.unit-chip:hover {
     font-size: 13px;
   }
 
-  .simdet-grid td {
+  .simdet-grid td,
+  .simdet-grid th.simdet-label {
     font-size: 13px;
   }
 
