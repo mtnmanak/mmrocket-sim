@@ -205,7 +205,7 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
       savedWin.current = x0 != null && x1 != null && sc.min != null && sc.max != null
         ? { min: sc.min, max: sc.max, x0, x1 }
         : null;
-      savedVisibility.current = new Map(lines.map((line, i) => [line.label, plot.series[i + 1]?.show !== false]));
+      savedVisibility.current = new Map(lines.map((line, i) => [line.label, plot.series?.[i + 1]?.show !== false]));
       obs.disconnect();
       chart.current = null;
       plot.destroy();

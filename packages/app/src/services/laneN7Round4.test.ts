@@ -12,9 +12,9 @@ const deep = { ...readable, details: Array.from({ length: 20 }).reduce<unknown>(
 it.each([
   ['broken JSON', 'No warnings could be read.'],
   [JSON.stringify([readable, null]), 'The readable warnings were kept.'],
-  [JSON.stringify([deep]), 'Only stop and high-priority warnings were kept'],
-  [JSON.stringify(Array.from({ length: MAX_STORED_WARNINGS + 1 }, () => readable)), 'Only stop and high-priority warnings were kept'],
-  [JSON.stringify([{ ...readable, ...Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`field${i}`, i])) }]), 'Only stop and high-priority warnings were kept'],
+  [JSON.stringify([deep]), 'No warning details were kept.'],
+  [JSON.stringify(Array.from({ length: MAX_STORED_WARNINGS + 1 }, () => readable)), 'No warning details were kept.'],
+  [JSON.stringify([{ ...readable, ...Object.fromEntries(Array.from({ length: 35 }, (_, i) => [`field${i}`, i])) }]), 'No warning details were kept.'],
 ])('R4 describes the warning read branch for %s', (raw, wording) => {
   const xml = exportOrk({ name: 'Warnings', tree: defaultTree(), launch: DEFAULT_CONDITIONS,
     configs: [{ id: 'c1', name: 'Flight', isDefault: true, motors: {} }], activeConfigId: 'c1',

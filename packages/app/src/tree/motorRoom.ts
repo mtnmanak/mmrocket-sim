@@ -558,11 +558,12 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
       contact = Math.max(exposedContact(start, end, boreAt),
         shellStop(start, Math.min(end, mine.start), reach, loadedAssumedCan && assumedBore ? () => outer : boreAt));
     } else if (node.type === 'innertube') {
-      if (mountAncestors.has(node.id)) continue;
+      // A tube that reaches the motor's seat lines the mount (a sleeve, or the liner of a RASAero fin can).
+      // Whether the case fits through it is a question of diameter, not of length.
+      if (mountAncestors.has(node.id) || end >= Math.min(mountAft, motorAft) - STATION_TOLERANCE_M) continue;
       const { radii, centres: tubeCentres } = blockerGeometry(node);
       if (!radii) continue;
-      contact = stockContact(start, Math.min(end, motorAft, radii.inner > 0 ? mountAft : Infinity),
-        tubeMotor, radii, tubeCentres);
+      contact = stockContact(start, end, tubeMotor, radii, tubeCentres);
     } else if (bulkhead || node.type === 'engineblock') {
       contact = -Infinity;
       // The station map holds instance zero. Preserve the flush bulkhead
