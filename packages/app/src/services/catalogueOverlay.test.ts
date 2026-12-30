@@ -853,12 +853,10 @@ describe('checkForCatalogueUpdates — the button', () => {
     // Until 2026-10-01 the shipped catalogue itself carried two rows that fail
     // screenEntry, exactly as thrustcurve.org lists them, and this test held a
     // live pull returning them unchanged to refusing nothing. They are corrected
-    // now (scripts/motor-corrections.mjs), with the AeroTech K62N's length since,
-    // and thrustcurve.org still serves the known-bad figures, so a live pull
-    // returns them DIFFERENT from the shipped rows. Without the same corrections
-    // on the live side they would arrive as changes: the two impossible ones
-    // refused by the screen and reported on every check, and the K62N's 274 mm,
-    // a length the screen passes, applied, putting the error back everywhere.
+    // now (scripts/motor-corrections.mjs), and while thrustcurve.org still serves
+    // a known-bad figure, a live pull returns that row DIFFERENT from the shipped
+    // one. Without the same corrections on the live side it would arrive as a
+    // change, putting the error back everywhere.
     const live = MOTOR_DB.map((m) => {
       const c = MOTOR_CORRECTIONS.find((x) => x.motorId === m.motorId);
       if (!c) return m;
@@ -880,12 +878,14 @@ describe('checkForCatalogueUpdates — the button', () => {
 
   it('still reports a corrected row that the catalogue moves to a third figure, as any change', async () => {
     // The corrections hide only their own known-bad figure, never a real move.
-    const id = '5f4294d200023100000000f5'; // Contrail J234-BG, shipped corrected to 922 mm
-    const live = MOTOR_DB.map((m) => (m.motorId === id ? { ...m, length: 914 } : m));
+    const [{ motorId: id, fields }] = MOTOR_CORRECTIONS as unknown as [{ motorId: string; fields: Record<string, { bad: number }> }];
+    const [[field, { bad }]] = Object.entries(fields) as [[string, { bad: number }]];
+    const third = bad + 1;
+    const live = MOTOR_DB.map((m) => (m.motorId === id ? { ...m, [field]: third } : m));
     const spy = stubCatalogue(live);
     const { overlay } = await checkForCatalogueUpdates({ fetchImpl: spy as unknown as typeof fetch, force: true });
-    expect(overlay.changed.map((c) => [c.motorId, c.fields])).toEqual([[id, ['length']]]);
-    expect(getCatalogue().find((m) => m.motorId === id)!.length).toBe(914);
+    expect(overlay.changed.map((c) => [c.motorId, c.fields])).toEqual([[id, [field]]]);
+    expect(getCatalogue().find((m) => m.motorId === id)).toMatchObject({ [field]: third });
   });
 
   it('refuses a CHANGE that makes a motor implausible, and keeps the shipped row', async () => {

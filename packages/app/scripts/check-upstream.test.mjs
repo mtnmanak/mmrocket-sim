@@ -9,6 +9,7 @@ import {
   auditFix, checkAdvisories, npmAdvisories, runtimeNodes, wranglerAdvisories, wranglerPins,
 } from '../../../scripts/upstream-advisories.mjs';
 import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
+import { retired } from './motor-corrections.testSupport.mjs';
 import { CORRECTIONS, MATERIAL_CORRECTIONS, UPSTREAM_WATCH } from './apply-preset-corrections.mjs';
 import { createThrustcurveFetch, ThrustcurveChallengeError, ThrustcurveUnavailableError } from './thrustcurve-client.mjs';
 import * as thrustcurveClient from './thrustcurve-client.mjs';
@@ -650,7 +651,7 @@ describe('thrustcurve.org rows this app corrects', () => {
     }
   });
 
-  const contrail = MOTOR_CORRECTIONS.find((c) => c.designation === 'J234-BG');
+  const contrail = retired('J234-BG');
   const liveRow = (length) => ({ motorId: contrail.motorId, designation: 'J234-BG', length });
 
   it('says the correction is still needed while thrustcurve.org serves the known-bad figure', () => {

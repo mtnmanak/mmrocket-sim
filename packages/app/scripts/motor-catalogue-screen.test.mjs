@@ -17,10 +17,9 @@ import { screenEntry } from '../src/services/catalogueOverlay.ts';
  * applied to LIVE rows, deliberately, and the catalogue it was compared against
  * shipped two rows it refuses: Contrail J234-BG at 9,122 mm long — a hybrid nine
  * metres long, whose centre of gravity the app put 4.56 m from its front — and
- * Cesaroni 25E75-17A with 104 g of propellant in a 52 g motor. Both are
- * thrustcurve.org's own figures, unchanged there since 2019, and both are now
- * corrected from the manufacturer's and the certifying body's published data
- * (scripts/motor-corrections.mjs). A row that fails here is fixed the same way —
+ * Cesaroni 25E75-17A with 104 g of propellant in a 52 g motor. Both were
+ * thrustcurve.org's own figures from 2019 until it fixed them on 30 December 2026;
+ * until then scripts/motor-corrections.mjs corrected them. A row that fails here is fixed the same way —
  * a sourced entry in that table — or not at all: never by loosening the screen.
  */
 const here = dirname(fileURLToPath(import.meta.url));

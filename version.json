@@ -1,5 +1,5 @@
 {
-  "version": "0.292",
+  "version": "0.293",
   "released": "2026-12-30",
-  "note": "The TSP D20 flies the maker’s thrust curve again."
+  "note": "Motor data with the corrections thrustcurve.org made on 30 December."
 }

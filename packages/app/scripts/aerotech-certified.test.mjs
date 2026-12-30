@@ -78,8 +78,7 @@ const FIGURES = [...CERTIFIED, ...MEASURED];
  * agree on length to 0.31 % (the F67C's 112 mm for the letter's 112.35), 39 on
  * loaded mass to 0.23 % (the H14ST's 230 g for 229.47), and 37 of the 38 whose
  * letter gives a propellant mass to 0.30 % (the G75M's 67 g for 66.8). The rest
- * are the J99N and the B6W's loaded mass, both in KNOWN, and the K62N's length,
- * which motor-corrections.mjs corrects.
+ * are the J99N and the B6W's loaded mass, both in KNOWN.
  */
 const TOLERANCE = 0.005;
 
