@@ -930,29 +930,6 @@ export function flightIdentity(s: ExFlightSnapshot): string {
   return JSON.stringify([s.designation, s.diameter, s.length, s.times, s.thrusts, s.masses, s.cgX]);
 }
 
-/** The installed flight data and its source definition, independent of the selected delay or archive ID. */
-export function mountedExDefinitionKey(spec: MotorSpec): string {
-  const ex = (spec as RepairedMotorSpec).exDefinition;
-  return JSON.stringify([flightIdentity(spec), validStoredExDefinition(ex) ? exMotorIdentity(ex!) : null]);
-}
-
-/** Legacy mounts carry only the exact engine data. Compare everything they could capture. */
-export function sameMountedExDefinition(a: MotorSpec, b: MotorSpec): boolean {
-  const aDefinition = (a as RepairedMotorSpec).exDefinition;
-  const bDefinition = (b as RepairedMotorSpec).exDefinition;
-  return validStoredExDefinition(aDefinition) && validStoredExDefinition(bDefinition)
-    ? mountedExDefinitionKey(a) === mountedExDefinitionKey(b)
-    : flightIdentity(a) === flightIdentity(b);
-}
-
-/** Attach source data to a legacy curve only when the source reproduces its flown definition. */
-export function mountedExSource(id: string, spec: MotorSpec, lookup = getExMotor): ExMotor | undefined {
-  const captured = (spec as RepairedMotorSpec).exDefinition;
-  if (captured !== undefined) return captured;
-  const live = lookup(id);
-  return live && sameMountedExDefinition(spec, exToMotorSpec(live, spec.ejectionDelay)) ? live : undefined;
-}
-
 /** V257-3: resolve legacy shared IDs using evidence from the mounted motor. */
 export function legacyExLibraryMatch<T extends ExLibraryEntry>(library: readonly T[], id: string, spec?: Partial<MotorSpec>,
   delays?: readonly number[]): { entry: T | undefined; ambiguous: boolean } {

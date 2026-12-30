@@ -42,7 +42,6 @@ import {
   withoutLabelDelay, type MotorDbEntry, type RasaeroMotorNames,
 } from './motorDb.js';
 import { delayPolicy, fixedPluggedOnly, listsOnlyPluggedDelays } from './motorDelayPolicy.js';
-import { displayNamedMotorManufacturer } from './motorManufacturer.js';
 import { decodeXml, escapeXml as esc, lookupTable, parseDecimal, xmlRawText, xmlText as text } from './xmlUtil.js';
 import { matcherEngineName } from '../../scripts/matcher-engine-name.mjs';
 import { gunzipCapped, unzipMember } from './zipMember.js';
@@ -2123,11 +2122,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
 
     for (const stage of overrideStages) {
       const figures = includedMotorFigures(stage);
-      if (figures) {
-        const mountId = aftTube(stage)?.id;
-        const manufacturer = mountId ? displayNamedMotorManufacturer(chosen?.motors[mountId]?.manufacturer) : undefined;
-        stage[STATED_STAGE_FIGURES] = { ...figures, mountId, ...(manufacturer ? { manufacturer } : {}) };
-      }
+      if (figures) stage[STATED_STAGE_FIGURES] = { ...figures, mountId: aftTube(stage)?.id };
     }
     const values = Object.fromEntries(overrideStages.map(s => {
       const repairs: string[] = [];

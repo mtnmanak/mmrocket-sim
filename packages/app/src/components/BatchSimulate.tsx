@@ -27,7 +27,7 @@ import { sheetsToXlsx, type Sheet } from '../services/xlsx.js';
 import {
   classLabel, classesFittingMount, fitsMount, manufacturersForMount, impulseClassesForMount, impulseLetter, filterMotors, matchesMotorModelText, matchesMotorText,
 } from '../services/motorDb.js';
-import { acknowledgeExMotorIdRepair, exToDbEntry, exToMotorSpec, loadExMotors } from '../services/exMotors.js';
+import { acknowledgeExMotorIdRepair, exToDbEntry, loadExMotors } from '../services/exMotors.js';
 import { delayPolicy, fixedPluggedOnly } from '../services/motorDelayPolicy.js';
 import { loadoutMotorNames, mountedDelayEntry } from '../services/motorLabels.js';
 import { commentChecksOf, commentsOf, commentTypesOf, mainFlightStoppedClimbing, runHasDanger, runStabilityState, withoutUnavailableSafetyComments, type DesignMatchKey, type SimRun } from '../services/simReport.js';
@@ -391,7 +391,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const halvesName = clusterSplit ? `mixed ${clusterSplit.groupSize}+${clusterSplit.groupSize}` : '';
   const [rows, setRows] = useState<BatchRow[]>([]);
   const [sweepSetup, setSweepSetup] = useState<{
-    targetNames: string[]; targetIds: string[]; planned: number; safetyLimits?: Partial<SafetyLimits>;
+    targetNames: string[]; targetIds: string[]; planned: number; weighed?: BatchWeighed; safetyLimits?: Partial<SafetyLimits>;
   } | null>(null);
   const sweepSafetyDisclosure = safetyLimitsText(sweepSetup?.safetyLimits, prefs.units);
   const sweepMinimums = discloseMinimums(sweepSetup?.safetyLimits);
@@ -484,7 +484,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
   const motorNames = useMemo(() => batchMotorNames(allMotors), [allMotors]);
   const groupMatchesLoaded = (group: string[], motorId: string): boolean => {
     const ex = listedExMotors.get(motorId);
-    const picked = ex ? exToMotorSpec(ex, Infinity) : undefined;
+    const picked = ex?.flightSnapshot ?? (ex ? { diameter: ex.diameter / 1000, length: ex.length / 1000 } : undefined);
     return group.every(id => batchMotorMatchesLoaded(motorId, picked, assignedMotorIds[id],
       assignedMountMotors[id]?.spec ?? assignedMotors[id]));
   };
@@ -599,7 +599,7 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     batchFingerprint.current = undefined;
     setRows([]);
     setSavedRuns(new Map());
-    setSweepSetup({ targetNames: disclosure.targetNames, targetIds, planned: totalFlights, safetyLimits: prefs.safetyLimits });
+    setSweepSetup({ targetNames: disclosure.targetNames, targetIds, planned: totalFlights, weighed, safetyLimits: prefs.safetyLimits });
     const ctrl = new AbortController();
     abort.current = ctrl;
     // try/finally, so `running` can never stick. Anything that throws outside
@@ -1182,14 +1182,10 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
           const delta = noticeQuantity('mass', weighed.deltaKg, prefs.units);
           const name = noteText(weighed.name ?? '') || 'the weighed motor';
           const mountLabel = noteText(mounts.find(m => m.id === weighed.mountId)?.label ?? 'another mount');
-          const weighingSpec = (id: string) => {
-            const ex = listedExMotors.get(id);
-            return ex ? exToMotorSpec(ex, Infinity) : undefined;
-          };
-          const matched = candidates.find(e => isWeighedCandidate(e, weighed, weighingSpec(e.motorId)));
+          const matched = candidates.find(e => isWeighedCandidate(e, weighed));
           const fliesMixed = splits.length > 0 && candidates.length > 1;
           const weighedMixed = matched && fliesMixed && splits.some(split =>
-            split.mountGroups?.some(ids => mixedGroupUsesWeighing(matched, ids, weighed, weighingSpec(matched.motorId))));
+            split.mountGroups?.some(ids => mixedGroupUsesWeighing(matched, ids, weighed)));
           const text = targetIds.includes(weighed.mountId)
             ? (!matched
               ? `Weighed pad mass: ${name}, the motor it was weighed with, is not among these candidates, so every row flies at its catalogue weight.`
@@ -1361,12 +1357,13 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                 {/* Keyed on the row's own identity (batchRowKey: configuration
                     plus the motor ids flown), never on its label or its sorted
                     position — see batchRowKey for what each of those broke. */}
-                {table.shown.map(({ key, label, combo, run, exitM, error, failed, optimumForPlugged, weighed: rowWeighed, replacementEx, replacementWeighing, mirrors, bestSoldDelayMounts }) => {
+                {table.shown.map(({ key, entry, label, combo, run, exitM, error, failed, optimumForPlugged, weighed: mixedWeighed, mirrors, bestSoldDelayMounts }) => {
                   const hasLoadout = validBatchMounts(run?.batchMounts);
                   const loadoutText = run && (hasLoadout || run.batchMounts === undefined) ? batchLoadoutText(run) : null;
                   // A row recorded without its loadout says so once, below, and never names the sentinel as a flight.
                   const loadout = loadoutText === LOADOUT_UNAVAILABLE ? null : loadoutText;
                   const loadoutUnavailable = !loadout && !hasLoadout;
+                  const flownWeighed = sweepSetup?.weighed;
                   const savedRun = run && savedRuns.get(run.id);
                   const stability = run ? runStabilityState(run) : null;
                   const ignitionWarning = run?.simWarnings?.find(w => flightWarningCode(w) === LATE_IGNITION_CODE);
@@ -1391,11 +1388,8 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
                     <td>
                       {label}
                       {/* The one single-motor row that flew with the weighed hardware on. */}
-                      {run && rowWeighed && <span className="motor-db-meta"> · weighed</span>}
-                      {run && replacementEx && <span className="motor-db-meta"> · library replacement</span>}
-                      {run && replacementWeighing && <Note as="div" tier="caution">
-                        This library definition changed after the weighing. This row uses the motor file’s mass.
-                      </Note>}
+                      {run && (combo ? mixedWeighed : flownWeighed && sweepSetup.targetIds.includes(flownWeighed.mountId) && isWeighedCandidate(entry, flownWeighed))
+                        && <span className="motor-db-meta"> · weighed</span>}
                       {run && batchNozzleMark(run, exitM)}
                       {loadout && loadout !== label && <div className="motor-db-meta">{loadout}</div>}
                       {loadoutUnavailable && <div className="motor-db-meta">Flown loadout unavailable</div>}

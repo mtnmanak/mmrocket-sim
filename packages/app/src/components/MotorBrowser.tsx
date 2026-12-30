@@ -217,9 +217,8 @@ export interface CatalogueReceiptMotor {
   pendingChanges?: readonly CatalogueChange[];
 }
 
-export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, onSelect, onClose, loadedMotors, recoveryAdviceFor, beginSelection, fileMotorIds, initialExId }: {
+export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, onSelect, onClose, loadedMotors, recoveryAdviceFor, beginSelection, fileMotorIds }: {
   beginSelection?: () => MotorSelection;
-  initialExId?: string;
   /** Motors carried by the opened file on this mount, even when too wide. */
   fileMotorIds?: readonly string[];
   recoveryAdviceFor?: (delay: number, auto: boolean) => string | null;
@@ -338,18 +337,8 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     // Focus after the reset so the number field starts with a blank draft.
     rangeRow.current?.querySelector('input')?.focus();
   }, [hasRangeFilters]);
-  // Report legacy refusals once per opening, through the existing import status region.
-  const [initialEx] = useState(() => {
-    const notes: string[] = [];
-    const motors = loadExMotors(notes, prefs.units, false);
-    const flags = noteFlags(notes);
-    return { motors, notice: notes.join(' ') || null, tier: highestTier(flags), idRepair: flags.some(note => note.kind === 'I15.ex-library-ids') };
-  });
-  const [picked, setPicked] = useState<MotorDbEntry | null>(() => {
-    const replacement = initialExId ? initialEx.motors.find(motor => motor.motorId === initialExId) : undefined;
-    return replacement ? exToDbEntry(replacement) : null;
-  });
-  const [delay, setDelay] = useState<number | 'auto' | 'custom'>(() => picked ? defaultDelay(picked) ?? 'auto' : 0);
+  const [picked, setPicked] = useState<MotorDbEntry | null>(null);
+  const [delay, setDelay] = useState<number | 'auto' | 'custom'>(0);
   const [customDelay, setCustomDelay] = useState(6);
   const customDelayHintId = useId();
   const recoveryAdvice = picked ? recoveryAdviceFor?.(
@@ -366,6 +355,15 @@ export function MotorBrowser({ mountDiameterMm, boreAssumed, maxMotorLengthM, on
     setBusy(false);
   }, [picked, delay, customDelay]);
   const [error, setError] = useState<string | null>(null);
+  // Say which legacy imports were refused once per opening, through the
+  // existing import status region (audit 2026-10-11, S1c-5). Its tier is the
+  // loader's own (D7 I15: a stored motor that did not load is Caution).
+  const [initialEx] = useState(() => {
+    const notes: string[] = [];
+    const motors = loadExMotors(notes, prefs.units, false);
+    const flags = noteFlags(notes);
+    return { motors, notice: notes.join(' ') || null, tier: highestTier(flags), idRepair: flags.some(note => note.kind === 'I15.ex-library-ids') };
+  });
   useEffect(() => {
     if (initialEx.idRepair) acknowledgeExMotorIdRepair();
   }, [initialEx.idRepair]);

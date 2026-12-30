@@ -16,7 +16,7 @@ import { flownThroats, nozzleLoadCaution, nozzleShareWeights, withFlownNozzles, 
 import { num, numOpt, numOrNull } from '../tree/nodeNum.js';
 import { noteField, noteNameSample, noteText } from './noteField.js';
 import { exNozzleEntry, loadNozzleDb, nozzleForMountedEx, nozzleForMotorId, publishedThroatSync } from './nozzleDb.js';
-import { exToMotorSpec, requireListedExMotor, sameMountedExDefinition, type ExMotor } from './exMotors.js';
+import { exToMotorSpec, requireListedExMotor, type ExMotor } from './exMotors.js';
 import { includedMotorFigures } from './statedLaunchWeight.js';
 import { configurationMotorLabel, displayDesignation, displayMotorManufacturer, fitsMount, flownMotorLabel, getCatalogue, getCatalogueOverlay, legacyMotorLabel, motorLabel, isHighPower, type MotorDbEntry } from './motorDb.js';
 import { labelCatalogue, loadoutMotorNames, mountedDelayEntry, recordedLoadoutMotorNames } from './motorLabels.js';
@@ -32,6 +32,7 @@ import type { MountMotor } from '../model/design.js';
 import type { OrkMotorRef } from './orkFile.js';
 import { overrideFor } from './flightState.js';
 import { assignmentExit } from './motorAssignment.js';
+import { sameMotorCaseSize } from './configSync.js';
 import { flownDeployEvent } from '../tree/deployEvent.js';
 import type { DelayResolution } from './autoDelaySolver.js';
 import { flyLaunch, installedMounts, writeMountMotor } from './flightRunner.js';
@@ -301,7 +302,6 @@ export interface BatchWeighed {
    *  exMotorId existed, or a quick-pick reuse — are spelled 'EX/<designation>', and an EX candidate may then
    *  match on that spelling too. */
   pinned: boolean;
-  exSpec?: MotorSpec;
   /** Delay-stripped display name (App's baseLabel). */
   name: string;
   perMotorShiftKg: number;
@@ -313,10 +313,10 @@ export function typedExitApplies(typed: number | null, matchesLoaded: boolean): 
   return typed === 0 || (typed !== null && matchesLoaded);
 }
 
-/** An EX row inherits the typed exit only for the installed definition. */
-export function batchMotorMatchesLoaded(motorId: string, picked: MotorSpec | undefined,
-  loadedId: string | undefined, mounted: MotorSpec | undefined): boolean {
-  return motorId === loadedId && (!motorId.startsWith('ex:') || (picked !== undefined && (!mounted || sameMountedExDefinition(mounted, picked))));
+/** An EX row must use the mounted case as well as the mounted library ID. Case dimensions are in SI. */
+export function batchMotorMatchesLoaded(motorId: string, picked: Pick<MotorSpec, 'diameter' | 'length'> | undefined,
+  loadedId: string | undefined, mounted: Pick<MotorSpec, 'diameter' | 'length'> | undefined): boolean {
+  return motorId === loadedId && (!motorId.startsWith('ex:') || (picked !== undefined && (!mounted || sameMotorCaseSize(mounted, picked))));
 }
 
 /**
@@ -391,19 +391,17 @@ export function candidateIdentity(entry: Pick<MotorDbEntry, 'motorId' | 'manufac
 
 /** Is this candidate the weighed motor? Either spelling when the weighed record is not pinned to an EX id. */
 export function isWeighedCandidate(
-  entry: Pick<MotorDbEntry, 'motorId' | 'manufacturerAbbrev' | 'designation'>, weighed: BatchWeighed, picked?: MotorSpec,
+  entry: Pick<MotorDbEntry, 'motorId' | 'manufacturerAbbrev' | 'designation'>, weighed: BatchWeighed,
 ): boolean {
-  const matches = candidateIdentity(entry) === weighed.identity
+  return candidateIdentity(entry) === weighed.identity
     || (!weighed.pinned && `${entry.manufacturerAbbrev}/${entry.designation}` === weighed.identity);
-  return matches && (!entry.motorId.startsWith('ex:') || !weighed.exSpec
-    || (picked !== undefined && sameMountedExDefinition(weighed.exSpec, picked)));
 }
 
 /** Only separate-tube splits have a group that retains the original weighed mount. */
 export function mixedGroupUsesWeighing(
-  entry: Parameters<typeof isWeighedCandidate>[0], mounts: readonly string[] | undefined, weighed: BatchWeighed | undefined, picked?: MotorSpec,
+  entry: Parameters<typeof isWeighedCandidate>[0], mounts: readonly string[] | undefined, weighed: BatchWeighed | undefined,
 ): boolean {
-  return !!weighed && mounts?.includes(weighed.mountId) === true && isWeighedCandidate(entry, weighed, picked);
+  return !!weighed && mounts?.includes(weighed.mountId) === true && isWeighedCandidate(entry, weighed);
 }
 
 /**
@@ -414,7 +412,7 @@ export function batchFlownSpec(
   entry: Pick<MotorDbEntry, 'motorId' | 'manufacturerAbbrev' | 'designation'>, spec: MotorSpec,
   targetMountId: string, weighed: BatchWeighed | undefined,
 ): MotorSpec {
-  return weighed && targetMountId === weighed.mountId && isWeighedCandidate(entry, weighed, spec)
+  return weighed && targetMountId === weighed.mountId && isWeighedCandidate(entry, weighed)
     ? shiftMotorMass(spec, weighed.perMotorShiftKg) : spec;
 }
 
@@ -685,11 +683,8 @@ export interface BatchRow {
   /** A plugged-only motor flown at its optimum delay — see batchDelayRule. */
   optimumForPlugged?: boolean;
   bestSoldDelayMounts?: string[];
-  /** The row carries hardware on its recorded target mount. */
+  /** Separate-ring mixed row carrying hardware on its recorded target mount. */
   weighed?: boolean;
-  replacementEx?: true;
-  /** A replacement uses its file mass because the weighing belongs to the prior EX definition. */
-  replacementWeighing?: true;
   /** A motor outside the sweep targets kept its weighed hardware for this flight. */
   retainedWeighing?: true;
   /** Unflown symmetric loadouts; no flight or delay values are assigned to them. */
@@ -871,14 +866,8 @@ async function runOwnedBatchSweep(
   } = deps;
   const {
     tree, info, mounts, target, candidates: entries, splits, assignedMotors, assignedMotorIds,
-    model, autoDelay, launch, rocketName,
+    weighed, model, autoDelay, launch, rocketName,
   } = input;
-  const weighed = input.weighed && { ...input.weighed, exSpec: input.weighed.exSpec
-    ?? (input.weighed.pinned || input.weighed.identity.startsWith('EX/')
-      ? overrideFor(input.assignedMountMotors, input.weighed.mountId)?.spec : undefined) };
-  const replacedWeighing = (entry: BatchCandidate, picked: MotorSpec, ids: readonly string[]) =>
-    !!weighed?.exSpec && ids.includes(weighed.mountId) && isWeighedCandidate(entry, { ...weighed, exSpec: undefined })
-    && !isWeighedCandidate(entry, weighed, picked);
   const candidates = expandBatchCandidates(entries);
   assertBatchStage(tree);
   for (const split of splits) assertBatchStage(split.tree);
@@ -1034,12 +1023,10 @@ async function runOwnedBatchSweep(
     }
     return lookup;
   };
-  const publishedMountedExitFor = (id: string | undefined, spec?: MotorSpec) =>
-    id?.startsWith('ex:') && !deps.nozzleFor && spec ? nozzleForMountedEx(id, spec, lookupEx)?.exitDiameterM ?? null : exitFor(id);
-  const keptExitFor = (mountId: string, motorId: string | undefined) => {
-    const motor = overrideFor(input.assignedMountMotors, mountId);
-    return mountedNozzleExit(motor?.meta, () => publishedMountedExitFor(motorId, motor?.spec ?? overrideFor(assignedMotors, mountId)));
-  };
+  const publishedMountedExitFor = (id: string | undefined, motors = Object.values(input.assignedMountMotors ?? {})) =>
+    id?.startsWith('ex:') && !deps.nozzleFor ? nozzleForMountedEx(id, motors, lookupEx)?.exitDiameterM ?? null : exitFor(id);
+  const keptExitFor = (mountId: string, motorId: string | undefined) =>
+    mountedNozzleExit(overrideFor(input.assignedMountMotors, mountId)?.meta, () => publishedMountedExitFor(motorId));
 
   type NozzlePick = { entry: BatchCandidate; spec: MotorSpec };
   const pickedNozzle = (mountId: string, { entry, spec }: NozzlePick): Pick<MotorMeta, 'statedNozzleExitM'> => {
@@ -1060,7 +1047,7 @@ async function runOwnedBatchSweep(
     return fresh.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: fresh.meta.statedNozzleExitM };
   };
   const pickedExitFor = (mountId: string, pick: NozzlePick) =>
-    mountedNozzleExit(pickedNozzle(mountId, pick), () => publishedMountedExitFor(pick.entry.motorId, pick.spec));
+    mountedNozzleExit(pickedNozzle(mountId, pick), () => publishedMountedExitFor(pick.entry.motorId));
 
   /*
    * The motors firing BESIDE the candidate, on the same stage. A batch refuses
@@ -1088,8 +1075,6 @@ async function runOwnedBatchSweep(
     const mounted = overrideFor(input.assignedMountMotors, mountId)?.spec ?? overrideFor(assignedMotors, mountId);
     return batchMotorMatchesLoaded(motorId, spec, overrideFor(assignedMotorIds, mountId), mounted);
   };
-  const usesReplacement = (entry: BatchCandidate, spec: MotorSpec, ids: readonly string[]) => entry.motorId.startsWith('ex:')
-    && ids.some(id => overrideFor(assignedMotorIds, id) === entry.motorId && !matchesLoadedMotor(id, entry.motorId, spec));
   // A hand load onto an empty stage keeps a positive exit. Classic stores it in the design key.
   const classicKeepsTyped = !kbf && typedStageExitM !== null
     && !mounts.some(m => overrideFor(assignedMotors, m.id) !== undefined && !input.refusedMountIds?.includes(m.id) && !refused.has(m.id));
@@ -1350,7 +1335,7 @@ async function runOwnedBatchSweep(
       return id ? [id] : [];
     }));
     const reportExits = new Map(pressureThrustActive(flownModel)
-      ? await Promise.all([...ids].map(async id => [id, await exitFor(id)] as const)) : []);
+      ? await Promise.all([...ids].map(async id => [id, await publishedMountedExitFor(id, firing.map(([, motor]) => motor))] as const)) : []);
     let nozzleCaution: string | undefined;
     if ((keepTypedExit || unavailableExits.size) && pressureThrustActive(flownModel)) {
       const nozzleTree = keepTypedExit || typedStageExitM === null ? probeTree
@@ -1388,8 +1373,7 @@ async function runOwnedBatchSweep(
     const resolved = motorAdvisoriesFor(firing, flight.delayResolution.mounts, candidateEntries).advisoryMotors;
     const recordedNames = new Map(batchMounts?.map(mount => [mount.mountId, mount.motor]));
     const named = resolved.map(([id, motor]) => [id, { ...motor, label: recordedNames.get(id) ?? motor.label }] as const);
-    return flownCurveReports(named, flight.mountNames, catalogue,
-      pressureThrustActive(flight) ? id => flight.reportExits.get(id) : undefined);
+    return flownCurveReports(named, flight.mountNames, catalogue, id => flight.reportExits.get(id));
   };
 
   const n = candidates.length;
@@ -1483,7 +1467,7 @@ async function runOwnedBatchSweep(
           },
           noListedDelay: listsNoDelay(entry),
         })), tree, undefined, designMountNames, keepTypedExit);
-      const appliedWeighed = weighed && targetIds.includes(weighed.mountId) && isWeighedCandidate(entry, weighed, spec);
+      const appliedWeighed = weighed && targetIds.includes(weighed.mountId) && isWeighedCandidate(entry, weighed);
       const carriedWeighing = appliedWeighed && f.delayResolution.mounts.some(mount => mount.mountId === weighed.mountId);
       const physicsComponents = (kbf ? keyTree : await classicKeyTree(tree, f.assigned, keepTypedExit)).components;
       const provenance = provenanceKeyOf({
@@ -1559,9 +1543,6 @@ async function runOwnedBatchSweep(
       if (f.optimumForPlugged) notePluggedAtOptimum(run, 1);
       out.push({
         key, entry, label: motorDisplayName === undefined ? label : `${displayMaker} ${motorDisplayName}`, combo: false, run, exitM,
-        ...(carriedWeighing ? { weighed: true } : {}),
-        ...(usesReplacement(entry, spec, targetIds) ? { replacementEx: true } : {}),
-        ...(replacedWeighing(entry, spec, targetIds) ? { replacementWeighing: true } : {}),
         ...(f.retainedWeighing ? { retainedWeighing: true } : {}),
         ...(f.optimumForPlugged ? { optimumForPlugged: true } : {}),
         ...(f.bestSoldDelayMounts.length ? { bestSoldDelayMounts: f.bestSoldDelayMounts } : {}),
@@ -1688,7 +1669,7 @@ async function runOwnedBatchSweep(
         // The split tree is what this candidate flies — its group mounts do
         // not exist in `tree`, and the replaced cluster mount's motor is not
         // aboard the shared Launch runner's probe.
-        const appliedWeighed = split.mountGroups?.some((ids, k) => mixedGroupUsesWeighing(entries[k]!, ids, weighed, specs[k])) ?? false;
+        const appliedWeighed = split.mountGroups?.some((ids, k) => mixedGroupUsesWeighing(entries[k]!, ids, weighed)) ?? false;
         const picks = new Map(groups.flatMap((ids, k) => ids.map(id => [id, { entry: entries[k]!, spec: specs[k]! }] as const)));
         const weights = await weightsFor(split.tree, picks,
           keepTypedExit, split.mountGroups ? undefined : target.id);
@@ -1818,10 +1799,6 @@ async function runOwnedBatchSweep(
           key, entry: entries[0]!, label: knownPolicy ? comboLabel('label') : label, combo: true, run, exitM,
           ...(mirrors.length ? { mirrors } : {}),
           ...(appliedWeighed ? { weighed: true } : {}),
-          ...(entries.some((entry, k) => usesReplacement(entry, specs[k]!, split.mountGroups?.[k] ?? [target.id]))
-            ? { replacementEx: true } : {}),
-          ...(entries.some((entry, k) => replacedWeighing(entry, specs[k]!, split.mountGroups?.[k] ?? [target.id]))
-            ? { replacementWeighing: true } : {}),
           ...(f.retainedWeighing ? { retainedWeighing: true } : {}),
           ...(f.optimumForPlugged ? { optimumForPlugged: true } : {}),
           ...(f.bestSoldDelayMounts.length ? { bestSoldDelayMounts: f.bestSoldDelayMounts } : {}),

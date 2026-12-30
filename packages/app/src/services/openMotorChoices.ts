@@ -232,7 +232,7 @@ export async function applyOpenMotorChoices(
       delete identity.statedNozzleExitM;
       delete identity.cdx1SourceEngine;
     }
-    const wideNote = tooWideExitNote(ref.designation, identity.statedNozzleExitM, spec.diameter, units);
+    const wideNote = tooWideExitNote(ref.designation, identity.statedNozzleExitM, spec.diameter);
     if (wideNote) delete identity.statedNozzleExitM;
     const motor = mountMotorFromDb(db, spec, delay,
       old?.ignition ?? { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 },

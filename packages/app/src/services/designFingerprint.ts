@@ -95,6 +95,7 @@ function designXml(design: FingerprintDesign, exMotors: readonly ExMotor[], refu
     }));
     const motors = orkMotorSet({ records, refs: config.unmatchedRefs, tree, mountIds,
       configKey: config.id, first: 'records', exLibrary });
+    const physicalRecords = Object.values(records);
     for (const [id, motor] of Object.entries(motors)) {
       const record = ownEntry(records, id);
       if (!record) continue;
@@ -114,7 +115,7 @@ function designXml(design: FingerprintDesign, exMotors: readonly ExMotor[], refu
       if (motor.exMotorId !== undefined) {
         const effectiveId = record.meta.exMotorId ?? record.meta.motorId;
         motor.fingerprintExExit = effectiveId?.startsWith('ex:')
-          ? nozzleForMountedEx(effectiveId, record.spec, key => exById.get(key))?.exitDiameterM ?? null
+          ? nozzleForMountedEx(effectiveId, physicalRecords, key => exById.get(key))?.exitDiameterM ?? null
           : null;
       }
     }

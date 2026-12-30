@@ -1,4 +1,5 @@
-import type { MotorSpec } from '@online-openrocket/engine';
+import type { MountMotor } from '../model/design.js';
+import type { RepairedMotorSpec } from './thrustcurve.js';
 /**
  * Nozzle exit diameters looked up by motor, from manufacturers' published
  * figures or measurements of the nozzle itself.
@@ -28,7 +29,7 @@ import type { MotorSpec } from '@online-openrocket/engine';
  * assigned, and the entry chunk should not carry it.
  */
 
-import { exitDiameterFromRse, getExMotor, mountedExSource, type ExMotor } from './exMotors.js';
+import { exitDiameterFromRse, getExMotor, type ExMotor } from './exMotors.js';
 import { nozzleData } from './nozzleData.js';
 import { getCatalogue, type MotorDbEntry } from './motorDb.js';
 import { nozzleCaseDiffers } from '../../scripts/nozzle-case.mjs';
@@ -205,7 +206,6 @@ export function publishedThroatSync(motorId: string, catalogue = getCatalogue())
 }
 
 export const nozzleDbFailed = (): boolean => failed && byMotorId === null;
-export const nozzleDbReady = (): boolean => byMotorId !== null;
 export const nozzleLoadFailure = 'Nozzle data could not be loaded, so the flight used no automatic exit.';
 
 function toEntry(m: RawMotor): BundledEntry | null {
@@ -310,8 +310,11 @@ export async function nozzleForMotorId(motorId: string | undefined, catalogue = 
   // was read past and the builder had to type it back by hand, on a field the
   // app then cleared from under them the next time they changed motors.
   //
-  // An ID-only lookup describes a library candidate. Mounted motors use
-  // nozzleForMountedEx with the spec on that tube.
+  // The entry is synthesised rather than stored: the EX library is the single
+  // source of truth for it, so a motor re-imported from a corrected file is
+  // corrected here too, with no second copy to go stale. `manufacturer` is the
+  // file's own `mfg`, because the panel says whose figure this is out loud and
+  // it must never credit AeroTech with a number out of somebody's own file.
   if (motorId.startsWith('ex:')) {
     return exNozzleEntry(getExMotor(motorId));
   }
@@ -349,9 +352,11 @@ export function resetNozzleDbCache(): void {
   notify();
 }
 
-/** A captured source owns the exit, including an absent exit. Older mounts can use a library source with the same flight data. */
+/** Live EX library first; only a deleted entry falls back to its mounted file. */
 export function nozzleForMountedEx(
-  id: string, spec: MotorSpec | undefined, lookup = getExMotor,
+  id: string, motors: readonly MountMotor[], lookup = getExMotor,
 ): NozzleEntry | null {
-  return spec ? exNozzleEntry(mountedExSource(id, spec, lookup)) : null;
+  const live = lookup(id);
+  const mounted = motors.find(m => m.meta.exMotorId === id);
+  return exNozzleEntry(live ?? (mounted?.spec as RepairedMotorSpec | undefined)?.exDefinition);
 }

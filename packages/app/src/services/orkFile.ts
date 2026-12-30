@@ -1145,7 +1145,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           }, () => invalidNumberNote(motorEl, 'nozzleexitdiameter', notes, invalidExitAction),
         );
         let exit = storedExit ?? (nativeExit || undefined);
-        const wide = tooWideExitNote(designation, exit, caseDiameter, units);
+        const wide = tooWideExitNote(designation, exit, caseDiameter);
         if (wide) {
           // Once per motor, however many configurations use it.
           if (!tooWideNoted.has(wide)) cautionNote(notes, 'I11.motor-nozzle-exit-too-wide', wide);
@@ -4112,7 +4112,7 @@ export function exportOrk({
       const value = owns && c.id !== active?.id ? c.stageMassOverrides![node.id!]! : captureStageMass(node);
       emit(depth, `<stagemassconfiguration configid="${escapeXmlAttr(c.id)}"${statedStageAttribute(node, value)}>`);
       overrides(depth + 1, { type: 'stage', ...value });
-      const motorMark = includedMotorElement({ type: 'stage', ...value }, !forFingerprint);
+      const motorMark = includedMotorElement({ type: 'stage', ...value });
       if (motorMark) emit(depth + 1, motorMark);
       emit(depth, '</stagemassconfiguration>');
     }
@@ -5056,25 +5056,20 @@ export function exportOrk({
 function readIncludedMotor(el: XmlElement, node: ComponentNode, notes: string[]): void {
   // The figure belongs to the tag whose text is used, which is the last valid one.
   let only = null as string | null;
-  let manufacturer = null as string | null;
-  const mark = scalarText(el, ':scope > overrideincludesmotor', notes, null, field => {
-    only = field.getAttribute('figure');
-    manufacturer = field.getAttribute('manufacturer');
-  });
+  const mark = scalarText(el, ':scope > overrideincludesmotor', notes, null, field => { only = field.getAttribute('figure'); });
   if (!mark) return;
   node[OVERRIDE_INCLUDES_MOTOR] = mark;
   const figures = includedMotorFigures(node, only === 'mass' || only === 'cg' ? only : undefined);
-  if (figures) node[STATED_STAGE_FIGURES] = { ...figures, ...(manufacturer ? { manufacturer } : {}) };
+  if (figures) node[STATED_STAGE_FIGURES] = figures;
   else delete node[OVERRIDE_INCLUDES_MOTOR];
 }
 
-function includedMotorElement(node: ComponentNode, includeMaker = true): string | null {
+function includedMotorElement(node: ComponentNode): string | null {
   const figures = includedMotorFigures(node);
   if (!figures) return null;
   const scope = figures.massKg === undefined && numOpt(node, 'overrideMass') !== undefined ? ' figure="cg"'
     : figures.cgM === undefined && numOpt(node, 'overrideCGX') !== undefined ? ' figure="mass"' : '';
-  const maker = includeMaker && figures.manufacturer ? ` manufacturer="${escapeXml(figures.manufacturer)}"` : '';
-  return `<overrideincludesmotor${scope}${maker}>${escapeXml(figures.motor)}</overrideincludesmotor>`;
+  return `<overrideincludesmotor${scope}>${escapeXml(figures.motor)}</overrideincludesmotor>`;
 }
 
 /**

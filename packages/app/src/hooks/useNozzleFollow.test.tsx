@@ -104,9 +104,9 @@ it.each([0.008, undefined])('J23N r5 App lookup keeps typed 12 mm across library
   const ex = { ...parseEng('G100 38 150 P 0.1 0.2 Home\n0 0\n0.5 200\n1 0')[0]!, exitDiameterM };
   addExMotors([ex]);
   const motors: MountMotor[] = [{ spec: exToMotorSpec(ex, 5), label: 'EX', meta: { label: 'EX', exMotorId: ex.motorId }, ignition: { event: 'launch', delay: 0 } }];
-  // Keep the loaded motor's own nozzle while the library is edited.
+  // The same live-first helper and closure over mounted motors App passes.
   const look: NozzleLookup = id => id?.startsWith('ex:')
-    ? Promise.resolve(nozzleForMountedEx(id, motors[0]?.spec)) : nozzleForMotorId(id);
+    ? Promise.resolve(nozzleForMountedEx(id, motors)) : nozzleForMotorId(id);
   const h = harness(tree(0.012), look);
   await h.show(loadout(ex.motorId));
   await act(async () => { addExMotors([{ ...ex, exitDiameterM: 0.018 }]); });
@@ -117,8 +117,7 @@ it.each([0.008, undefined])('J23N r5 App lookup keeps typed 12 mm across library
   const four = loadout(ex.motorId); four[0]!.motors[0]!.count = 4;
   await h.show(four);
   expect(exitOf(h.treeRef.current)).toBeUndefined();
-  expect(h.out.cleared).toEqual(exitDiameterM === undefined
-    ? { s1: { previousLabel: `${ex.motorId}-label`, previousM: 0.012 } } : {});
+  expect(h.out.cleared).toEqual({});
 });
 
 it('J4 S7e-b1 caches a first-sight EX exit for deletion followed by clustering', async () => {

@@ -5,27 +5,23 @@ import nozzles from '../data/nozzles.json';
 import { nozzleData } from './nozzleData.js';
 import { MOTOR_DB, MOTOR_DB_DATE, setCatalogueOverlay } from './motorDb.js';
 
-it('J23-EX resolves each mounted snapshot, including a captured absence', () => {
+it('J23N r5 live EX entry wins over every mounted snapshot, even when it has no exit', () => {
   const ex = { ...parseEng('G100 18 70 5 0.01 0.025 Home\n0 0\n0.1 100\n1 0\n')[0]!, exitDiameterM: 0.008 };
   const mounted = { spec: exToMotorSpec(ex, 5), label: 'EX', meta: { label: 'EX', exMotorId: ex.motorId }, ignition: { event: 'launch' as const, delay: 0 } };
-  const wider = { ...ex, diameter: 38, exitDiameterM: 0.027 };
-  addExMotors([wider]);
-  const second = exToMotorSpec(wider, 5);
-  expect(nozzleForMountedEx(ex.motorId, mounted.spec)?.exitDiameterM).toBe(0.008);
-  expect(nozzleForMountedEx(ex.motorId, second)?.exitDiameterM).toBe(0.027);
+  addExMotors([{ ...ex, exitDiameterM: 0.009 }]);
+  expect(nozzleForMountedEx(ex.motorId, [mounted])?.exitDiameterM).toBe(0.009);
   addExMotors([{ ...ex, exitDiameterM: undefined }]);
-  expect(nozzleForMountedEx(ex.motorId, mounted.spec)?.exitDiameterM).toBe(0.008);
-  expect(nozzleForMountedEx(ex.motorId, exToMotorSpec({ ...ex, exitDiameterM: undefined }, 5))).toBeNull();
+  expect(nozzleForMountedEx(ex.motorId, [mounted])).toBeNull();
   deleteExMotor(ex.motorId);
-  expect(nozzleForMountedEx(ex.motorId, mounted.spec)).toMatchObject({ exitDiameterM: ex.exitDiameterM, fromImportedFile: true });
-  expect(nozzleForMountedEx(ex.motorId, undefined)).toBeNull();
+  expect(nozzleForMountedEx(ex.motorId, [mounted])).toMatchObject({ exitDiameterM: ex.exitDiameterM, fromImportedFile: true });
+  expect(nozzleForMountedEx(ex.motorId, [])).toBeNull();
 });
 
 it.each([NaN, Infinity, -0.01, 0, 0.001, 10])('J23N r5 refuses deleted-library mounted EX exit %s', exitDiameterM => {
   const ex = { ...parseEng('G100 18 70 5 0.01 0.025 Invalid\n0 0\n0.1 100\n1 0\n')[0]!, exitDiameterM };
   deleteExMotor(ex.motorId);
   const mounted = { spec: exToMotorSpec(ex, 5), label: 'EX', meta: { label: 'EX', exMotorId: ex.motorId }, ignition: { event: 'launch' as const, delay: 0 } };
-  expect(nozzleForMountedEx(ex.motorId, mounted.spec)).toBeNull();
+  expect(nozzleForMountedEx(ex.motorId, [mounted])).toBeNull();
 });
 
 /**

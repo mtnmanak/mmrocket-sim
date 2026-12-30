@@ -146,7 +146,6 @@ export function RecoverySizingPanel({ recovery, byStage, tree, launch, deviceMas
         <p className="recovery-sizing-hint">
           No recommendation: {sustainer.reason}.
         </p>
-        <MissedOpenings names={sustainer.missedOpenings} />
       </Shell>
     );
   }
@@ -240,7 +239,6 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
       <>
         {heading}
         <p className="recovery-sizing-hint">No recommendation: {sizing.reason}.</p>
-        <MissedOpenings names={sizing.missedOpenings} />
       </>
     );
   }
@@ -253,7 +251,6 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
     <>
       {heading}
       {note && <p className="recovery-sizing-hint">{note}</p>}
-      <MissedOpenings names={sizing.missedOpenings} />
       <p className="recovery-sizing-lede">
         Sized for <strong>{noticeQuantity('mass', sizing.massKg, massSym)}</strong> coming down
         {sizing.elevationM > 0 && (
@@ -309,7 +306,6 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
           key={advice.role}
           advice={advice}
           provisionalOrder={sizing.provisionalOrder}
-          recordedOrder={sizing.recordedOrder}
           otherCanopies={advice.role === 'main' ? mainCompanions : sizing.drogueCompanions?.join(', ')}
           catalogueReady={catalogueReady}
           catalogueFailed={catalogueFailed}
@@ -322,13 +318,6 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
       ))}
     </>
   );
-}
-
-function MissedOpenings({ names }: { names?: readonly string[] }) {
-  return names?.length ? <p className="recovery-sizing-hint">
-    {names.map(name => `“${name}”`).join(', ')} did not open in the matching flight.
-    Check the deployment settings before replacing a parachute.
-  </p> : null;
 }
 
 interface Fmt {
@@ -394,11 +383,10 @@ function Shell({ summary, children, toggleRef }: {
 const RATE_PARTS = /^(\S+) \S+ \((\S+) (\S+)\)(?: \(defined as (\S+) (\S+)\))?$/;
 
 function BandSection({
-  advice, provisionalOrder, recordedOrder, otherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, lenSym, velSym, massSym,
+  advice, provisionalOrder, otherCanopies, catalogueReady, catalogueFailed, boreM, roughLength, lenSym, velSym, massSym,
 }: {
   advice: BandAdvice;
   provisionalOrder?: true;
-  recordedOrder?: true;
   otherCanopies?: string;
   catalogueReady: boolean;
   catalogueFailed: boolean;
@@ -419,9 +407,7 @@ function BandSection({
     : advice.cdSource === 'automatic'
       ? `the ${advice.role} in this design states no Cd, so it flies the simulator’s default`
       : advice.cdSource === 'the design’s other chute'
-        ? recordedOrder && advice.role === 'drogue'
-          ? 'no earlier parachute opened in the matching flight, so this is the landing parachute’s Cd'
-          : `there is no ${advice.role} parachute in this design, so this is the other chute’s Cd`
+        ? `there is no ${advice.role} parachute in this design, so this is the other chute’s Cd`
         : 'the simulator’s default for a canopy that states no Cd';
   const anyFlagged = advice.candidates.some((c) => c.flagged);
   const anyUnverified = advice.candidates.some((c) => c.fit === 'unverified');

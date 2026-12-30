@@ -96,10 +96,9 @@ export type ImportedDesign = Pick<OrkTreeImportResult, 'name' | 'hasRocketName' 
     resolvedMotors?: ResolvedImportMotors; machAlt?: [number, number][]; sourceFormat?: 'ork' | 'rkt' | 'cdx1' };
 
 /** One mount's motor in the shape the stated-launch-weight reconcile takes. */
-export function attachedOf(spec: MountMotor['spec'], meta?: MountMotor['meta']): AttachedMotor {
+export function attachedOf(spec: MountMotor['spec']): AttachedMotor {
   return {
     designation: spec.designation,
-    manufacturer: (spec as RepairedMotorSpec).exDefinition?.realManufacturer ?? meta?.manufacturer,
     launchMassKg: spec.masses[0] ?? 0,
     lengthM: spec.length,
     cgXFromFrontM: spec.cgX,
@@ -108,7 +107,7 @@ export function attachedOf(spec: MountMotor['spec'], meta?: MountMotor['meta']):
 
 /** A whole mount set in that shape — every path that mounts more than one. */
 export function attachedSet(motors: Record<string, MountMotor>): Record<string, AttachedMotor> {
-  return Object.fromEntries(Object.entries(motors).map(([id, m]) => [id, attachedOf(m.spec, m.meta)]));
+  return Object.fromEntries(Object.entries(motors).map(([id, m]) => [id, attachedOf(m.spec)]));
 }
 
 /**
@@ -523,7 +522,7 @@ export const isMotorOpenCaution = (kind: string | undefined): boolean =>
 
 export function motorOpenCautions(perMount: readonly (string | undefined)[]): ImportNote[] {
   // Match the sentence carried by saved motors, including a mount count. File-curve cautions are separate lines.
-  const wideExit = /^Motor \u201c[^\u201d]*\u201d(?: \(\d+ mounts\))?: the file states a (?:.+ nozzle exit|nozzle exit just above .+), but the case is .+ wide\. The app ignored this exit\./;
+  const wideExit = /^Motor \u201c[^\u201d]*\u201d(?: \(\d+ mounts\))?: the file states a [\d.e+-]+ mm nozzle exit, but the case is [\d.e+-]+ mm wide\. The app ignored this exit\./;
   return unconfirmedNotes(perMount).map(text => ({
     kind: wideExit.test(text) ? 'I11.motor-nozzle-exit-too-wide' : 'I12.motor-unconfirmed',
     tier: 'caution',

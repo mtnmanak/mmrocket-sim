@@ -1183,8 +1183,6 @@ export interface DesignMatchKey {
   nozzleDataMissing?: boolean;
   /** Comparison-only hashes for the other nozzle-share policy. */
   nozzleShareDesignKeys?: { stampedWithShares: boolean; other: string; positionedOther: string };
-  /** Comparison-only keys for a former outage with identical resolved nozzle inputs. */
-  nozzleOutageKeys?: { design: string; positioned: string; file: (withShares: boolean) => string | undefined };
   mountPaths?: ReadonlyMap<string, string>;
   /** Made on demand, once: only a run whose design key differs asks for it. With or without the nozzle shares; as the selected model flies by default. */
   fileKey?: (withShares?: boolean) => string | undefined;
@@ -1540,7 +1538,7 @@ export function replayMountsForRun(run: SimRun, tree: RocketTree, recordedPrimar
 
 type ComparisonKeys = Pick<SimRun, 'designKey' | 'motorSetKey' | 'motorDataKey' | 'positionKeys'>;
 type ComparisonRun = ComparisonKeys & Pick<SimRun, 'aeroModel' | 'rogersKbf'>;
-type ShareComparisonKeys = ComparisonKeys & Pick<DesignMatchKey, 'nozzleShareDesignKeys' | 'nozzleOutageKeys'>;
+type ShareComparisonKeys = ComparisonKeys & Pick<DesignMatchKey, 'nozzleShareDesignKeys'>;
 
 export function hasPositionKeys(keys: ComparisonKeys): keys is ComparisonKeys & { positionKeys: RunPositionKeys } {
   return typeof keys.positionKeys?.designKey === 'string' && keys.positionKeys.designKey !== ''
@@ -1551,8 +1549,6 @@ export function hasPositionKeys(keys: ComparisonKeys): keys is ComparisonKeys & 
 function comparableDesignKey(run: ComparisonRun, cur: ShareComparisonKeys, positioned: boolean): string | undefined {
   const current = positioned ? cur.positionKeys!.designKey : cur.designKey;
   const saved = positioned ? run.positionKeys!.designKey : run.designKey;
-  const outage = positioned ? cur.nozzleOutageKeys?.positioned : cur.nozzleOutageKeys?.design;
-  if (outage !== undefined && saved === outage) return outage;
   const shares = cur.nozzleShareDesignKeys;
   if (!shares || !run.aeroModel) return current;
   const other = positioned ? shares.positionedOther : shares.other;
@@ -1590,8 +1586,7 @@ export function sameFlownDesign(run: ComparisonRun, cur: ShareComparisonKeys & P
   if (saved.designKey === current.designKey) return true;
   const file = positioned ? run.positionKeys?.fileKey : undefined;
   if (file === undefined || !cur.fileKey) return false;
-  return file === cur.fileKey(true) || file === cur.nozzleOutageKeys?.file(true)
-    || ((run.aeroModel ?? 'classic') === 'classic' && !run.rogersKbf && file === cur.fileKey(false));
+  return file === cur.fileKey(true) || ((run.aeroModel ?? 'classic') === 'classic' && !run.rogersKbf && file === cur.fileKey(false));
 }
 
 /** A previous Auto hint belongs to this design and this mount's motor. */

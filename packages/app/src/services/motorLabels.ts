@@ -1,5 +1,5 @@
 import type { MountMotor, SavedConfig } from '../model/design.js';
-import { designFileMotorIdPrefix, getExMotor, mountedExSource, type ExMotor } from './exMotors.js';
+import { designFileMotorIdPrefix, getExMotor, type ExMotor } from './exMotors.js';
 import { applyOverlay, configurationMotorLabel, displayMotorManufacturer, getCatalogue, isCatalogueOverlayInitialized, isHighPower, flownMotorLabel, legacyLabelBase, motorLabel, withoutLabelDelay } from './motorDb.js';
 import { loadStoredOverlay } from './catalogueOverlay.js';
 import { stripDelay } from './designationText.js';
@@ -33,7 +33,7 @@ function exLabelEntry(ex: ExMotor | undefined, fallback: string) {
 
 function resolvedMotorEntry(mm: Pick<MountMotor, 'spec' | 'meta'>, catalogue: ReturnType<typeof getCatalogue>) {
   const exId = mm.meta.exMotorId ?? (mm.meta.motorId?.startsWith('ex:') ? mm.meta.motorId : undefined);
-  const ex = exId ? mountedExSource(exId, mm.spec) : undefined;
+  const ex = exId ? (mm.spec as RepairedMotorSpec).exDefinition ?? getExMotor(exId) : undefined;
   const matches = exId ? [] : catalogue.filter(m => mm.meta.motorId
     ? m.motorId === mm.meta.motorId
     : m.designation === mm.spec.designation && m.manufacturerAbbrev === mm.meta.manufacturer);

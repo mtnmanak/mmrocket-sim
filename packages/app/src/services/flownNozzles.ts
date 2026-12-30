@@ -2,7 +2,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { numOrNull } from '../tree/nodeNum.js';
 import { applyStageNozzles, findNode, FLIGHT_NOZZLE_COPY_EXIT, FLIGHT_NOZZLE_THROAT, FLIGHT_NOZZLE_WEIGHT,
   type FlightNozzleNode } from '../tree/treeModel.js';
-import { equivalentExitDiameterM, mountedNozzleExit, mountedPublishedExit, type StageMotors } from './nozzleFollow.js';
+import { equivalentExitDiameterM, mountedNozzleExit, type StageMotors } from './nozzleFollow.js';
 import type { AeroState } from './designDerivation.js';
 import { nozzleLoadFailure, publishedThroatSync } from './nozzleDb.js';
 import { noteText } from './noteField.js';
@@ -21,17 +21,13 @@ export function withFlownNozzleWeights<T extends RocketTree>(tree: T, weights: R
 
 const typedShareLookup = (node: ComponentNode, motors: StageMotors['motors']): boolean =>
   (numOrNull(node, 'nozzleExitDiameter') ?? 0) > 0
-  && new Set(motors.map(m => JSON.stringify([m.motorId || m.identity, m.exDefinitionKey, m.statedNozzleExitM]))).size > 1;
+  && new Set(motors.map(m => JSON.stringify([m.motorId || m.identity, m.statedNozzleExitM]))).size > 1;
 
 type NozzleShare = { exit: number | null | undefined; caseDiameterM?: number };
 
-function automaticStageExit(stage: StageMotors, lookup: PublishedExitLookup, onPending?: () => void): number | null {
+function automaticStageExit(stage: StageMotors, lookup: PublishedExitLookup): number | null {
   return equivalentExitDiameterM(stage.motors.map(motor => ({
-    count: motor.count, exitDiameterM: mountedNozzleExit(motor, () => {
-      const exit = mountedPublishedExit(motor, lookup);
-      if (exit === undefined) onPending?.();
-      return exit;
-    }) ?? null,
+    count: motor.count, exitDiameterM: mountedNozzleExit(motor, () => lookup(motor.motorId)) ?? null,
   })));
 }
 
@@ -61,7 +57,7 @@ export function nozzleLoadAffectsFlight(
     const relevant = typed ? motors : stage.motors;
     return (typed || numOrNull(node, 'nozzleExitDiameter') === null)
       && relevant.some(m => m.statedNozzleExitM === undefined && m.motorId && !m.motorId.startsWith('ex:') && lookup(m.motorId) == null)
-      && relevant.every(m => m.statedNozzleExitM !== undefined || m.motorId && (!m.motorId.startsWith('ex:') || mountedPublishedExit(m, lookup) != null));
+      && relevant.every(m => m.statedNozzleExitM !== undefined || m.motorId && (!m.motorId.startsWith('ex:') || lookup(m.motorId) != null));
   });
 }
 
@@ -81,7 +77,7 @@ export function nozzleLoadCaution(
     const node = findNode(tree, stage.stageId);
     if (!stage.motors.length || !node || !((numOrNull(node, 'nozzleExitDiameter') ?? 0) > 0)) return false;
     const parts = [...stage.motors, ...(stage.unlitMotors ?? [])].map(m => ({
-      caseDiameterM: m.caseDiameterM, exit: mountedNozzleExit(m, () => mountedPublishedExit(m, lookup)),
+      caseDiameterM: m.caseDiameterM, exit: mountedNozzleExit(m, () => lookup(m.motorId)),
     }));
     return caseAreaSplit(parts) && parts.some(p => !usableSize(p.exit));
   });
@@ -173,7 +169,7 @@ export function withFlownNozzles<T extends RocketTree>(
     const motors = typed ? [...stage.motors, ...(stage.unlitMotors ?? [])] : stage.motors;
     const hasStatedWithUnlit = !typed && stage.unlitMotors?.length && motors.some(m => m.statedNozzleExitM !== undefined);
     if (hasStatedWithUnlit || motors.reduce((sum, m) => sum + (findNode(tree, m.mountId) ? m.count : 0), 0) > 1) {
-      const exits = motors.map(m => mountedNozzleExit(m, () => mountedPublishedExit(m, publishedExitM)));
+      const exits = motors.map(m => mountedNozzleExit(m, () => publishedExitM(m.motorId)));
       if (typedShareLookup(node, motors) && exits.some(d => d === undefined)) unresolved = true;
       const shares = nozzleShareWeights(motors.map((m, i) => ({ exit: exits[i], caseDiameterM: m.caseDiameterM })), typed);
       motors.forEach((m, i) => weights.set(m.mountId, shares[i]!));
@@ -181,7 +177,11 @@ export function withFlownNozzles<T extends RocketTree>(
       if (!typed) stage.unlitMotors?.forEach(m => weights.set(m.mountId, 0));
     }
     if (typed || stage.motors.length === 0) continue;
-    const exit = automaticStageExit(stage, publishedExitM, () => { unresolved = true; });
+    const exit = automaticStageExit(stage, id => {
+      const diameter = publishedExitM(id);
+      if (diameter === undefined) unresolved = true;
+      return diameter;
+    });
     if (exit !== null) updates[stage.stageId] = exit;
   }
   const flown = withFlownNozzleWeights(Object.keys(updates).length ? applyStageNozzles(tree, updates) as T : tree, weights);

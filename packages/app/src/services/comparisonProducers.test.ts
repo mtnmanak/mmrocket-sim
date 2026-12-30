@@ -1125,9 +1125,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // N077 r2f: mixed-band formatting and wording for tiny bounds. Tests cover both unit systems and sizing; thresholds did not change.
     'services/simWarnings.ts': reviewedCensus.app['services/simWarnings.ts'] + 1 + 4 + 1,
     // Dec21:S7b-b3 renders the companion-only rate in the header and band when present.
-    // S7b-b2 names missed openings and identifies the landing parachute as the source of Cd.
-    // The display reads recorded deployment evidence with no new measurement threshold.
-    'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] + 1 + 3 + 2 + 1,
+    'components/RecoverySizingPanel.tsx': reviewedCensus.app['components/RecoverySizingPanel.tsx'] + 1 + 3 + 2,
     // Dec21:S7b-b2 checks the stated outside diameter. The catalogue and packing tests cover the estimated bore and outside limit.
     'services/recoverySizing.ts': reviewedCensus.app['services/recoverySizing.ts'] + 1,
     // DLY validates a persisted policy marker and its delay constraint before replay.
@@ -1263,11 +1261,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Dec21:S3a-6 matches the categorical strings "under" and "static-margin-under" to avoid repeating the stability mark.
     // The verdict still uses the recorded classification. There is no new numeric comparison.
     // BX26-4 asks typedExitApplies which sentence the preview shows. BatchSimulate.sweep.test covers 0 and a positive exit.
-    // S3a-1 shows the row's weighing verdict when its EX definition changed. No new physical threshold.
-    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4 + 2 + 2 + 2 + 1 + 1,
-    // S7b-g4 formats the same exit-width refusal in Motor dimensions, including near-equal sizes.
-    // exitWidth.node.test covers both sides of the existing serialization allowance.
-    'services/exitWidth.ts': 2,
+    'components/BatchSimulate.tsx': reviewedCensus.app['components/BatchSimulate.tsx'] + 1 + 2 + 4 + 2 + 2 + 2 + 1,
     // Dec21:S3a-5 says which way apogee, rod-exit speed and the stability margin read when a stage still includes the
     // RASAero motor. batchSweep.test flies the four cases and checks each direction; no limit is compared.
     // ORK111-EXIT adds a mirror-arrangement refusal for a stated motor exit.

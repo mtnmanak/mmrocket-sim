@@ -2,8 +2,7 @@ import type { RocketTree } from '@online-openrocket/engine';
 import type { MountMotor } from '../model/design.js';
 import { hasIgnitionSourceStage, ignitionChargeContext, kernelStageIdByNode, missingIgnitionCharge, nameOr, nozzleMotorCount, nozzleStages } from '../tree/treeModel.js';
 import { knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
-import { getExMotor, mountedExDefinitionKey, motorWithinRepresentabilityLimits } from './exMotors.js';
-import { nozzleForMountedEx, type NozzleEntry } from './nozzleDb.js';
+import { getExMotor, motorWithinRepresentabilityLimits } from './exMotors.js';
 
 /**
  * THE NOZZLE EXIT DIAMETER FOLLOWS THE MOTOR.
@@ -48,7 +47,7 @@ export interface StageMotors {
   stageName: string;
   /** In mount order. A cluster, or a mount inside a pod set, is ONE entry with `count` above 1. */
   motors: { mountId: string; motorId: string; count: number; label: string; identity?: string;
-    statedNozzleExitM?: number; caseDiameterM?: number; exDefinitionKey?: string; exNozzle?: NozzleEntry | null }[];
+    statedNozzleExitM?: number; caseDiameterM?: number }[];
   /** Installed but known not to ignite; only a typed exit total includes their shares. */
   unlitMotors?: StageMotors['motors'];
 }
@@ -61,18 +60,10 @@ export function mountedNozzleExit<T>(
   return exit !== undefined && Number.isFinite(exit) && exit > 0 ? exit : published();
 }
 
-/** Automatic exit for this mount. A captured absence is a resolved answer. */
-export function mountedPublishedExit(
-  motor: StageMotors['motors'][number], lookup: (id: string) => number | null | undefined,
-): number | null | undefined {
-  return motor.exNozzle === undefined ? lookup(motor.motorId) : motor.exNozzle?.exitDiameterM ?? null;
-}
-
 export const installedStageMotors = (stage: StageMotors) => [...stage.motors, ...(stage.unlitMotors ?? [])]
   .sort((a, b) => a.mountId.localeCompare(b.mountId));
 
-const motorIdentity = (m: StageMotors['motors'][number]) =>
-  [m.mountId, m.motorId, m.count, m.identity, ...(m.exDefinitionKey ? [m.exDefinitionKey] : [])];
+const motorIdentity = (m: StageMotors['motors'][number]) => [m.mountId, m.motorId, m.count, m.identity];
 export const stageMotorIdentity = (m: StageMotors['motors'][number]) => m.statedNozzleExitM === undefined
   ? motorIdentity(m) : [...motorIdentity(m), m.statedNozzleExitM];
 
@@ -131,9 +122,6 @@ export function stageMotors(
       count: nozzleMotorCount(tree, mountId),
       label: mm.label,
       caseDiameterM: mm.spec.diameter,
-      ...(motorId?.startsWith('ex:') ? {
-        exDefinitionKey: mountedExDefinitionKey(mm.spec), exNozzle: nozzleForMountedEx(motorId, mm.spec),
-      } : {}),
       ...(mm.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: mm.meta.statedNozzleExitM }),
     });
     groups.set(stageId, list);
@@ -168,7 +156,7 @@ export function stageMotors(
 export function stageMotorKey(s: StageMotors, capturedNozzleKeys?: ReadonlyMap<string, string>): string {
   // A captured source key must stay fixed across a later library write
   // (audit 2026-10-11, S3c-2 integration); only uncaptured motors need a read.
-  return s.motors.map((m) => `${m.mountId}:${m.exDefinitionKey ?? capturedNozzleKeys?.get(m.motorId) ?? motorNozzleKey(m.motorId)}x${m.count}${m.identity ? `:${m.identity}` : ''}${m.statedNozzleExitM === undefined ? '' : `@file:${m.statedNozzleExitM}`}`).join('|');
+  return s.motors.map((m) => `${m.mountId}:${capturedNozzleKeys?.get(m.motorId) ?? motorNozzleKey(m.motorId)}x${m.count}${m.identity ? `:${m.identity}` : ''}${m.statedNozzleExitM === undefined ? '' : `@file:${m.statedNozzleExitM}`}`).join('|');
 }
 
 /** Same-id EX re-imports can change or remove their exit (audit 2026-10-11, S3c-2). */

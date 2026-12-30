@@ -101,7 +101,6 @@ export function useNozzleFollow(opts: {
   const { motorKeys, currentKeys, installedKeys } = useMemo(() => {
     const motorKeys = new Map<string, string>();
     for (const s of loadout) for (const m of s.motors) {
-      if (m.exDefinitionKey !== undefined) continue;
       if (!motorKeys.has(m.motorId)) motorKeys.set(m.motorId, motorNozzleKey(m.motorId, nozzleKeys.current.get(m.motorId)));
     }
     return {
@@ -171,7 +170,6 @@ export function useNozzleFollow(opts: {
       const firstSight = loadout.filter((s) => !previous.has(s.stageId));
       const gone = [...decided.current.keys()].filter((id) => !seen.current.has(id));
       for (const s of firstSight) for (const m of s.motors) {
-        if (m.exDefinitionKey !== undefined) continue;
         const ex = getExMotor(m.motorId);
         if (ex) nozzleValues.current.set(m.motorId, {
           key: motorKeys.get(m.motorId)!,
@@ -215,7 +213,6 @@ export function useNozzleFollow(opts: {
         looked.push({ s, entries: await Promise.all(s.motors.map((m) => {
           const stated = mountedNozzleExit(m, () => undefined);
           if (stated !== undefined) return Promise.resolve({ exitDiameterM: stated });
-          if (m.exNozzle !== undefined) return Promise.resolve(m.exNozzle);
           if (lookup === nozzleForMotorId && m.motorId.startsWith('ex:') && !getExMotor(m.motorId)) {
             const cached = nozzleValues.current.get(m.motorId);
             return Promise.resolve(cached && cached.key === motorKeys.get(m.motorId) ? cached.entry : null);
@@ -242,7 +239,7 @@ export function useNozzleFollow(opts: {
         if (!current || current.key !== keys.get(s.stageId) || current.installed !== installedKeys.get(s.stageId)) continue;
         // Only current answers may replace the cache, including an absent exit.
         s.motors.forEach((m, i) => {
-          if (m.statedNozzleExitM !== undefined || m.exDefinitionKey !== undefined) return;
+          if (m.statedNozzleExitM !== undefined) return;
           nozzleValues.current.set(m.motorId, { key: motorKeys.get(m.motorId)!, entry: entries[i] ?? null });
         });
         // "The motors before" is what the nozzle IN THE TREE was decided for —
@@ -336,7 +333,6 @@ export function useNozzleFollow(opts: {
     const next = new Map(decided.current);
     for (const s of stages) {
       for (const m of s.motors) {
-        if (m.exDefinitionKey !== undefined) continue;
         const key = motorNozzleKey(m.motorId, nozzleKeys.current.get(m.motorId));
         nozzleKeys.current.set(m.motorId, key);
         const ex = getExMotor(m.motorId);

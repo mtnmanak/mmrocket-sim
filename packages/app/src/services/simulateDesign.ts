@@ -39,7 +39,7 @@ import type { WeatherSnapshot } from './weatherSnapshot.js';
 import { nozzleLoadCaution, withFlownNozzles, type PublishedExitLookup } from './flownNozzles.js';
 import { stageMotors } from './nozzleFollow.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
-import { loadNozzleDb, nozzleDbFailed, publishedExitSync, publishedThroatSync } from './nozzleDb.js';
+import { nozzleForMountedEx, loadNozzleDb, nozzleDbFailed, publishedExitSync, publishedThroatSync } from './nozzleDb.js';
 
 /**
  * THE LAUNCH, WITH NO REACT MOUNTED (2026-10-01; response-2026-10-01b § 3.2).
@@ -674,7 +674,8 @@ function prepareFlight(input: DesignState, aero: AeroState, handles: HandleFacto
   const resolved = resolveFlightState(input.tree, input.savedConfigs, input.activeConfigId, input.detachedOverrides ?? {}, input.mountMotors);
   let state = resolved.tree === input.tree && resolved.mountMotors === input.mountMotors ? input : { ...input, ...resolved };
   const storedTree = state.tree;
-  const lookup = opts.publishedExit ?? (id => publishedExitSync(id, opts.motorCatalogue));
+  const lookup = opts.publishedExit ?? (id => id.startsWith('ex:')
+    ? nozzleForMountedEx(id, Object.values(state.mountMotors))?.exitDiameterM ?? null : publishedExitSync(id, opts.motorCatalogue));
   const throatLookup = opts.publishedThroat ?? (id => publishedThroatSync(id, opts.motorCatalogue));
   state = { ...state, tree: withFlownNozzles(storedTree,
     stageMotors(storedTree, deriveLaunchInputs(state, aero).assigned), lookup, throatLookup).tree };

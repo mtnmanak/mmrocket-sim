@@ -1,13 +1,12 @@
 import { noteField, noteText } from './noteField.js';
-import type { UnitSelection } from '../prefs/units.js';
 import { tooWideExitNote } from './exitWidth.js';
 import { groupText, highestTier, infoLine, withoutLines } from './importNotes.js';
 import { overrideFor } from './flightState.js';
 import type { MotorSpec, RocketTree } from '@online-openrocket/engine';
 import { loadoutRefusalEvidence, savedConfigLabel, type MountMotor, type SavedConfig } from '../model/design.js';
 import { motorMounts, primaryMountSelector } from '../tree/treeModel.js';
-import { adoptsRefPadMass, assignMotorRecord, replacesExDefinition, sameMotorCaseSize } from './configSync.js';
-import { mountedExSource } from './exMotors.js';
+import { adoptsRefPadMass, assignMotorRecord, replacesExCase, sameMotorCaseSize } from './configSync.js';
+import { loadExMotorIdentities } from './exMotors.js';
 import { ignitionDefaultFor } from './ignitionDefault.js';
 import { attachedOf } from './importApply.js';
 import type { HeldNote } from './notices.js';
@@ -35,18 +34,17 @@ interface MotorAssignmentInput {
   activeConfigId: string | null;
   massText: (kg: number) => string;
   exitText: (m: number) => string;
-  units?: UnitSelection;
   statedWeightText: StatedWeightText;
 }
 
 function exMaker({ spec, meta }: MountMotor): string | undefined {
   const maker = (spec as RepairedMotorSpec).exDefinition?.realManufacturer;
-  return maker ?? (meta.exMotorId ? mountedExSource(meta.exMotorId, spec)?.realManufacturer : undefined);
+  return maker ?? loadExMotorIdentities().find(ex => ex.motorId === meta.exMotorId)?.realManufacturer;
 }
 
 /** OR2611-EXIT-1: each destination owns its own design-file exit. */
 export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: MountMotor | undefined, fresh: MountMotor,
-  exitText?: MotorAssignmentInput['exitText'], fromOtherMount = false, units?: UnitSelection): string | undefined {
+  exitText?: MotorAssignmentInput['exitText'], fromOtherMount = false): string | undefined {
   if (fromOtherMount) {
     const { statedNozzleExitM: _sourceExit, ...meta } = fresh.meta;
     fresh.meta = meta;
@@ -58,7 +56,7 @@ export function assignmentExit(droppedRef: OrkMotorRef | undefined, replaced: Mo
   const source = droppedRef ?? previous?.spec;
   if (!source) return;
   const adopt = (): string | undefined => {
-    const wide = tooWideExitNote(fresh.spec.designation, exit, fresh.spec.diameter, units);
+    const wide = tooWideExitNote(fresh.spec.designation, exit, fresh.spec.diameter);
     if (wide) return exitText && wide;
     fresh.meta = { ...fresh.meta, statedNozzleExitM: exit };
     return undefined;
@@ -114,7 +112,7 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
     fresh.meta.orkMotorId = pickedId;
   }
   const droppedRef = overrideFor(refs, targetMountId);
-  const exitNote = assignmentExit(droppedRef, input.replaced, fresh, input.exitText, input.fromOtherMount, input.units);
+  const exitNote = assignmentExit(droppedRef, input.replaced, fresh, input.exitText, input.fromOtherMount);
   const { [targetMountId]: _dropped, ...remainingRefs } = refs;
   const repairedConfig = savedConfigs.find(c => c.id === activeConfigId && c.motorLoadoutRefusal);
   const repairNotice = repairedConfig ? {
@@ -135,7 +133,8 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
       + ' it carries.';
     padMassTier = 'information';
   } else if (droppedRef && typeof droppedRef.padMassKg === 'number' && droppedRef.padMassKg > 0) {
-    const pickedMaker = meta.exMotorId ? exMaker(fresh) : undefined;
+    const pickedMaker = meta.exMotorId
+      ? loadExMotorIdentities().find(ex => ex.motorId === meta.exMotorId)?.realManufacturer : undefined;
     const caseSizeDiffers = droppedRef.diameter !== spec.diameter || droppedRef.length !== spec.length;
     const hasEx = droppedRef.exMotorId !== undefined || meta.exMotorId !== undefined;
     const describe = (maker: string | undefined, name: string, diameter: number, length: number, exId?: string) => {
@@ -154,7 +153,7 @@ export function planMotorAssignment(input: MotorAssignmentInput) {
     padMassNote = `The file’s pad mass was weighed with ${original}. Re-weigh with ${replacement} installed.`;
     padMassTier = 'caution';
   }
-  const reconciliation = reconcileIncludedMotor(tree, targetMountId, attachedOf(fresh.spec, fresh.meta), statedWeightText);
+  const reconciliation = reconcileIncludedMotor(tree, targetMountId, attachedOf(spec), statedWeightText);
   return { fresh, droppedRef, remainingRefs, repairedConfig, repairNotice, padMassNote, padMassTier, exitNote,
     reconciliation,
     // The reconcile's own severity is its line's tier, the rule
@@ -176,9 +175,9 @@ export function assignMotorRecords(
     droppedRef: plan.droppedRef,
     remainingRefs: plan.remainingRefs,
   });
-  if (replacesExDefinition(overrideFor(prev, targetMountId), plan.fresh)
+  if (replacesExCase(overrideFor(prev, targetMountId), plan.fresh)
     && Object.entries(prev).some(([id, motor]) => motor.padMassKg !== undefined && next[id]?.padMassKg === undefined)) {
-    const note = `${noteField(mountedMotorName(plan.fresh))} has a different imported definition. Re-weigh the rocket with these motors installed.`;
+    const note = `${noteField(mountedMotorName(plan.fresh))} has a different case size. Re-weigh the rocket with these motors installed.`;
     plan.padMassNote = plan.padMassNote ? `${plan.padMassNote} ${note}` : note;
     plan.padMassTier = 'caution';
   }

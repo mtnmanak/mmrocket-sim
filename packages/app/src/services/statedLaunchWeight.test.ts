@@ -115,19 +115,6 @@ describe('MESOS: the stated launch weight and the motor that was still inside it
     expect(includedMotorOf(r.tree, mountOf(boo!).id!)).toBe('O4374');
   });
 
-  it('S13a-9-1 retains the unresolved motor maker in ORK and clears figures for a same-name motor from another maker', () => {
-    const { tree } = importCdx1(fixture('MESOS_Last_Preflight_File.CDX1'));
-    const reopened = importOrk(exportOrk({ name: 'MESOS', tree })).tree;
-    const motor = { designation: 'M787', manufacturer: 'Estes', launchMassKg: 6.97, lengthM: 0.6, cgXFromFrontM: 0.3 };
-    for (const design of [tree, reopened]) {
-      const stage = stagesOf(design)[0]!;
-      const result = reconcileIncludedMotor(design, mountOf(stage).id!, motor, TEXT)!;
-      expect(result.severity).toBe('warn');
-      expect(stagesOf(result.tree)[0]!['overrideMass']).toBeUndefined();
-      expect(stagesOf(result.tree)[0]!['overrideCGX']).toBeUndefined();
-    }
-  });
-
   it('stays at 87.05 lb once both EX motors are loaded — not 156 lb', async () => {
     const r = importCdx1(fixture('MESOS_Last_Preflight_File.CDX1'));
     let tree = r.tree;
@@ -691,8 +678,8 @@ describe('the mark survives Save .ork — the motor may only turn up next sessio
   it('round-trips beside the mass override it belongs to', () => {
     const r = importCdx1(fixture('MESOS_Last_Preflight_File.CDX1'));
     const xml = exportOrk({ name: 'MESOS', tree: r.tree });
-    expect(xml).toContain('<overrideincludesmotor manufacturer="KIP">M787</overrideincludesmotor>');
-    expect(xml).toContain('<overrideincludesmotor manufacturer="KIP">O4374</overrideincludesmotor>');
+    expect(xml).toContain('<overrideincludesmotor>M787</overrideincludesmotor>');
+    expect(xml).toContain('<overrideincludesmotor>O4374</overrideincludesmotor>');
     const back = importOrk(xml);
     const [sus, boo] = stagesOf(back.tree);
     expect(sus![OVERRIDE_INCLUDES_MOTOR]).toBe('M787');
