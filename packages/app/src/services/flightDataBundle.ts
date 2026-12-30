@@ -88,7 +88,8 @@ function withoutCoordinates(value: unknown, flownAltitudeM: number | undefined, 
     // withholding the label (empirical flight-data collection, open-items §4).
     if (key === 'place' && typeof v === 'string') return [[key, '']];
     if (/latitude|longitude/i.test(key) || ['φ', 'λ', 'place', 'grid', 'demElevationM'].includes(key)) return [];
-    if (inWeather && key === 'launchAltitudeM' && v !== flownAltitudeM) return [];
+    // The altitude that a reading describes can be the terrain height of the place that was looked up.
+    if (inWeather && ['launchAltitudeM', 'forAltitudeM'].includes(key) && v !== flownAltitudeM) return [];
     if (key === 'conditionsKey' && typeof v === 'string') {
       return [[key, v.split('|').filter(p => !/^(latitude|longitude)/i.test(p)).join('|')]];
     }

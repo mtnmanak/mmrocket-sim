@@ -86,7 +86,7 @@ it('prepares one copy across consent changes and keeps the original out of the d
   const altitude = () => JSON.parse(host.querySelectorAll('details pre')[2]!.textContent!).maxAltitude;
   expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(1);
   expect(host.textContent).toContain('45 degrees latitude');
-  expect(host.textContent).toContain('your computer’s time zone (inferred from the file name and export time)');
+  expect(host.textContent).toContain('Weather with the site’s time zone, your computer’s time zone (inferred from the file name and export time)');
   expect(host.textContent).not.toContain('A saved real flight or a flight log can give the exact place.');
   expect(altitude()).toBe(91);
   await act(async () => toggle.click());
@@ -104,7 +104,11 @@ it('can retry a transient refusal without closing the bundle or launching again'
   const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!;
   expect(submit.disabled).toBe(true);
   expect(host.textContent).not.toContain('Press Launch');
+  const again = [...host.querySelectorAll('button')].find(b => b.textContent === 'Try again')!;
+  again.focus();
   await click('Try again');
+  // The button is gone: the keyboard goes on from Close, not from the top of the page.
+  expect(document.activeElement?.textContent).toBe('Close');
   expect(prepare).toHaveBeenCalledTimes(2);
   expect(submit.disabled).toBe(false);
   expect(host.textContent).not.toContain('A flight is running.');

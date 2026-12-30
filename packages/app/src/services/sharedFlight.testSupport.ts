@@ -79,7 +79,7 @@ export async function checkBundleAtTwoSites(kind: string, example?: Uint8Array) 
         v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match', timezone: 'UTC',
         place: { label: 'Weather lookup', method: 'coordinates', latitudeDeg, longitudeDeg },
         grid: { latitudeDeg, longitudeDeg }, demElevationM: latitudeDeg > 45 ? 184 : 275,
-        forAltitudeM: 137, validUnix: 1700000000, retrievedAt: '2026-10-13T00:00:00Z',
+        forAltitudeM: latitudeDeg > 45 ? 184 : 275, validUnix: 1700000000, retrievedAt: '2026-10-13T00:00:00Z',
         fetched: { temperatureC: 12, pressureHPa: 1000, windSpeedMs: 0, windGustMs: 0, windFromDeg: 0 },
         applied: { temperatureC: 12 }, before: { temperatureC: null, launchAltitudeM: latitudeDeg > 45 ? 181 : 273 },
       } : undefined;

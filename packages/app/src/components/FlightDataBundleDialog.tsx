@@ -203,14 +203,15 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
               setIncludeCoordinates(e.target.checked);
             }} /> Include launch site coordinates</label>
           <p>{includeCoordinates ? 'Latitude and longitude are included in the design, recorded launch/weather data and available flight series.'
-            : 'Without the coordinates, the app flies the rocket again at 45 degrees latitude for the bundle. Results can differ a little from the flight on screen, as can warnings and events near a limit. The app leaves out latitude, longitude and weather place labels. Enter the coordinates again before flying the design file. The site altitude stays in. Weather, your computer’s time zone (inferred from the file name and export time), names and notes can still point to the place. If the site must stay private, do not share this bundle.'}
+            : 'Without the coordinates, the app flies the rocket again at 45 degrees latitude for the bundle. Results can differ a little from the flight on screen, as can warnings and events near a limit. The app leaves out latitude, longitude and weather place labels. Enter the coordinates again before flying the design file. The site altitude stays in. Weather with the site’s time zone, your computer’s time zone (inferred from the file name and export time), names and notes can still point to the place. If the site must stay private, do not share this bundle.'}
             {' '}Design names, comments, your notes, and attachment contents are unchanged. Check them for location or personal details before sharing.</p>
           {(newest || attachment) && <p>A saved real flight or a flight log can give the exact place.</p>}
         </fieldset>
         <p role="status">{!includeCoordinates && !sharedFlight && (unavailable
           ? (canRetry || source.run.batch ? unavailable : `${unavailable} ${replayAdvice}`)
           : 'Preparing the bundle flight at 45 degrees latitude…')}</p>
-        {!includeCoordinates && canRetry && <button type="button" className="file-btn" onClick={() => {
+        {!includeCoordinates && canRetry && <button type="button" className="file-btn" onClick={event => {
+          handoffFocus(event.currentTarget, closeButton.current);
           setPrepared(undefined);
           setRetry(attempt => attempt + 1);
         }}>Try again</button>}

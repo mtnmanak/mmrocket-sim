@@ -1196,7 +1196,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // filename receipt. FlightDataBundleDialog.test covers the local status.
     // Dec21:S3c-4 also counts the display conversion, its error ID and range copy.
     // The bundle tests cover overflow and recovery for altitude, velocity and mass.
-    'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1 + 4 + 1, // Real flight prefill uses the selected unit.
+    'components/FlightDataBundleDialog.tsx': reviewedCensus.app['components/FlightDataBundleDialog.tsx'] - 1 + 4 + 1
+      + 1, // Real flight prefill uses the selected unit. Row 228: a sentence that results of the 45-degree copy can differ; no threshold.
     // W2A S3c-g1 applies the existing dimension limit at the motor-length editor.
     // MotorLengthField.test covers oversized metric, imperial and exponent input.
     'components/MotorLengthField.tsx': reviewedCensus.app['components/MotorLengthField.tsx'] + 1,

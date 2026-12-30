@@ -800,9 +800,8 @@ describe('flight-data bundle', () => {
     expect(receipt.weather.grid).toBeUndefined();
     expect(receipt.launch.launchAltitudeM).toBe(137);
     expect(receipt.weather.before).not.toHaveProperty('launchAltitudeM');
-    expect(receipt.weather.retainedAir.pressureHPa.source.forAltitudeM).toBe(100);
-    expect(receipt.weather.beforeAir.temperatureC.source.forAltitudeM).toBe(100);
-    expect(receipt.weather.sigmaEstimate.source.forAltitudeM).toBe(100);
+    // The altitude a reading describes can be the terrain height of the place: out, at every depth.
+    expect(JSON.stringify(receipt)).not.toContain('forAltitudeM');
     expect(JSON.stringify(receipt)).not.toContain('demElevationM');
     expect(Object.values(files).map(f => strFromU8(f)).join('\n')).not.toContain('61.234567');
     expect(strFromU8(files['manifest.json']!)).toContain('https://open-meteo.com/');
@@ -812,9 +811,10 @@ describe('flight-data bundle', () => {
     const included = unzipSync(buildFlightDataBundle({ ...x, includeCoordinates: true }).bytes);
     expect(JSON.parse(strFromU8(included['launch-and-weather.json']!))).toEqual(context);
     const sameAltitude = withoutSite({ ...x, run: { ...x.run, exportContext: {
-      ...context, weather: { ...context.weather!, before: { ...context.weather!.before, launchAltitudeM: 137 } },
+      ...context, weather: { ...context.weather!, forAltitudeM: 137, before: { ...context.weather!.before, launchAltitudeM: 137 } },
     } } });
-    expect(JSON.parse(strFromU8(filesOf(sameAltitude)['launch-and-weather.json']!)).weather.before.launchAltitudeM).toBe(137);
+    const same = JSON.parse(strFromU8(filesOf(sameAltitude)['launch-and-weather.json']!)).weather;
+    expect([same.before.launchAltitudeM, same.forAltitudeM]).toEqual([137, 137]);
   });
 
   it('marks imported summaries and unknown matches without inventing launch metadata or raw series', () => {

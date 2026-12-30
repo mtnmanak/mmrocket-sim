@@ -1,8 +1,10 @@
 import type { FlightResult } from '@online-openrocket/engine';
 import { hasParallelStage } from '../tree/treeModel.js';
 import type { DelayResolution } from './autoDelaySolver.js';
+import { throwIfAborted } from './abortSignal.js';
 import { recordedPrimaryMountId } from './batchLoadout.js';
 import { refusedMountIdsOf } from './designDerivation.js';
+import { effectiveSafetyLimits } from './safetyLimits.js';
 import { installedMounts, reflyRun, type AeroFlags } from './flightRunner.js';
 import { kernelSimOptions } from './launchConditions.js';
 import { validRunExportContext } from './runExportContext.js';
@@ -51,13 +53,13 @@ export async function prepareSharedFlight(source: SimRun, readReplay: () => Bund
   if (source.batch) throw new Error(batchReplayAdvice);
   if (source.importedSummary) throw new Error('An imported summary has no flight to replay.');
   if (source.physicsRevision !== PHYSICS_REVISION) throw new Error('This run used a different version of the simulation physics.');
-  signal.throwIfAborted();
+  throwIfAborted(signal);
   const initial = readReplay();
   if (!initial.nozzlePending && !initial.flightHoldsHandle.current && (!initial.input || !initial.stillMatches())) {
     throw new Error(changed);
   }
   await initial.afterPaint();
-  signal.throwIfAborted();
+  throwIfAborted(signal);
   // Render may have replaced the build while this request yielded. Read and
   // check the committed build before taking the hold for the synchronous flight.
   const replay = readReplay();
@@ -96,7 +98,9 @@ export async function prepareSharedFlight(source: SimRun, readReplay: () => Bund
         const { warningTexts: _warningTexts, ...statics } = built.rocket.staticInfo();
         report = reportBuiltFlight({
           ...input, launch, aero: { ...model, aeroMode: source.aeroModel === 'auto-supersonic' ? 'auto' : model.aeroMode },
-          built: { ...built, info: { ...built.info, ...statics } },
+          // The editor's build carries the limits set in Preferences now; the verdicts belong to the run's own.
+          built: { ...built, info: { ...built.info, ...statics, safetyLimits: source.safetyLimits,
+            stabilityFloorCal: built.stabilityFloorFor?.(effectiveSafetyLimits(source.safetyLimits).minStaticMargin) ?? built.info.stabilityFloorCal } },
           nozzleCaution: replay.nozzleCautionFor(model),
           derived: { ...derived, primaryMountId }, weatherSnapshot: context?.weather,
           safetyLimits: source.safetyLimits, advisoryLimits: source.advisoryLimits,

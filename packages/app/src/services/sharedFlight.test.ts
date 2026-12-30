@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
+import * as simulateDesign from './simulateDesign.js';
 import { flyBuiltDesign } from './simulateDesign.js';
 import { prepareSharedFlight } from './sharedFlight.js';
 import { build, checkBundleAtTwoSites, controls, design } from './sharedFlight.testSupport.js';
@@ -76,5 +77,34 @@ it('uses the recorded Classic model for CP, margin and nozzle caution with no gu
     expect(copy.run.launchStaticMarginCal).toBeCloseTo(original.run.launchStaticMarginCal!, 8);
     expect(nozzleCautionFor).toHaveBeenCalledExactlyOnceWith({ aeroMode: 'classic', effectiveKbf: false, autoSupersonic: false });
     expect(copy.run.comments).not.toMatch(/nozzle data could not be loaded/i);
+  } finally { input.built.rocket.release(); }
+});
+
+it('judges the margin by the limits of the run, not by those set in Preferences now', async () => {
+  const state = await design('starter');
+  const plain = build(state);
+  const original = await flyBuiltDesign(plain);
+  expect(original.run.safetyLimits).toBeUndefined();
+  const { built } = plain;
+  // As App hands it over after the user has lowered the minimum static margin.
+  const input = { ...plain, built: { ...built, info: { ...built.info, safetyLimits: { minStaticMargin: 0.5 }, stabilityFloorCal: 0.5 } } };
+  try {
+    const seen = vi.spyOn(simulateDesign, 'reportBuiltFlight');
+    await prepareSharedFlight(original.run, () => ({ input, ...controls() }), new AbortController().signal);
+    const { info } = seen.mock.lastCall![0].built;
+    expect(info.safetyLimits).toBeUndefined();
+    expect(info.stabilityFloorCal).toBe(built.info.stabilityFloorCal);
+  } finally { built.rocket.release(); }
+});
+
+it('works where AbortSignal has no throwIfAborted of its own (Chrome 98, Firefox 95)', async () => {
+  const state = await design('starter');
+  const input = build(state);
+  const { run } = await flyBuiltDesign(input);
+  const controller = new AbortController();
+  Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined });
+  try {
+    const copy = await prepareSharedFlight(run, () => ({ input, ...controls() }), controller.signal);
+    expect(copy.run.sharedAtLatitudeDeg).toBe(45);
   } finally { input.built.rocket.release(); }
 });
