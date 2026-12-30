@@ -16,6 +16,15 @@ async function fly(xml: string) {
   return out;
 }
 
+it('S8a-b4 reports the mass basis that the run used', async () => {
+  const xml = reference();
+  expect(await fly(xml)).toMatchObject({ massBasis: 'pad', notes: { padMass: null } });
+  const weighed = xml.replace('<rocket>', `<rocket><measuredpadmass configid="${configId}">0.06</measuredpadmass>`);
+  expect(await fly(weighed)).toMatchObject({ massBasis: 'airframe' });
+  const measured = xml.replace('<rocket>', '<rocket><measuredmass>0.1</measuredmass>');
+  expect(await fly(measured)).toMatchObject({ massBasis: null });
+});
+
 it('Dec21:S8a-b1 reports both guide lengths and the recorded single-button reason', async () => {
   const xml = reference().replace('<innertube>', '<railbutton><name>One button</name><outerdiameter>0.0097</outerdiameter>'
     + '<instancecount>1</instancecount></railbutton><innertube>')

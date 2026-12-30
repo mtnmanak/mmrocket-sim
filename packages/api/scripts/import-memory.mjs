@@ -55,7 +55,7 @@ let work;
 export async function bundle(entry, outfile, root) {
   await build({ entryPoints: [entry], outfile, bundle: true, format: 'esm', platform: 'node', minify: true,
     conditions: ['workerd', 'worker', 'browser'], mainFields: ['browser', 'module', 'main'],
-    nodePaths: [join(root, 'node_modules'), join(repo, 'node_modules')], logLevel: 'error', charset: 'ascii',
+    nodePaths: [join(root, 'node_modules')], logLevel: 'error', charset: 'ascii',
     plugins: [{
       name: 'measured-workspace-engine',
       setup(plugin) {
@@ -210,7 +210,7 @@ export function measureOptions(argv) {
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i], value = argv[i + 1];
     if (!flags.has(flag)) throw new Error(`Unexpected measurement argument: ${flag}`);
-    if (value === undefined || value.startsWith('--')) throw new Error(`${flag} requires a value`);
+    if (!value?.trim() || value.startsWith('--')) throw new Error(`${flag} requires a value`);
     if (options.has(flag)) throw new Error(`Repeated measurement argument: ${flag}`);
     options.set(flag, value);
   }

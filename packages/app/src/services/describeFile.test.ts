@@ -672,7 +672,7 @@ describe('describeFile: mounts', () => {
       ] },
     ] }] as ComponentNode[] };
     const configs = [{ id: 'selected', isDefault: true, name: 'Selected', motors: {},
-      deployments: { chute: { deployEvent: 'altitude', deployAltitude: 125, deployDelay: 0 } },
+      deployments: { chute: { deployEvent: 'altitude', deployAltitude: 125, deployDelay: 2 } },
     }];
     const out = await describeFile(ork(exportOrk({ name: 'Nested mount', tree, configs })), 'nested.ork');
     expect(out.mounts).toHaveLength(1);
@@ -680,8 +680,8 @@ describe('describeFile: mounts', () => {
       inPod: true, inStrapOn: true, motorsPerTube: 3, podCopies: 3, strapOnCopies: 2, enclosingClusterCopies: 2,
     } });
     expect(out.stages.map(s => s.recovery)).toEqual([[], [
-      { kind: 'parachute', name: 'Pod chute', diameterM: 0.3, deployEvent: 'altitude', deployAltitudeM: 125 },
-      { kind: 'streamer', name: 'Ribbon', stripLengthM: 0.5, stripWidthM: 0.025, deployEvent: 'apogee', deployAltitudeM: null },
+      { kind: 'parachute', name: 'Pod chute', diameterM: 0.3, deployEvent: 'altitude', deployAltitudeM: 125, deployDelayS: 2 },
+      { kind: 'streamer', name: 'Ribbon', stripLengthM: 0.5, stripWidthM: 0.025, deployEvent: 'apogee', deployAltitudeM: null, deployDelayS: 0 },
     ]]);
   }, 60_000);
 });
@@ -1134,6 +1134,27 @@ describe('describeFile: the motor-independent fragment', () => {
     expect(xml).toContain('<stage number="1" active="false"/>');
     const reopened = importOrk(xml, { configId: excluded.id });
     expect(reopened.notes.join(' ')).toContain('stage activeness isn’t applied here');
+  });
+
+  it('S13b-g2 round-trips both mount references in a stated stage record', async () => {
+    const figures = { motor: 'C6', mountId: 'file-tube', loadedMountId: 'loaded-tube', massKg: 0.1,
+      launchKg: 0.125, cgM: 0.12, launchCgM: 0.15 };
+    const tree: RocketTree = { components: [{ type: 'stage', id: 'stage', statedStageFigures: figures,
+      overrideMass: 0.1, overrideSubcomponentsMass: true, overrideCGX: 0.12, overrideSubcomponentsCG: true, children: [
+        { type: 'bodytube', name: 'File tube', id: figures.mountId, motorMount: true, length: 0.3, outerRadius: 0.02 },
+        { type: 'bodytube', name: 'Loaded tube', id: figures.loadedMountId, motorMount: true, length: 0.2, outerRadius: 0.015 },
+      ] }] };
+    const xml = exportOrk({ name: 'Stated stage', tree });
+    const check = (source: string) => {
+      const stage = importOrk(source).tree.components[0]!;
+      const [fileTube, loadedTube] = stage.children!;
+      expect(captureStageMass(stage).statedStageFigures).toEqual({
+        ...figures, mountId: fileTube!.id, loadedMountId: loadedTube!.id,
+      });
+    };
+    check(xml);
+    const described = await describeFile(ork(xml), 'stated-stage.ork');
+    check(await decodeShareFragment(described.fragment));
   });
 
   it('Dec21:BX-7 writes explicit automatic and parallel-stage nozzle settings', () => {

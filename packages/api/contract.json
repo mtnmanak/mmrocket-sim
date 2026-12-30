@@ -285,6 +285,7 @@
     "stages[].recovery": "array",
     "stages[].recovery[]": "object",
     "stages[].recovery[].deployAltitudeM": "null | number",
+    "stages[].recovery[].deployDelayS": "number",
     "stages[].recovery[].deployEvent": "string",
     "stages[].recovery[].diameterM": "number",
     "stages[].recovery[].kind": "string",

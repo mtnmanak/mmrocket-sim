@@ -38,6 +38,8 @@ interface FlightResponse {
   maxVelocityMs: number;
   maxMach: number;
   flightTimeS: number;
+  mainFlightEvents?: { apogee: boolean; landing: boolean };
+  massBasis: 'pad' | 'airframe' | null;
   enteredRodLengthM: number | null;
   guidedLengthM: number | null;
   launchGuideReason: string | null;
@@ -289,6 +291,8 @@ describe('S1 in real workerd', () => {
       close(result.maxVelocityMs, node.result.summary.maxVelocity);
       close(result.maxMach, node.result.summary.maxMachNumber);
       close(result.flightTimeS, node.result.summary.flightTime, true);
+      expect(result.mainFlightEvents).toEqual(node.run.mainFlightEvents);
+      expect(result.massBasis).toBe(node.run.unweighed ?? null);
       sameNumeric([result.enteredRodLengthM, result.guidedLengthM],
         [node.run.enteredRodLengthM ?? null, node.run.guidedLengthM ?? null]);
       expect(result.launchGuideReason).toBe(node.run.launchGuideReason ?? null);
@@ -557,7 +561,8 @@ describe('version stamp on every route in real workerd', () => {
       catalogue: { motorsGenerated: MOTORS_GENERATED, curvesGenerated: CURVES_GENERATED } });
     if (_label.startsWith('fly ') && code === null) {
       expect(Object.keys(body)).toEqual(['experimental', 'outcome', 'partial', 'aborts', 'motorFailures', 'appVersion',
-        'apogeeM', 'maxVelocityMs', 'maxMach', 'flightTimeS', 'enteredRodLengthM', 'guidedLengthM', 'launchGuideReason',
+        'apogeeM', 'maxVelocityMs', 'maxMach', 'flightTimeS', 'mainFlightEvents', 'massBasis',
+        'enteredRodLengthM', 'guidedLengthM', 'launchGuideReason',
         'motors', 'warnings', 'notes', 'analysis', 'timing', 'engine', 'catalogue']);
     }
     if (code) {

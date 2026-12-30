@@ -431,7 +431,7 @@ describe('V1 POST /describe in real workerd', () => {
       <subcomponents><stage><name>Upper</name><subcomponents><bodytube><length>0.3</length><radius>0.025</radius>
       <motormount/><subcomponents><parachute><name>${name}</name><diameter>0.4</diameter>
       <deployevent>apogee</deployevent><deployaltitude>200</deployaltitude>
-      <deploymentconfiguration configid="${configId}"><deployevent>altitude</deployevent><deployaltitude>125</deployaltitude></deploymentconfiguration>
+      <deploymentconfiguration configid="${configId}"><deployevent>altitude</deployevent><deployaltitude>125</deployaltitude><deploydelay>2</deploydelay></deploymentconfiguration>
       </parachute></subcomponents></bodytube></subcomponents></stage>
       <stage><name>Lower</name><subcomponents><bodytube><length>0.15</length><radius>0.025</radius>
       <subcomponents><streamer><name>Ribbon</name><striplength>0.5</striplength><stripwidth>0.03</stripwidth>
@@ -448,8 +448,8 @@ describe('V1 POST /describe in real workerd', () => {
     close(cgOnly.analysis.dryCgM, absent.analysis.dryCgM);
     expect(massOnly.api).toBe('1');
     expect(massOnly.stages.map(stage => stage.recovery)).toEqual([
-      [{ kind: 'parachute', name: warningName(name), diameterM: 0.4, deployEvent: 'altitude', deployAltitudeM: 125 }],
-      [{ kind: 'streamer', name: 'Ribbon', stripLengthM: 0.5, stripWidthM: 0.03, deployEvent: 'apogee', deployAltitudeM: null }],
+      [{ kind: 'parachute', name: warningName(name), diameterM: 0.4, deployEvent: 'altitude', deployAltitudeM: 125, deployDelayS: 2 }],
+      [{ kind: 'streamer', name: 'Ribbon', stripLengthM: 0.5, stripWidthM: 0.03, deployEvent: 'apogee', deployAltitudeM: null, deployDelayS: 0 }],
     ]);
     expect(massOnly.mounts[0]).toMatchObject({ count: 1, placement: {
       inPod: false, inStrapOn: false, motorsPerTube: 1, podCopies: 1, strapOnCopies: 1, enclosingClusterCopies: 1,

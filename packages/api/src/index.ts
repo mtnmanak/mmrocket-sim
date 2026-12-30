@@ -144,6 +144,8 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
     maxVelocityMs: maxVelocity,
     maxMach: maxMachNumber,
     flightTimeS: out.run.totalFlightTime,
+    mainFlightEvents: out.run.mainFlightEvents,
+    massBasis: out.run.unweighed ?? null,
     // Dec21:S8a-b1. Use the lengths and reason already recorded by the run.
     enteredRodLengthM: out.run.enteredRodLengthM ?? null,
     guidedLengthM: out.run.guidedLengthM ?? null,
