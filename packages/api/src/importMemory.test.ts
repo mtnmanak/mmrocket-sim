@@ -131,12 +131,19 @@ it('Dec21:S8a-b5 uses the measured checkout engine even without workspace links'
 });
 
 it('S8a-b5 resolves probe dependencies from the measured checkout only', async () => {
-  const checkout = mkdtempSync(join(tmpdir(), 'import-memory-deps-'));
+  const parent = mkdtempSync(join(tmpdir(), 'import-memory-deps-'));
   try {
+    const checkout = join(parent, 'measured');
+    mkdirSync(checkout);
     const entry = join(checkout, 'probe.mjs');
     const output = join(checkout, 'bundle.mjs');
     writeFileSync(entry, "export { strToU8 } from 'fflate';");
     await expect(bundle(entry, output, checkout)).rejects.toThrow('Could not resolve "fflate"');
+
+    const inherited = join(parent, 'node_modules', 'fflate');
+    mkdirSync(inherited, { recursive: true });
+    writeFileSync(join(inherited, 'index.js'), "export const strToU8 = 'parent-fflate-marker';");
+    await expect(bundle(entry, output, checkout)).rejects.toThrow(/fflate.*outside the measured checkout/);
 
     const dependency = join(checkout, 'node_modules', 'fflate');
     mkdirSync(dependency, { recursive: true });
@@ -144,7 +151,7 @@ it('S8a-b5 resolves probe dependencies from the measured checkout only', async (
     await bundle(entry, output, checkout);
     expect(readFileSync(output, 'utf8')).toContain('measured-fflate-marker');
   } finally {
-    rmSync(checkout, { recursive: true, force: true });
+    rmSync(parent, { recursive: true, force: true });
   }
 });
 

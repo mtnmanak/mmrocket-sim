@@ -94,6 +94,7 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
     out.state.detachedOverrides ?? {}, out.state.mountMotors);
   const mountNames = mountNamesOf(motorMounts(state.tree), warningName, boundWarningName);
   const floor = out.timeStepFloor;
+  const { hardware } = out.build;
   const { ignited, inFlight } = ignitionEvidence(out.result);
   const noIgnition = ignited.size === 0 && hasNoMotorsFiredAbort(out.result.events);
   const installed = out.flight.delayResolution.mounts.flatMap(mount => {
@@ -145,7 +146,7 @@ function summary(out: TimedSimulateFileResult, requested: AeroChoice) {
     maxMach: maxMachNumber,
     flightTimeS: out.run.totalFlightTime,
     mainFlightEvents: out.run.mainFlightEvents,
-    massBasis: out.run.unweighed ?? null,
+    massBasis: hardware.state !== 'ok' ? 'pad' : hardware.drySource === 'computed' ? 'airframe' : null,
     // Dec21:S8a-b1. Use the lengths and reason already recorded by the run.
     enteredRodLengthM: out.run.enteredRodLengthM ?? null,
     guidedLengthM: out.run.guidedLengthM ?? null,

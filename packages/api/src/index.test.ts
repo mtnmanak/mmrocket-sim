@@ -292,7 +292,8 @@ describe('S1 in real workerd', () => {
       close(result.maxMach, node.result.summary.maxMachNumber);
       close(result.flightTimeS, node.result.summary.flightTime, true);
       expect(result.mainFlightEvents).toEqual(node.run.mainFlightEvents);
-      expect(result.massBasis).toBe(node.run.unweighed ?? null);
+      const { hardware } = node.build;
+      expect(result.massBasis).toBe(hardware.state !== 'ok' ? 'pad' : node.state.measured.massKg === null ? 'airframe' : null);
       sameNumeric([result.enteredRodLengthM, result.guidedLengthM],
         [node.run.enteredRodLengthM ?? null, node.run.guidedLengthM ?? null]);
       expect(result.launchGuideReason).toBe(node.run.launchGuideReason ?? null);
