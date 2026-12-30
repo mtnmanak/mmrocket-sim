@@ -35,6 +35,17 @@ describe('FinAlignmentJigMenu', () => {
     vi.mocked(finAlignmentJigGeometry).mockReset();
   });
 
+  it('Dec26 S13a-5-2 omits SVG advice when the jig page itself exceeds the limit', async () => {
+    const largeFin = { ...fin, height: 1 };
+    const largeTube = { ...tube, outerRadius: 0.05, children: [largeFin] };
+    act(() => root.render(<PrefsProvider><FinAlignmentJigMenu tree={{ components: [] }} tube={largeTube} fin={largeFin} /></PrefsProvider>));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('PNG image'))!.click());
+    const alert = host.querySelector('[role="alert"]')?.textContent;
+    expect(alert).toContain('Could not export the fin alignment jig');
+    expect(alert).not.toContain('try an SVG option');
+  });
+
   it.each([
     ['mm', 'Clearance must be between 0 mm (0 in) and 10 mm (0.394 in).'],
     ['in', 'Clearance must be between 0 in (0 mm) and 0.394 in (10 mm).'],

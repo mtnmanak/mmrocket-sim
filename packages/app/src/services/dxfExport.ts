@@ -440,7 +440,9 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
       // printed version to a solid rod for exactly the same input, so the cut
       // profile agreeing with it is the whole point. Reading the bore back
       // through acceptedBore() keeps OD/ID/wall describing the circles below.
-      const bore = acceptedBore(R, R - kernelNum(node, 'thickness'));
+      const wall = kernelNum(node, 'thickness');
+      if (wall <= EPS) throw new Error('Enter a positive wall thickness to cut this part.');
+      const bore = acceptedBore(R, R - wall);
       const geom = discEnts(R, bore > 0 ? bore : null);
       const label = (node.type === 'tubecoupler' ? 'Tube coupler' : 'Engine block')
         + (assumed ? ' (assumed size)' : '');

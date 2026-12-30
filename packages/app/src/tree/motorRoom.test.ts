@@ -1521,3 +1521,60 @@ function findIn(t: RocketTree, id: string): { children?: unknown[] } & Record<st
   };
   return walk(t.components as unknown as Record<string, unknown>[])!;
 }
+
+it.each([[0.012, 0, 0.175], [0.0155, 0, 0.3], [0.012, 0.04, 0.3]])(
+  'Dec26 S4b-b2 uses tube section ahead of the mount (outer radius %s, offset %s)', (outerRadius, radialPosition, expected) => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', id: 'body', length: 0.3,
+      outerRadius: 0.06, children: [
+        { type: 'innertube', id: 'ahead', length: 0.125, outerRadius, thickness: 0.001, radialPosition,
+          position: { method: 'top', offset: 0 } },
+        { type: 'innertube', id: 'mount', length: 0.1, outerRadius: 0.0155, thickness: 0.001,
+          position: { method: 'bottom', offset: 0 } },
+      ] }] }] };
+    expect(measureMotorRoom(t, 'mount', 0.029)?.lengthM).toBeCloseTo(expected, 9);
+    const motor = balanceMotor();
+    motor.spec.diameter = 0.029;
+    motor.spec.length = 0.2;
+    expect(motorFitWarnings(t, [['mount', motor]]).some(w => w.key === 'MOTOR_TOO_LONG')).toBe(expected < 0.2);
+  });
+
+it('Dec26 S4a-g1 stops at a capped aft shoulder inside the same airframe as an inner mount', () => {
+  const nose: ComponentNode = { type: 'nosecone', id: 'nose', length: 0.1, aftRadius: 0.03,
+    shoulderRadius: 0.025, shoulderThickness: 0.002, shoulderLength: 0.06, shoulderCapped: true };
+  const t: RocketTree = { components: [{ type: 'stage', children: [nose,
+    { type: 'bodytube', id: 'body', length: 0.25, outerRadius: 0.03, children: [
+      { type: 'innertube', id: 'mount', length: 0.22, outerRadius: 0.0155, thickness: 0.001,
+        position: { method: 'bottom', offset: 0 } },
+    ] },
+  ] }] };
+  expect(measureMotorRoom(t, 'mount', 0.029)?.lengthM).toBeCloseTo(0.19, 9);
+  nose['shoulderCapped'] = false;
+  expect(measureMotorRoom(t, 'mount', 0.029)?.lengthM).toBeCloseTo(0.25, 9);
+});
+
+it('Dec26 S4a-g2 checks the closed fore shoulder behind a body mount', () => {
+  const tail: ComponentNode = { type: 'transition', id: 'tail', length: 0.05, foreRadius: 0.03,
+    aftRadius: 0.022, foreShoulderLength: 0.04, foreShoulderRadius: 0.028, foreShoulderThickness: 0.002,
+    foreShoulderCapped: true };
+  const t: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', id: 'mount', motorMount: true, length: 0.3, outerRadius: 0.03, thickness: 0.002 }, tail,
+  ] }] };
+  expect(measureMotorRoom(t, 'mount', 0.038)?.lengthM).toBeCloseTo(0.038, 9);
+  tail['foreShoulderCapped'] = false;
+  expect(measureMotorRoom(t, 'mount', 0.038)?.lengthM).toBeCloseTo(0.3, 9);
+});
+
+it('Dec26 S4a-1 checks a measured reducer against the loaded case at an assumed mount', () => {
+  const t: RocketTree = { components: [{ type: 'stage', children: [
+    { type: 'bodytube', id: 'fore', length: 0.2, outerRadius: 0.03, thickness: 0.002 },
+    { type: 'transition', id: 'reducer', name: 'Reducer', length: 0.05, shape: 'conical',
+      foreRadius: 0.02, aftRadius: 0.02, thickness: 0.00125 },
+    { type: 'bodytube', id: 'mount', motorMount: true, boreAssumed: true,
+      length: 0.3, outerRadius: 0.02, thickness: 0.002 },
+  ] }] };
+  expect(measureMotorRoom(t, 'mount', 0.038)).toMatchObject({ lengthM: expect.closeTo(0.3, 9), limitedBy: 'Reducer' });
+  const motor = balanceMotor();
+  motor.spec.diameter = 0.038;
+  motor.spec.length = 0.325;
+  expect(motorFitWarnings(t, [['mount', motor]]).some(w => w.key === 'MOTOR_TOO_LONG')).toBe(true);
+});

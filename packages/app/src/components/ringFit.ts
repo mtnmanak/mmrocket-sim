@@ -2,7 +2,7 @@ import { noteField } from '../services/noteField.js';
 import { INITIAL_UNITS, noticeComparison, noticeQuantity, type UnitSelection } from '../prefs/units.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { numOpt } from '../tree/nodeNum.js';
-import { kernelDefault } from '../tree/kernelDefaults.js';
+import { kernelDefault, kernelNum } from '../tree/kernelDefaults.js';
 import { axialLength, positionOf, resolveAbsolutePositions, startFromPosition } from '../tree/position.js';
 import { DISPLAY_NAME } from '../tree/schema.js';
 import { RING_FIT_TOLERANCE, solidContextFor } from '../tree/solidContext.js';
@@ -72,7 +72,7 @@ export function ringFitFor(tree: RocketTree, node: ComponentNode, written: { out
   const overlapping = (parent.children ?? []).filter(tube => {
     if (tube.id === node.id || (tube.type !== 'innertube' && tube.type !== 'tubecoupler')) return false;
     const [tubeFore, tubeAft] = span(tube, parent);
-    return aft >= tubeFore && fore <= tubeAft;
+    return Math.min(aft, tubeAft) - Math.max(fore, tubeFore) > 1e-9;
   });
   // One centred cutting bore can serve concentric tubes, but catalogue fit
   // advice still needs a certain single tube to compare and name.
@@ -119,13 +119,13 @@ export function ringFitFor(tree: RocketTree, node: ComponentNode, written: { out
   }
   const mount = mountTube === parent ? numOpt(parent, 'outerRadius')
     ?? (parent.type === 'tubecoupler' ? solidContextFor(tree, parent).parentInnerRadius : kernelDefault(parent.type, 'outerRadius'))
-    : ctx.mountOuterRadius;
+    : mountTube ? kernelNum(mountTube, 'outerRadius') : undefined;
   if (written.inside && node.type === 'centeringring' && inside !== undefined && mount !== undefined && mountTube
     && mount > inside + tolerance) {
     result.comparisons.push({ dimension: 'inside', actualRadius: inside, expectedRadius: mount, tube: mountTube });
   }
   result.notes = result.comparisons.map(({ dimension, actualRadius, expectedRadius, tube }) => {
-    const tubeName = tube.name || DISPLAY_NAME[tube.type] || tube.type;
+    const tubeName = noteField(tube.name || DISPLAY_NAME[tube.type] || tube.type);
     const comparison = dimension === 'outside' ? `the bore of ${tubeName}`
       : `the outside diameter of the ${tube['motorMount'] === true ? 'motor-mount ' : ''}tube it fits around (${tubeName})`;
     const direction = dimension === 'outside' && actualRadius > expectedRadius ? 'exceeds'

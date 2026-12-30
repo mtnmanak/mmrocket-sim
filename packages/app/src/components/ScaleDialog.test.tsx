@@ -216,6 +216,22 @@ describe('ScaleDialog', () => {
     expect(applied).toBeNull();
   });
 
+  it('Dec26 S3b-b10 shows a ceiling that can be entered at four places', async () => {
+    localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ fieldPrecision: 4 }));
+    const design = tree();
+    const body = design.components[0]!.children![1]!;
+    body['outerRadius'] = 0.0118309;
+    await render({}, design);
+    type(numberInputs()[0]!, '2');
+    const mount = [...host.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'custom'))!;
+    act(() => { mount.value = 'custom'; mount.dispatchEvent(new Event('change', { bubbles: true })); });
+    const hint = text().match(/at most ([\d.]+) mm \([\d.]+ in\) fits inside the part around it/);
+    expect(hint?.[1]).toBe('38.1236');
+    const custom = host.querySelector<HTMLInputElement>('input[aria-label^="Custom mount bore"]')!;
+    type(custom, hint![1]!);
+    expect(custom.getAttribute('aria-invalid')).toBeNull();
+  });
+
   it('accepts a positive custom mount bore below 1 mm when the scaled bay permits it', async () => {
     const design = tree();
     design.components[0]!.children![1]!['outerRadius'] = 0.012;
@@ -353,6 +369,7 @@ describe('ScaleDialog', () => {
     design.components[0]!.children![1]!.children![0]!['thickness'] = 0.015;
     await render({ m: 0.018 }, design);
     expect(text()).toContain('its wall reaches or passes its radius, so it has no bore');
+    expect(host.querySelector('[aria-labelledby="scale-mounts"] li')?.textContent).not.toContain('→');
     expect(text()).not.toMatch(/nearest is 6|will no longer fit|Untick Solid/);
   });
 
@@ -1053,4 +1070,15 @@ it.each(['mm', 'in'])('keeps a close mount overflow ordered in both systems (%s)
   const nums = refusal.slice(1).map(s => [...s.matchAll(/([0-9.]+) (?:mm|in)/g)].map(m => Number(m[1])));
   expect(nums[0]!.some((n,i)=>n>nums[1]![i]!)).toBe(true);
   for (const i of [0, 1]) expect(nums[0]![i]).toBeGreaterThanOrEqual(nums[1]![i]!);
+});
+
+it('Dec26 S4a-b7 makes the descent estimate conditional in the preview and apply receipt', async () => {
+  const design = tree();
+  design.components[0]!.children![1]!.children!.push({ type: 'parachute', id: 'chute', diameter: 0.1 });
+  await render({}, design);
+  type(numberInputs()[0]!, '0.5');
+  expect(text()).toContain('If landing mass scaled with the cube');
+  act(() => applyButton().click());
+  expect(applied?.notes.join(' ')).toContain('If landing mass scaled with the cube');
+  expect(applied?.notes.join(' ')).toContain('0.71×');
 });

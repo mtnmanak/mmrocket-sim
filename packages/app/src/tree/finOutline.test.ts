@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
-import { finOutlineIntersection, finOutlineProblem, finOutlinesMeet, kernelFinPoints, type FinOutlinePoint } from './finOutline.js';
+import { finOutlineIntersection, finOutlineProblem, finOutlinesMeet, hasOversizedFinOutline, kernelFinPoints, type FinOutlinePoint } from './finOutline.js';
 import { engineTree } from './treeModel.js';
 
 /**
@@ -248,4 +248,12 @@ describe('finOutlineProblem agrees with the kernel', () => {
     resetEngine();
     expect(OrkRocket.buildTree(engineTree(treeWithPoints(SNAP_SAFE))).staticInfo().mass).toBeGreaterThan(0);
   }, 120000);
+});
+
+it('Dec26 S3a-g2 ignores oversized fins in a hidden subtree', () => {
+  const components: ComponentNode[] = [{ type: 'bodytube', id: 'carrier', children: [
+    { type: 'freeformfinset', id: 'fin', points: Array.from({ length: 5001 }, () => [0, 0]) },
+  ] }];
+  expect(hasOversizedFinOutline(components)).toBe(true);
+  expect(hasOversizedFinOutline(components, new Set(['carrier']))).toBe(false);
 });

@@ -204,9 +204,11 @@ function axisCentres(node: ComponentNode, ancestors: readonly ComponentNode[]): 
 
 function stopRadii(tree: RocketTree, stop: ComponentNode): { outer: number; inner: number } | undefined {
   // If no radius is stated, size the part to the bore it sits in, as for STL and DXF.
-  const outer = numOpt(stop, 'outerRadius') ?? resolvedParentBore(tree, stop);
+  const outer = stop.type === 'innertube' ? kernelNum(stop, 'outerRadius')
+    : numOpt(stop, 'outerRadius') ?? resolvedParentBore(tree, stop);
   if (outer === undefined) return undefined;
-  const inner = stop.type === 'engineblock'
+  const inner = stop.type === 'innertube' ? Math.max(0, outer - kernelNum(stop, 'thickness'))
+    : stop.type === 'engineblock'
     ? Math.max(outer - num(stop, 'thickness', 0.00095), 0) // the bridge's default wall
     : stop.type === 'centeringring' ? num(stop, 'innerRadius', 0) // a holed bulkhead's own hole
     : 0;
@@ -244,15 +246,19 @@ function inTheWay(
 ): boolean {
   const { radii } = geometry;
   if (!radii) return true;
-  const { outer, inner } = radii;
-  const intersects = outer > inner + RADIAL_TOLERANCE_M && geometry.centres.some((s) => motor.centres.some((m) => {
-    const d = Math.hypot(m.y - s.y, m.z - s.z);
-    return d - motor.r < outer && d + motor.r > inner;
-  }));
+  const intersects = sectionIntersects(motor, radii, geometry.centres);
   // Preserve the in-mount stop rule. A holed bulkhead or a stop wholly outside
   // the mount can clear the case regardless of where it sits in the tree.
   return intersects || (overlapsMount && stop.type !== 'centeringring'
     && geometry.ancestors.some((a) => a.id === mount.id));
+}
+
+function sectionIntersects(motor: { centres: SectionPoint[]; r: number },
+  { outer, inner }: { outer: number; inner: number }, centres: SectionPoint[]): boolean {
+  return outer > inner + RADIAL_TOLERANCE_M && centres.some(s => motor.centres.some(m => {
+    const d = Math.hypot(m.y - s.y, m.z - s.z);
+    return d - motor.r < outer && d + motor.r > inner + RADIAL_TOLERANCE_M;
+  }));
 }
 
 interface StopGeometry {
@@ -433,8 +439,6 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
     }
     return shellStop(bandFore, bandAft, exposedReach, boreAt);
   };
-  const forwardContact = (fore: number, aft: number, boreAt?: (station: number) => number) =>
-    shellStop(fore, Math.min(aft, mine.start), forwardReach, boreAt);
   for (const { start, end, node, parent } of stations.values()) {
     if (node.id === mountId || !frame.has(node.id)) continue;
     const ahead = end - mine.start <= STATION_TOLERANCE_M;
@@ -451,9 +455,11 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
       const reachesForward = mine.start - start > STATION_TOLERANCE_M;
       const transition = node.type === 'transition';
       const openForward = transition || mountAncestors.has(node.id);
+      const profileReach = transition && assumedMount && loadedRadius !== undefined && wall !== 0.002
+        ? exposedReach : forwardReach;
       const profileContact = (boreAt?: (station: number) => number, forwardBore = boreAt) => Math.max(
         reachesOverhang ? exposedContact(start, end, boreAt) : -Infinity,
-        forwardContact(start, end, openForward ? forwardBore : undefined),
+        shellStop(start, Math.min(end, mine.start), profileReach, openForward ? forwardBore : undefined),
       );
       contact = profileContact();
       if (!filled && (reachesOverhang || (reachesForward && openForward))) {
@@ -488,11 +494,15 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
         // directly or through a spacer tube, occupies the mount's bore.
         const plugsIntoMount = mount.type === 'bodytube' && side === 'aft' && parent === mine.parent
           && end <= mine.start + STATION_TOLERANCE_M && aft > mine.start + STATION_TOLERANCE_M;
-        const shoulderEnd = plugsIntoMount ? Math.min(mountAft, motorAft) : mine.start;
+        const capped = node[`${key}Capped`] === true;
+        const closed = capped || thickness >= radius;
+        const closedAcrossMount = closed && (side === 'aft' && mount.type === 'innertube' && end <= mine.start + STATION_TOLERANCE_M
+          || side === 'fore' && mount.type === 'bodytube' && parent === mine.parent && start >= mountAft - STATION_TOLERANCE_M);
+        const shoulderEnd = plugsIntoMount || closedAcrossMount ? Math.min(mountAft, motorAft) : mine.start;
         const shoulderContact = (from: number, to: number, boreAt?: (station: number) => number) =>
           Math.max(exposedContact(from, to, boreAt), shellStop(from, Math.min(to, shoulderEnd), forwardReach, boreAt));
         contact = Math.max(contact, shoulderContact(fore, aft, () => radius - thickness));
-        if (node[`${key}Capped`] === true) {
+        if (capped) {
           // A cap closes the free end of its shoulder.
           const cap = Math.min(length, Math.max(thickness, 2 * STATION_TOLERANCE_M));
           const capFore = side === 'aft' ? aft - cap : fore;
@@ -510,6 +520,11 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
       const reach = assumedMount && loadedRadius !== undefined && !assumedBore ? exposedReach : forwardReach;
       contact = Math.max(exposedContact(start, end, boreAt),
         shellStop(start, Math.min(end, mine.start), reach, loadedAssumedCan && assumedBore ? () => outer : boreAt));
+    } else if (node.type === 'innertube') {
+      if (!ahead || mountAncestors.has(node.id)) continue;
+      const { radii, centres: tubeCentres } = blockerGeometry(node);
+      if (!radii || !sectionIntersects(forwardMotor, radii, tubeCentres)) continue;
+      contact = end;
     } else if (bulkhead || node.type === 'engineblock') {
       contact = -Infinity;
       // The station map holds instance zero. Preserve the flush bulkhead

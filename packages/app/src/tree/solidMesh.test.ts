@@ -674,3 +674,19 @@ describe('extrudePolygon refuses an outline it cannot triangulate', () => {
       .triangles.length).toBe(0);
   });
 });
+
+it.each(['nosecone', 'transition'] as const)('Dec26 S4b-1 refuses a zero-length %s with a shoulder', type => {
+  const node: ComponentNode = { type, length: 0, thickness: 0.002, aftRadius: 0.03, foreRadius: 0.03,
+    shoulderRadius: 0.025, shoulderLength: 0.02, shoulderThickness: 0.002,
+    aftShoulderRadius: 0.025, aftShoulderLength: 0.02, aftShoulderThickness: 0.002 };
+  expect(componentLoop(node, {})?.loop).toEqual([]);
+});
+
+it.each([undefined, 0])('Dec26 S4b-3 omits both open shoulders with wall %s', thickness => {
+  const node: ComponentNode = { type: 'transition', length: 0.1, thickness: 0.002, aftRadius: 0.03, foreRadius: 0.03,
+    aftShoulderRadius: 0.025, aftShoulderLength: 0.02, aftShoulderThickness: thickness,
+    foreShoulderRadius: 0.025, foreShoulderLength: 0.02, foreShoulderThickness: thickness };
+  const profile = componentLoop(node, {})!;
+  expect(profile.zeroWallShouldersOmitted).toBe(true);
+  expect(profile.loop.every(([x]) => x >= 0 && x <= 0.1)).toBe(true);
+});

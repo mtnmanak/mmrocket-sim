@@ -280,6 +280,7 @@ describe('TreeSchematic — CG/CP callouts', () => {
   it('S8-b1 keeps the CP callout alone at zero mass', () => {
     mount({ ...infoOf(1.52), mass: 0 });
     expect(texts().map(t => t.textContent)).toEqual(['CP']);
+    expect(host.querySelector('svg')?.getAttribute('aria-label')).toMatch(/with a CP marker/);
   });
 
   it('stable rocket: dashed leaders, dots, labels and a green margin text', () => {
@@ -288,6 +289,7 @@ describe('TreeSchematic — CG/CP callouts', () => {
     expect(g).not.toBeNull();
     expect(g.querySelectorAll('line[stroke-dasharray="4 3"]')).toHaveLength(2);
     expect(g.querySelectorAll('circle[r="4"]')).toHaveLength(2);
+    expect(host.querySelector('svg')?.getAttribute('aria-label')).toMatch(/with CG and CP markers/);
     const cg = texts().find((t) => t.textContent === 'CG')!;
     const cp = texts().find((t) => t.textContent === 'CP')!;
     expect(cg.getAttribute('fill')).toBe('var(--text-primary)');
@@ -814,4 +816,33 @@ it('overlays the oversized-fin note inside the drawing, where a full-height view
   expect(note?.textContent).toMatch(/fin/i);
   expect(note!.style.position).toBe('absolute');
   expect(note!.parentElement!.classList.contains('tree-schematic')).toBe(true);
+  act(() => root.render(<TreeSchematic tree={tree} info={null} hiddenIds={new Set(['b'])} fillHeight />));
+  expect(host.querySelector('.schematic-omission-note')).toBeNull();
+});
+
+it('Dec26 S7c-b8 adds the scope of figures to both side image headers', async () => {
+  const body: ComponentNode = { id: 'body', type: 'bodytube', length: 0.3, outerRadius: 0.02, children: [
+    { type: 'trapezoidfinset', id: 'fins', height: 0.03, rootChord: 0.05 },
+  ] };
+  const info = infoOf(1.5);
+  const exportData = { name: 'Hidden fins', info, withMotors: false, appVersion: 'test', units: INITIAL_UNITS };
+  const download = vi.spyOn(schematicExport, 'downloadImage').mockResolvedValue(undefined);
+  const raster = vi.spyOn(schematicExport, 'svgToImage').mockResolvedValue(new Blob([], { type: 'image/png' }));
+  try {
+    mount(info, { tree: { components: [body] }, hiddenIds: new Set(['fins']), exportData });
+    const click = (match: (button: HTMLButtonElement) => boolean) => act(async () => {
+      [...host.querySelectorAll('button')].find(match)!.click();
+    });
+    await click(b => !!b.textContent?.includes('⬇ SVG'));
+    await click(b => !!b.textContent?.includes('⬇ Image'));
+    await click(b => /px wide$/.test(b.title));
+    const scope = '1 part is hidden. Span covers the parts shown. Other design figures cover the whole rocket.';
+    const headerText = (xml: string) => [...new DOMParser().parseFromString(xml, 'image/svg+xml')
+      .querySelectorAll('svg > g:first-of-type > text')].map(label => label.textContent).join(' ');
+    expect(headerText(String(download.mock.calls[0]![0]))).toContain(scope);
+    expect(headerText(raster.mock.calls[0]![0])).toContain(scope);
+  } finally {
+    raster.mockRestore();
+    download.mockRestore();
+  }
 });

@@ -1004,6 +1004,7 @@ describe('DragPanel chart rebuilds', () => {
         const n = s.machs.filter((m) => m <= (opts?.machMax ?? 3)).length;
         return {
           ...s,
+          hasNozzle: true,
           machs: s.machs.slice(0, n),
           cp: s.cp.slice(0, n),
           cna: s.cna.slice(0, n),
@@ -1043,11 +1044,16 @@ describe('DragPanel chart rebuilds', () => {
       over.dispatchEvent(ev);
     });
     expect(resetBtn().disabled).toBe(false);
+    const powerOn = () => [...host.querySelectorAll<HTMLButtonElement>('.chart-series-controls button')]
+      .find(button => button.textContent === 'CD power-on')!;
+    act(() => powerOn().click());
+    expect(powerOn().getAttribute('aria-pressed')).toBe('false');
 
     await act(async () => {
       expandBtn().click();
     });
     expect(resetBtn().disabled).toBe(false);
+    expect(powerOn().getAttribute('aria-pressed')).toBe('false');
 
     await act(async () => {
       (host.querySelector('button[aria-label="Restore the drag coefficient chart size"]') as HTMLButtonElement).click();

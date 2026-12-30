@@ -114,6 +114,7 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
   // parent render can't force a plot recreate (kept out of the deps below).
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
+  const savedVisibility = useRef(new Map<string, boolean>());
   const savedWin = useRef<{ min: number; max: number; x0: number; x1: number } | null>(null);
   const summary = useMemo(() => chartSummary({
     title, x, at: (m) => rollPlane ? `${angleLabel(m, angleUnit)} roll-plane angle` : `Mach ${formatReadout(m, 3)}`,
@@ -171,6 +172,7 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
         { label: xLabel, value: (_u, v) => formatReadout(v) },
         ...lines.map((l): uPlot.Series => ({
           label: l.label,
+          show: savedVisibility.current.get(l.label) ?? true,
           stroke: l.color,
           width: ink.strokeWidth,
           ...(l.dash ? { dash: l.dash } : {}),
@@ -203,6 +205,7 @@ function LineChart({ x, lines, title, xLabel, yLabel, height = 190, lockLegend =
       savedWin.current = x0 != null && x1 != null && sc.min != null && sc.max != null
         ? { min: sc.min, max: sc.max, x0, x1 }
         : null;
+      savedVisibility.current = new Map(lines.map((line, i) => [line.label, plot.series[i + 1]?.show !== false]));
       obs.disconnect();
       chart.current = null;
       plot.destroy();

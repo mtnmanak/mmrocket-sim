@@ -95,6 +95,13 @@ export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 
   const { widest: mountOuter, unresolved, couplerTooWide } = overlappingTubes(parent, node, statedBore !== undefined);
   if (mountOuter !== undefined) ctx.mountOuterRadius = mountOuter;
   if (statedBore !== undefined) Object.assign(ctx, statedRingFit(chain, node, statedBore, ringOuterRadius(node, ctx).r));
+  if (purpose === 'fabrication' && node.type === 'centeringring' && statedBore === undefined && parent.type === 'tubecoupler') {
+    const crossing = statedRingFit(chain, node, 0, ringOuterRadius(node, ctx).r);
+    if (crossing.mountLayoutUnresolved) ctx.mountLayoutUnresolved = true;
+    if (crossing.mountRequiredRadius !== undefined) {
+      ctx.mountOuterRadius = Math.max(ctx.mountOuterRadius ?? 0, crossing.mountRequiredRadius);
+    }
+  }
   if (unresolved) ctx.mountLayoutUnresolved = true;
   if (couplerTooWide) ctx.mountCouplerTooWide = true;
   if (TABBED_FINS.has(node.type)) {

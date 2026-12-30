@@ -4,7 +4,7 @@ import { finRootChord, finTabSpan } from '../tree/finTab.js';
 import { finTabCutNote } from './finTabCutNote.js';
 import { kernelNum, KERNEL_DEFAULT_FIN_POINTS } from '../tree/kernelDefaults.js';
 import { num, numOpt } from '../tree/nodeNum.js';
-import { finCutContours, finCutRefusal, type SolidContext } from '../tree/solidMesh.js';
+import { collapseLoop, finCutContours, finCutRefusal, type SolidContext } from '../tree/solidMesh.js';
 import { escapeXml as esc } from './xmlUtil.js';
 import { wrapSvgLabel } from './svgLabels.js';
 import { enclosingCopyCount, nameOr } from '../tree/treeModel.js';
@@ -210,7 +210,7 @@ export function finTemplateSvg(
   const Y = (v: number) => M + maxY - v; // flip: y up
 
   // Match the DXF's separate seated lobes (audit 2026-10-11, S4b-1).
-  const outlinePath = cutContours.map(contour => contour
+  const outlinePath = cutContours.map(collapseLoop).map(contour => contour
     .map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${X(mm(x)).toFixed(3)} ${Y(mm(y)).toFixed(3)}`)
     .join(' ') + ' Z').join(' ');
 

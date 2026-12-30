@@ -5,6 +5,7 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { RocketTree, StaticInfo } from '@online-openrocket/engine';
 import { buildPieces, isShellPiece, pieceMaterial, type MotorDims, type Piece } from '../tree/pieces.js';
+import { hiddenPartIds } from '../tree/partVisibility.js';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
 import { combinedFinOutlineProblem } from '../tree/sanitize.js';
 import {
@@ -528,9 +529,11 @@ function Rocket3DScene({ tree, info, motors, hiddenIds, exportData, onError, beg
   const { pieces, totalLen, maxR } = useMemo(() => buildPieces(tree, motors, hiddenIds), [tree, motors, hiddenIds]);
   const hull = useMemo(() => piecesBounds(pieces), [pieces]);
   const surfaceOmissions = useMemo(() => surfaceOmissionNotes(tree, hiddenIds, true), [tree, hiddenIds]);
-  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
-  const exportInput = useMemo(() => ({ pieces, exportData, omittedFins, surfaceOmissions, info, markers: prefs.markers3d, stabilityUnit: prefs.stabilityUnit }),
-    [pieces, exportData, omittedFins, surfaceOmissions, info, prefs.markers3d, prefs.stabilityUnit]);
+  const hidden = useMemo(() => hiddenPartIds(tree, hiddenIds), [tree, hiddenIds]);
+  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components, hidden), [tree, hidden]);
+  const hiddenParts = hidden.size;
+  const exportInput = useMemo(() => ({ pieces, exportData, hiddenParts, omittedFins, surfaceOmissions, info, markers: prefs.markers3d, stabilityUnit: prefs.stabilityUnit }),
+    [pieces, exportData, hiddenParts, omittedFins, surfaceOmissions, info, prefs.markers3d, prefs.stabilityUnit]);
   const startLocalExport = useExportAttempt(exportInput);
   const beginExport = beginExportFeedback ?? (() => {
     const current = startLocalExport();
@@ -603,8 +606,12 @@ function Rocket3DScene({ tree, info, motors, hiddenIds, exportData, onError, beg
         if (figures && (exportData.omittedMotors?.length || exportData.unresolvedMotors?.length)) figures.visible = false;
         st.gl.setPixelRatio(1);
         st.gl.setSize(widthPx, outH, false);
+        const context = st.gl.getContext?.();
+        if (context && (context.drawingBufferWidth < widthPx || context.drawingBufferHeight < outH)) {
+          throw new Error('The browser provided a smaller drawing buffer than requested');
+        }
         st.gl.render(st.scene, cam);
-        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces), omittedFins, surfaceOmissions: surfaceOmissions.details }, format);
+        encoding = snapshotWithHeader(el, { ...exportData, spanM: shellCrossSpan(pieces), hiddenParts, omittedFins, surfaceOmissions: surfaceOmissions.details }, format);
       } finally {
         if (figures && figuresVisible !== undefined) figures.visible = figuresVisible;
         st.gl.setPixelRatio(pr);
@@ -657,6 +664,19 @@ function Rocket3DScene({ tree, info, motors, hiddenIds, exportData, onError, beg
   // Retry the pending centre delta on either mount; consume it only once both exist.
   const [controlsReady, setControlsReady] = useState(false);
   const [canvasReady, setCanvasReady] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
+  useEffect(() => {
+    const canvas = r3f.current?.gl.domElement;
+    if (!canvasReady || !canvas) return;
+    const onLost = () => setContextLost(true);
+    const onRestored = () => setContextLost(false);
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+    };
+  }, [canvasReady]);
   useEffect(() => {
     // Canvas applies the camera options when it creates the camera.
     const camera = r3f.current?.camera;
@@ -905,6 +925,9 @@ function Rocket3DScene({ tree, info, motors, hiddenIds, exportData, onError, beg
         <KeepCameraOutside check={syncOrbitLimit} />
       </Canvas>
       <div role="status" style={{ position: 'absolute', bottom: 8, left: 8, right: 8, zIndex: 2, pointerEvents: 'none' }}>
+        {contextLost && <p className="hint schematic-omission-note" style={{ margin: 0, textAlign: 'center', background: 'var(--surface-1)' }}>
+          The 3D view stopped drawing. Switch to 2D and back to restart it.
+        </p>}
         {surfaceOmissions.summary && <p className="hint schematic-omission-note" style={{ margin: 0, textAlign: 'center',
           background: 'var(--surface-1)', overflowWrap: 'anywhere' }}>
           {surfaceOmissions.summary}

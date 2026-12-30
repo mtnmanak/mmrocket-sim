@@ -475,3 +475,11 @@ describe('shapes are keyed by the part they draw, not by position', () => {
 
 
 });
+
+it('Dec26 S3b-9 removes the outline-limit notice when its carrier is hidden', () => {
+  const tree = finRocket({ type: 'freeformfinset', points: Array.from({ length: 5001 }, () => [0, 0]) });
+  show(<AftView tree={tree} />);
+  expect(host.textContent).toMatch(/point limit/i);
+  show(<AftView tree={tree} hiddenIds={new Set(['b1'])} />);
+  expect(host.textContent).not.toMatch(/point limit/i);
+});

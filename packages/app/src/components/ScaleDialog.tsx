@@ -5,7 +5,7 @@ import type { RocketTree } from '@online-openrocket/engine';
 import { NumField } from './NumField.js';
 import { useBackdropClose, useDialog } from './useDialog.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
-import { noticeComparison, noticeQuantity, fmtSig, niceStep, siToUi, uiToSi } from '../prefs/units.js';
+import { noticeComparison, noticeQuantity, fmtFieldValue, fmtSig, niceStep, siToUi, uiToSi } from '../prefs/units.js';
 import { loadPresets, type Preset } from '../services/presets.js';
 import { COMMON_CLASSES, classLabel } from '../services/motorDb.js';
 import {
@@ -208,6 +208,15 @@ export function ScaleDialog({
   /** A size someone CHOSE, or the snap picked, that does not fit. */
   const overflows = (m: MountPreview) => m.targetBoreMm !== null && !fitsRoom(m, m.targetBoreMm);
   /** A bore that can be chosen for this mount: a real, positive one that fits. */
+  const customBoreMax = (m: MountPreview) => siToUi('motorDimensions', prefs.units.motorDimensions, mountBoreLimitMm(m) / 1000);
+  const customBoreLimit = (m: MountPreview) => {
+    const limit = mountBoreLimitMm(m) / 1000;
+    const display = fmtFieldValue(customBoreMax(m), prefs.fieldPrecision);
+    return noticeQuantity('motorDimensions', limit, prefs.units, {
+      digits: display.split('.')[1]?.length ?? 0, preserveSmall: false,
+      ...(m.maxBoreMm !== null && m.maxBoreMm < 1 ? { otherDigits: 12 } : {}),
+    });
+  };
   const goodBore = (m: MountPreview, mm: number) => Number.isFinite(mm) && mm > 0 && fitsRoom(m, mm);
   /** The Custom box holds something that cannot be applied (it is not). */
   const customBad = (m: MountPreview) => {
@@ -424,9 +433,9 @@ export function ScaleDialog({
               {'. Solid parts keep their material, so their mass goes as the cube — about '}
               {(factor ** 3).toFixed(2)}×. A parachute does not: its canopy is fabric of a fixed
               thickness, so it scales with its area, which is right for a real build and means
-              the design is no longer exactly similar. Descent rate goes as roughly the square
-              root of the factor — about {Math.sqrt(factor).toFixed(2)}× — so size the canopy for
-              the new mass rather than trusting the scaled one.
+              the design is no longer exactly similar. If landing mass scaled with the cube of the
+              factor, descent speed would be about {Math.sqrt(factor).toFixed(2)}× as high.
+              Parts that keep their size can make a downscaled rocket land faster. Size the canopy for the new landing mass.
             </p>
 
             {mounts.length > 0 && (
@@ -438,10 +447,10 @@ export function ScaleDialog({
                 <ul aria-labelledby="scale-mounts" className="comp-stats" style={{ margin: 0, paddingLeft: 18 }}>
                   {mounts.map((m) => (
                     <li key={m.id}>
-                      {m.name}: {m.motorFitOutsideMm !== null
+                      {m.name}{m.noBoreReason === 'wall' ? null : <>: </>}{m.noBoreReason === 'wall' ? null : m.motorFitOutsideMm !== null
                         ? <>scaled outside diameter <strong>{noticeQuantity('motorDimensions', m.motorFitOutsideMm / 1000, prefs.units)}</strong>.
                           The file’s bore was estimated. Measure the actual bore before building.</>
-                        : <>{noticeQuantity('motorDimensions', m.boreMm / 1000, prefs.units)} →{' '}
+                        : <>{m.boreMm < 0 ? 'no bore' : noticeQuantity('motorDimensions', m.boreMm / 1000, prefs.units)} →{' '}
                           <strong>{noticeQuantity('motorDimensions', m.finalBoreMm / 1000, prefs.units)}</strong></>}
                       {/* One discriminant, computed in previewMounts — see
                           MountPreview.verdict. Re-deriving it here from
@@ -503,7 +512,7 @@ export function ScaleDialog({
                             onChange={(e) => onChooseMount(m, e.target.value)}
                           >
                             <option value="scaled">
-                              Scaled size ({noticeQuantity('motorDimensions', m.scaledBoreMm / 1000, prefs.units, { parenthesized: true })})
+                              Scaled size ({m.scaledBoreMm <= 0 ? 'no bore' : noticeQuantity('motorDimensions', m.scaledBoreMm / 1000, prefs.units, { parenthesized: true })})
                             </option>
                             {/* A size that would not fit the tube around the
                                 mount is offered but greyed (`fitsRoom`). */}
@@ -531,7 +540,7 @@ export function ScaleDialog({
                                 <NumField
                                   step={niceStep(siToUi('motorDimensions', prefs.units.motorDimensions, 0.001))}
                                   min={siToUi('motorDimensions', prefs.units.motorDimensions, m.maxBoreMm !== null && m.maxBoreMm > 0 && m.maxBoreMm < 1 ? 0 : 0.001)}
-                                  max={siToUi('motorDimensions', prefs.units.motorDimensions, mountBoreLimitMm(m) / 1000)}
+                                  max={customBoreMax(m)}
                                   validate={value => goodBore(m, uiToSi('motorDimensions', prefs.units.motorDimensions, value) * 1000)}
                                   ariaLabel={`Custom mount bore for ${m.name}, ${prefs.units.motorDimensions}`}
                                   invalid={customBad(m)}
@@ -555,10 +564,7 @@ export function ScaleDialog({
                               {' '}{prefs.units.motorDimensions}
                               {m.maxBoreMm !== null && (m.maxBoreMm === 0
                                 ? <> — no size fits inside the part around it, which {noRoomWhy(m)}</>
-                                // A sub-mm limit keeps full precision, so the figure shown is one
-                                // the custom-bore box accepts when typed (3 figures could round up past it).
-                                : <> — at most {noticeQuantity('motorDimensions', m.maxBoreMm / 1000, prefs.units,
-                                  m.maxBoreMm < 1 ? { digits: 12, otherDigits: 12 } : {})} fits inside the part around it</>
+                                : <> — at most {customBoreLimit(m)} fits inside the part around it</>
                               )}
                             </>
                           )}

@@ -45,11 +45,13 @@ export function RulerGuides({ guides, view, w, h, gutX, gutY, rollW, unit, onCre
   };
   const label = (x: number, y: number, text: string, anchor: 'start' | 'middle') => {
     const pw = plateW(text);
-    const px = anchor === 'middle' ? x - pw / 2 : x;
+    const centre = Math.max(gutX + pw / 2, Math.min(w - pw / 2, x));
+    const px = anchor === 'middle' ? centre - pw / 2 : x;
+    const py = Math.max(gutY + 7, Math.min(h - 7, y));
     return (
       <g pointerEvents="none">
-        <rect x={px} y={y - 7} width={pw} height={14} rx={3} fill="var(--surface-1)" stroke={INK} strokeWidth={0.75} />
-        <text x={anchor === 'middle' ? x : x + 4} y={y} textAnchor={anchor} dominantBaseline="central" fill={LABEL_INK}>{text}</text>
+        <rect x={px} y={py - 7} width={pw} height={14} rx={3} fill="var(--surface-1)" stroke={INK} strokeWidth={0.75} />
+        <text x={anchor === 'middle' ? centre : x + 4} y={py} textAnchor={anchor} dominantBaseline="central" fill={LABEL_INK}>{text}</text>
       </g>
     );
   };

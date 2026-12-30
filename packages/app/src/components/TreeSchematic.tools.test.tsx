@@ -371,7 +371,8 @@ describe('N033 and N044 view tools', () => {
     expect(helpId).toBeTruthy();
     const help = document.getElementById(helpId!)!;
     expect(help?.textContent).toMatch(/arrows move.*Enter places.*Alt \+ arrows pan.*Escape clears/);
-    expect(help.textContent).toContain('Caliper snaps to the outside of the airframe and to fin outlines; elsewhere it measures the points you pick');
+    expect(help.textContent).toContain('Caliper snaps to corners and points along the drawn outlines');
+    expect(host.querySelector('.schematic-tool-notes label')?.textContent).toContain('Snap to outline points');
     const status = host.querySelector('[data-caliper-readout]');
     expect(status).not.toBeNull();
     expect(status!.textContent).toBe('');
@@ -458,6 +459,8 @@ describe('N033 and N044 view tools', () => {
     expect(host.querySelector('[data-caliper-readout]')!.textContent).toContain('in');
     expect(svg().querySelector('g')!.getAttribute('transform')).toBe('translate(0 0) scale(1)');
     expect(svg().querySelectorAll('[data-caliper-point]')).toHaveLength(2);
+    key(svg(), 'ArrowRight'); key(svg(), 'Enter');
+    expect(svg().querySelectorAll('[data-caliper-point]')).toHaveLength(2);
     key(svg(), 'Escape');
     click('Add station guide'); expect(svg().querySelector('[data-guide]')).not.toBeNull();
   });
@@ -499,4 +502,17 @@ describe('N033 and N044 view tools', () => {
     act(() => { root.render(<PrefsProvider><TreeSchematic tree={tree} info={null} roll={0.3} /></PrefsProvider>); });
     expect(svg().querySelector('[data-caliper]')).toBeNull();
   });
+});
+
+it('Dec26 S4b-6 discloses omitted fin cant while measuring', () => {
+  const canted = structuredClone(tree);
+  canted.components[0]!.children = [{ type: 'trapezoidfinset', id: 'canted', height: 0.03,
+    rootChord: 0.04, cant: Math.PI / 12 }];
+  const render = (hiddenIds?: ReadonlySet<string>) => act(() => root.render(
+    <PrefsProvider><TreeSchematic tree={canted} info={null} hiddenIds={hiddenIds} /></PrefsProvider>));
+  render();
+  click('Caliper: measure two points');
+  expect(host.textContent).toContain('Fin cant is left out');
+  render(new Set(['canted']));
+  expect(host.textContent).not.toContain('Fin cant is left out');
 });

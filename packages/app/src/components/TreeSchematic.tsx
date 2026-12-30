@@ -1,7 +1,10 @@
+import { num } from '../tree/nodeNum.js';
+import { isFinSet } from '../tree/mountAngle.js';
 import { effectiveSafetyLimits } from '../services/safetyLimits.js';
 import { guideToPx, pxToGuide, type GuideAxis } from '../services/rulerGuides.js';
 import { caliperReadout, schematicSnapTargets, snapCaliperPoint, type CaliperPoint } from '../services/schematicCaliper.js';
 import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { hiddenPartIds } from '../tree/partVisibility.js';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { arrowPan, releasedDuring, startsGesture, wheelNotches } from '../chartPanZoom.js';
@@ -290,7 +293,16 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   };
   const { frame, isActive: axialDragActive } = axial;
   const { w, h, gutX, gutY, scale, vHalf, naturalH } = frame;
-  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
+  const hidden = useMemo(() => hiddenPartIds(tree, hiddenIds), [tree, hiddenIds]);
+  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components, hidden), [tree, hidden]);
+  const hiddenParts = hidden.size;
+  const visibleCant = useMemo(() => {
+    const visit = (nodes: ComponentNode[], parent?: ComponentNode): boolean =>
+      nodes.some(node => (!node.id || !hiddenIds?.has(node.id))
+        && (node.type !== 'tubefinset' && num(node, 'cant', 0) !== 0
+          && isFinSet(node, parent) || visit(node.children ?? [], node)));
+    return visit(tree.components);
+  }, [tree, hiddenIds]);
   const surfaceOmissions = useMemo(() => surfaceOmissionNotes(tree, hiddenIds), [tree, hiddenIds]);
   const drawingH = h - bottomReserve;
   const drawingCx = (gutX + w) / 2;
@@ -520,7 +532,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
           const index = c.edit ?? (c.points.length === 2 ? 1 : undefined);
           const p = index === undefined ? c.cursor : c.points[index] ?? c.cursor;
           const cursor = { x: p.x - d[0] * step, y: p.y + d[1] * step };
-          return { ...c, cursor, points: index === undefined ? c.points : c.points.map((p, i) => i === index ? cursor : p) };
+          return { ...c, cursor, edit: index, points: index === undefined ? c.points : c.points.map((p, i) => i === index ? cursor : p) };
         });
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault(); pickCaliper(caliper.cursor);
@@ -599,6 +611,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
           tabIndex: 0,
           role: 'button',
           'aria-label': `Select ${part.name}`,
+          'aria-pressed': part.id === selectedId,
         });
       }
       out['onClick'] = (e: React.MouseEvent) => {
@@ -653,6 +666,9 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   // unstable-looking rocket beside tiles saying "no lift yet" (audit
   // 2026-09-22). The margin text already needed the force; now the CP does too.
   const cpX = info && aero && showLoadout ? ctx.x0 + shownCp(info) * scale : null;
+  const markerNames = cgX !== null ? cpX !== null ? 'CG and CP markers' : 'a CG marker'
+    : cpX !== null ? 'a CP marker' : '';
+  const drawingName = `Rocket side view${vertical ? ', nose up' : ''}${markerNames ? `${vertical ? ',' : ''} with ${markerNames}` : ''}`;
   const stab = info && aero && cgX !== null ? stabilityState(shownStability(info), info.stabilityFloorCal, effectiveSafetyLimits(info.safetyLimits)) : null;
   // One builder for both views — components/stabilityWording.ts. The 3D
   // callout printed the bare number until v0.105, so the whole verdict rode on
@@ -781,9 +797,9 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
           // select, and the Fly screen, which passed a no-op onSelect and so
           // cost a keyboard user one dead stop per drawn part.
           role={vertical && !onSelect ? 'img' : 'group'}
-          aria-label={measuring ? 'Rocket side view with CG and CP markers — Caliper active' : vertical
-            ? `Rocket side view, nose up, with CG and CP markers${onSelect ? ' — select components' : ''}`
-            : 'Rocket side view with CG and CP markers — drag components, wheel to zoom, drag the background or use the arrow keys to pan'}
+          aria-label={measuring ? `${drawingName} — Caliper active` : vertical
+            ? `${drawingName}${onSelect ? ' — select components' : ''}`
+            : `${drawingName} — drag components, wheel to zoom, drag the background or use the arrow keys to pan`}
           aria-describedby={measuring ? `${uid}-caliper-help` : undefined}
           // A tab stop of its own for the arrow-key pan (see onKeyPan) — the
           // nose-up drawing neither pans nor zooms, so it takes no keys.
@@ -941,9 +957,9 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
       {(walls || measuring) && <div className="schematic-tool-notes" style={{ left: rollW, bottom: rollBar }}>
         {walls && <span>Schematic cutaway · wall bands show thickness</span>}
         {measuring && caliper && <>
-          <span>Projected in this view plane</span>
-          <span id={`${uid}-caliper-help`}>Pick two points; arrows move a point, Enter places it, Alt + arrows pan, Escape clears. Caliper snaps to the outside of the airframe and to fin outlines; elsewhere it measures the points you pick.</span>
-          <label><input type="checkbox" checked={caliperSnap} onChange={e => setCaliperSnap(e.target.checked)} /> Snap to edges</label>
+          <span>Projected in this view plane{visibleCant && '. Fin cant is left out of this view.'}</span>
+          <span id={`${uid}-caliper-help`}>Pick two points; arrows move a point, Enter places it, Alt + arrows pan, Escape clears. Caliper snaps to corners and points along the drawn outlines of the airframe and fins. Elsewhere it measures the points you pick.</span>
+          <label><input type="checkbox" checked={caliperSnap} onChange={e => setCaliperSnap(e.target.checked)} /> Snap to outline points</label>
           <span data-caliper-readout="" role="status">{caliper.points.length === 2 ? caliperReadout(caliper.points[0]!, caliper.points[1]!, prefs.units.length) : ''}</span>
           {caliper.points.length === 2 && <>
             {[0, 1].map(i => <button key={i} className="file-btn" onClick={() => {
@@ -981,7 +997,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                 if (!attempt) return;
                 const { svg, reportFailure } = attempt;
                 try {
-                  const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins, surfaceOmissions: surfaceOmissions.details };
+                  const data = { ...exportData, spanM: layout.projectedSpanM, hiddenParts, omittedFins, surfaceOmissions: surfaceOmissions.details };
                   // safeName, not an inline copy of its regex: the copy had no
                   // fallback, so a design named in Cyrillic saved "_-2d.svg"
                   // (audit 2026-09-22).
@@ -1001,7 +1017,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
                 const { svg, reportFailure } = attempt;
                 const receiveFallback = captureExportDownloadFallback();
                 try {
-                  const data = { ...exportData, spanM: layout.projectedSpanM, omittedFins, surfaceOmissions: surfaceOmissions.details };
+                  const data = { ...exportData, spanM: layout.projectedSpanM, hiddenParts, omittedFins, surfaceOmissions: surfaceOmissions.details };
                   const drawing = schematicSvg(svg, scale, w, h, data);
                   await downloadImage(await svgToImage(drawing, widthPx, format),
                     `${rocketFileStem(data.name)}-2d.${IMAGE_FORMAT_EXT[format]}`, receiveFallback);

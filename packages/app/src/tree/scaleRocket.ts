@@ -1091,9 +1091,9 @@ export function scaleRocket(
     notes.push('Recovery gear is fabric and line, so it does NOT go as the cube: a canopy scales'
       + ' with its area and shroud lines with their length, because that is what you would really'
       + ' build. Two consequences. The design is not exactly similar any more, so the stability'
-      + ' margin shifts slightly. And descent rate goes as roughly the square root of the factor —'
-      + ` this one lands about ${Math.sqrt(k).toFixed(2)}x as fast — so size the canopy for the`
-      + ' new mass rather than trusting the scaled one.');
+      + ' margin shifts slightly. If landing mass scaled with the cube of the factor, descent speed'
+      + ` would be about ${Math.sqrt(k).toFixed(2)}× as high. Parts that keep their size can make a`
+      + ' downscaled rocket land faster. Size the canopy for the new landing mass.');
   }
   notes.push('What a simulator cannot scale, and neither can anything else: Reynolds number, so'
     + ' a downscale flies in proportionally lazier air; the ratio of inertia to aerodynamic'

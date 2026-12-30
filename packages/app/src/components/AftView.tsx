@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RocketTree } from '@online-openrocket/engine';
 import { arrowPan, releasedDuring, startsGesture, wheelNotches } from '../chartPanZoom.js';
-import { shroudHalfWidth } from '../tree/shroud.js';
+import { hiddenPartIds } from '../tree/partVisibility.js';
 import { FIN_DRAWING_OMISSION_NOTE, hasOversizedFinOutline } from '../tree/finOutline.js';
 import { AFT_MOTOR_FILL, aftLayout, type MotorDims, type Shape } from '../tree/aftLayout.js';
 import { surfaceOmissionNotes } from '../services/meshExportNotes.js';
@@ -95,7 +95,7 @@ export function AftView({ tree, motors, hiddenIds, roll: rollProp, onRoll }: {
   // wheel notch changes only `zoom`, and must not re-walk the tree.
   const { hulls, inner, outer, extent } = useMemo(
     () => aftLayout(tree, roll, motors, hiddenIds), [tree, roll, motors, hiddenIds]);
-  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components), [tree]);
+  const omittedFins = useMemo(() => hasOversizedFinOutline(tree.components, hiddenPartIds(tree, hiddenIds)), [tree, hiddenIds]);
   const surfaceOmissions = useMemo(() => surfaceOmissionNotes(tree, hiddenIds), [tree, hiddenIds]);
 
   const E = extent * 1.12;
@@ -150,14 +150,14 @@ export function AftView({ tree, motors, hiddenIds, roll: rollProp, onRoll }: {
         // model angle; the floor runs from the +hw foot back to the −hw foot
         // (decreasing angle) = sweep 0. Same derivation as v0.088's arcs,
         // checked numerically then, reused now.
-        const hw = shroudHalfWidth(s.baseR, s.width, true);
+        const hw = s.halfWidth;
         const footY = Math.sqrt(Math.max(0, s.baseR * s.baseR - hw * hw));
         const corners = [pt(outR, -hw), pt(outR, hw), pt(footY, hw)];
         const [fy0, fz0] = pt(footY, -hw);
         d = 'M ' + corners.map(([y, z]) => P(y, z)).join(' L ')
           + ` A ${toSvg(s.baseR)} ${toSvg(s.baseR)} 0 0 0 ${P(fy0, fz0)} Z`;
       } else {
-        const hw = shroudHalfWidth(s.baseR, s.width, false);
+        const hw = s.halfWidth;
         const corners = [pt(s.baseR, -hw), pt(outR, -hw), pt(outR, hw), pt(s.baseR, hw)];
         d = 'M ' + corners.map(([y, z]) => P(y, z)).join(' L ') + ' Z';
       }

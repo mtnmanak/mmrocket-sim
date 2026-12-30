@@ -879,11 +879,11 @@ describe('a shroud in a fin\'s wake', () => {
     expect(warningsAt(D(36))).toHaveLength(1);
   });
 
-  it('Dec21:S4a-8 gives no rotation when the clear gaps need more than two decimals', () => {
+  it('Dec26:S4a-4 offers an enterable rotation when the clear gaps need more than two decimals', () => {
     const fins = { finCount: 5, rotation: D(0.004) };
     const width = 0.023671;
     const warningsAt = (angleOffset: number) => wakeShadowWarnings(camTree({ fins, shroud: { width, angleOffset } }));
-    expect(warningsAt(D(1))[0]).toContain('No angle clears the wake check.');
+    expect(warningsAt(D(1))[0]).toContain('36.004°');
     expect(warningsAt(D(36.004))).toEqual([]);
   });
 
@@ -1075,4 +1075,34 @@ describe('a shroud in a fin\'s wake', () => {
     // …and a design with no bump raises nothing from the new one.
     expect(wakeShadowWarnings(tree([FINS3]))).toHaveLength(0);
   });
+});
+
+it('Dec26 S4a-2 checks a tube fin wall and skips blocked between snaps', () => {
+  const t = tree([{ type: 'tubefinset', id: 'tubes', finCount: 6, length: 0.05 },
+    { type: 'railbutton', id: 'rail', angleOffset: D(20) }]);
+  expect.soft(railInterferenceFindings(t).some(f => f.parts.some(p => p.id === 'tubes'))).toBe(true);
+  expect(finSnapAngles(t, 'rail', D(20))?.between).toBeNull();
+});
+
+it('Dec26 S4a-b4 checks the projected launch lug wall', () => {
+  const airframe = body([{ type: 'launchlug', id: 'lug', outerRadius: 0.004, angleOffset: D(12) },
+    { type: 'railbutton', id: 'rail', angleOffset: 0 }]);
+  airframe['outerRadius'] = 0.012;
+  expect(railInterferenceFindings({ components: [airframe] })[0]?.parts.map(p => p.id)).toEqual(['rail', 'lug']);
+});
+
+it('Dec26 S4a-b2 checks a pod fin against the core rail line', () => {
+  const airframe = body([{ type: 'railbutton', id: 'rail', angleOffset: 0 },
+    { type: 'podset', id: 'pod', angleOffset: D(35), radiusMethod: 'free', radiusOffset: 0.06,
+      children: [{ type: 'bodytube', length: 0.1, outerRadius: 0.015,
+        children: [{ ...FINS3, id: 'pod-fin', height: 0.025 }] }] }]);
+  airframe['outerRadius'] = 0.045;
+  expect(railInterferenceFindings({ components: [airframe] }).some(f => f.parts.some(p => p.id === 'pod-fin'))).toBe(true);
+});
+
+it('Dec26 S4a-4 reports a wake gap that needs three decimal places', () => {
+  const t = tree([{ ...FINS3, finCount: 5, rotation: D(0.004), position: { method: 'top', offset: 0.2 } },
+    { type: 'fairing', id: 'cam', width: 0.023671, length: 0.04, height: 0.02, angleOffset: D(1),
+      position: { method: 'top', offset: 0.05 } }]);
+  expect(wakeShadowWarnings(t).join(' ')).toContain('36.004°');
 });

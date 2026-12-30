@@ -440,19 +440,19 @@ function shapeOf(node: ComponentNode): { shape: string; param: number | undefine
   };
 }
 
-function shoulderOf(node: ComponentNode, prefix: string, fallbackWall: number): ShoulderIn {
+function shoulderOf(node: ComponentNode, prefix: string): ShoulderIn {
   const key = (k: string): string => (prefix ? prefix + k.charAt(0).toUpperCase() + k.slice(1) : k);
   return {
     radius: num(node, key('shoulderRadius'), 0),
     length: num(node, key('shoulderLength'), 0),
-    thickness: num(node, key('shoulderThickness'), fallbackWall),
+    thickness: num(node, key('shoulderThickness'), 0),
     capped: node[key('shoulderCapped')] === true,
   };
 }
 
 /** The fitted STL shoulder radius, absent when the profile leaves the shoulder out. */
 export function printableShoulderRadius(node: ComponentNode, prefix: '' | 'fore' | 'aft', bodyR: number): number | undefined {
-  return fitShoulder(shoulderOf(node, prefix, kernelNum(node, 'thickness')), bodyR)?.rs;
+  return fitShoulder(shoulderOf(node, prefix), bodyR)?.rs;
 }
 
 /** The printable body's radius at the shoulder joint, before shoulder fitting. */
@@ -1429,8 +1429,8 @@ export function componentLoop(
       const wall = kernelNum(node, 'thickness');
       // A tail cone prints base forward with its shoulder at the front.
       const tailCone = isTailCone(node);
-      const shoulder = shoulderOf(node, '', wall);
-      const loop = hasZeroWallHollowBody(node) ? [] : bodyLoop(outer, wall, node['filled'] === true,
+      const shoulder = shoulderOf(node, '');
+      const loop = L <= EPS || hasZeroWallHollowBody(node) ? [] : bodyLoop(outer, wall, node['filled'] === true,
         tailCone ? shoulder : null, tailCone ? null : shoulder);
       return { loop, label: tailCone ? 'Tail cone' : 'Nose cone', bodySpan: [0, L], wall,
         zeroWallShouldersOmitted: zeroWallShoulder(shoulder) };
@@ -1438,9 +1438,9 @@ export function componentLoop(
     case 'transition': {
       const { length: L, sizeAssumed: assumed, outer } = shoulderedBodyProfile(node, ctx, extraX);
       const wall = kernelNum(node, 'thickness');
-      const foreShoulder = shoulderOf(node, 'fore', wall);
-      const aftShoulder = shoulderOf(node, 'aft', wall);
-      const loop = hasZeroWallHollowBody(node) ? [] : bodyLoop(
+      const foreShoulder = shoulderOf(node, 'fore');
+      const aftShoulder = shoulderOf(node, 'aft');
+      const loop = L <= EPS || hasZeroWallHollowBody(node) ? [] : bodyLoop(
         outer, wall, node['filled'] === true,
         foreShoulder, aftShoulder,
       );

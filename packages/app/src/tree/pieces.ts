@@ -382,11 +382,12 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
     const mac = mounted ? sectionMacGeometry(ffPoints, front, mount, cant)
       : cant !== 0 ? sectionMacGeometry(own, front, mount, cant, height) : undefined;
     const shaped = shapedFin(child, own, areaLoops, thickness, undefined, mac);
+    const planformStations = filletR > 0 ? areaLoops.flatMap(loop => loop.map(([x]) => x)) : [];
     let geo: THREE.BufferGeometry;
     if (shaped) {
       cantMesh(shaped.mesh, placement);
       const fillet = filletR > 0
-        ? filletMesh(placement, rootRuns(placement, areaLoops, shaped.rootStations), filletR, shaped.halfAt, shaped.reach)
+        ? filletMesh(placement, rootRuns(placement, areaLoops, [...shaped.rootStations, ...planformStations]), filletR, shaped.halfAt, shaped.reach)
         : null;
       geo = finGeometry([shaped.mesh, fillet]);
     } else {
@@ -410,7 +411,7 @@ export function buildPieces(tree: RocketTree, motors?: MotorDims, hiddenIds?: Re
       }
       // Root fillets against the prism's flat sides.
       const fillet = filletR > 0
-        ? filletMesh(placement, rootRuns(placement, areaLoops), filletR, () => thickness / 2, planformReach(areaLoops))
+        ? filletMesh(placement, rootRuns(placement, areaLoops, planformStations), filletR, () => thickness / 2, planformReach(areaLoops))
         : null;
       if (fillet) {
         const merged = finGeometry([fillet], geo);

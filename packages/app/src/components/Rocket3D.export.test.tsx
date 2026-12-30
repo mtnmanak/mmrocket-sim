@@ -55,6 +55,7 @@ const fakeRenderer = () => {
     gl: {
       domElement: canvas,
       getPixelRatio: () => ratio,
+      getContext: () => ({ drawingBufferWidth: canvas.width, drawingBufferHeight: canvas.height }),
       setPixelRatio: (r: number) => { ratio = r; log.push(`ratio ${r}`); },
       setSize: (w: number, h: number) => {
         canvas.width = w * ratio;
@@ -457,6 +458,8 @@ it('S4b-2 explains an oversized fin omitted from the live 3D view without an ima
   act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} /></PrefsProvider>));
   expect(host.querySelector('.rocket3d-wrap [role="status"]')?.textContent).toContain(FIN_DRAWING_OMISSION_NOTE);
   expect(meshCount(canvasChildren)).toBe(2);
+  act(() => root.render(<PrefsProvider><Rocket3D tree={tree} info={null} hiddenIds={new Set(['b1'])} /></PrefsProvider>));
+  expect(host.textContent).not.toContain(FIN_DRAWING_OMISSION_NOTE);
 });
 
 it('H1 keeps a panned target when a part length changes', () => {
@@ -796,4 +799,36 @@ describe('the 3D canvas', () => {
     expect(name).toMatch(/Arrow keys.*Shift.*plus and minus/);
     expect(name).toMatch(/Reset, Side and Aft/);
   });
+});
+
+it('Dec26 S3a-2 refuses a clipped drawing buffer and restores the live renderer', async () => {
+  const errors: string[] = [];
+  act(() => root.render(<PrefsProvider><Rocket3D tree={TREE} info={null} exportData={EXPORT}
+    onError={e => errors.push(e)} /></PrefsProvider>));
+  const gl = (r3fState as ReturnType<typeof fakeRenderer>).gl;
+  vi.spyOn(gl, 'getContext').mockReturnValue({ drawingBufferWidth: 6000, drawingBufferHeight: 3200 });
+  const encoder = vi.mocked(snapshotWithHeader);
+  const encode = encoder.getMockImplementation()!;
+  encoder.mockResolvedValue(new Blob(['cropped']));
+  try { await startExport(); } finally { encoder.mockImplementation(encode); }
+  expect(errors.join(' ')).toContain('try a smaller width');
+  expect(gl.domElement.width).toBe(1600);
+  expect(downloadImage).not.toHaveBeenCalled();
+});
+
+it('Dec26 S3d-b13 announces WebGL loss and clears the notice when restored', () => {
+  mount(false);
+  const canvas = (r3fState as ReturnType<typeof fakeRenderer>).gl.domElement;
+  act(() => { canvas.dispatchEvent(new Event('webglcontextlost')); });
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('The 3D view stopped drawing');
+  act(() => { canvas.dispatchEvent(new Event('webglcontextrestored')); });
+  expect(host.querySelector('[role="status"]')?.textContent).not.toContain('The 3D view stopped drawing');
+});
+
+it('Dec26 S7c-b8 passes hidden parts to the snapshot header', async () => {
+  act(() => root.render(<PrefsProvider><Rocket3D tree={TREE} info={null} exportData={EXPORT}
+    hiddenIds={new Set(['n1'])} /></PrefsProvider>));
+  const done = startExport();
+  expect(vi.mocked(snapshotWithHeader).mock.lastCall?.[1]).toMatchObject({ hiddenParts: 1 });
+  await act(async () => { finishEncode(new Blob(['x'])); await done; });
 });

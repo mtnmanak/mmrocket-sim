@@ -264,6 +264,16 @@ describe('S3a-4: keyboard measuring guides', () => {
     expect(slider.getAttribute('aria-valuenow')).toBe(slider.getAttribute('aria-valuemin'));
     press('End');
     expect(slider.getAttribute('aria-valuenow')).toBe(slider.getAttribute('aria-valuemax'));
+    if (axis === 'x') {
+      const plate = slider.parentElement!.querySelector('rect')!;
+      const right = Number(plate.getAttribute('x')) + Number(plate.getAttribute('width'));
+      expect(right).toBeLessThanOrEqual(Number(svgEl().getAttribute('viewBox')!.split(' ')[2]));
+    } else {
+      const plate = slider.parentElement!.querySelector('rect')!;
+      const top = Number(plate.getAttribute('y'));
+      expect(top).toBeGreaterThan(0);
+      expect(top + Number(plate.getAttribute('height'))).toBeLessThanOrEqual(Number(svgEl().getAttribute('viewBox')!.split(' ')[3]));
+    }
     press('Delete');
     expect(host.querySelector('[data-guide]')).toBeNull();
     expect(document.activeElement).toBe(svgEl());

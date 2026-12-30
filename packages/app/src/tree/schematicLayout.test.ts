@@ -475,3 +475,33 @@ it('does not fit the frame to a pod shroud the drawing omits for its zero-radius
   expect(withShroud.f.axialLen).toBeCloseTo(without.f.axialLen, 12);
   expect(withShroud.f.scale).toBeCloseTo(without.f.scale, 12);
 });
+
+it('S4b-g2 fits the visible body after hiding tall fins and bumps', () => {
+  const tree = rocket([
+    { id: 'fin', type: 'trapezoidfinset', rootChord: 0.05, height: 0.15 },
+    { id: 'bump', type: 'protuberance', length: 0.02, width: 0.01, height: 0.15 },
+  ]);
+  expect(schematicFrame(tree, FRAME).vHalf).toBeGreaterThan(0.15);
+  expect(schematicFrame(tree, { ...FRAME, hiddenIds: new Set(['fin', 'bump']) }).vHalf).toBe(R);
+});
+
+it.each(['innertube', 'tubecoupler', 'bulkhead'])('S4b-g3 fits a protruding %s beyond the aft end', type => {
+  const { f, l } = lay(rocket([{ id: 'mount', type, length: 0.15, outerRadius: 0.01,
+    position: { method: 'bottom', offset: 0.08 } }]));
+  expect(f.axialLen).toBeCloseTo(0.4);
+  expect(l.extents.get('mount')!.x1).toBeLessThan(f.w);
+});
+
+it('S4b-b4 fits a nested offset inner tube', () => {
+  const tree = rocket([{ id: 'outer', type: 'innertube', length: 0.15, outerRadius: 0.01, radialPosition: 0.03,
+    children: [{ id: 'inner', type: 'innertube', length: 0.1, outerRadius: 0.01, radialPosition: 0.02 }] }]);
+  expect(schematicFrame(tree, FRAME).vHalf).toBeCloseTo(0.06);
+});
+
+it.each([
+  { type: 'trapezoidfinset', rootChord: 0.05, tipChord: 0.03, sweep: -0.05, height: 0.04 },
+  { type: 'freeformfinset', points: [[0, 0], [-0.05, 0.04], [0.01, 0.04], [0.05, 0]] },
+])('S4b-g4 includes the forward-swept blade in the $type hover extent', fin => {
+  const { f, l } = lay(rocket([{ ...fin, id: 'swept', position: { method: 'top', offset: 0.10 } }]));
+  expect(l.extents.get('swept')!.x0).toBeCloseTo(f.x0 + 0.15 * f.scale);
+});

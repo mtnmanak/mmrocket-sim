@@ -1221,7 +1221,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // scaleRocket.test covers rejected and accepted calls without the dialog.
     // Dec21:S13b-g1 checks the actual motor width against scaled outside diameter for assumed bores.
     // Dec21:S13b-g2 compares stored roughness with the scaled bore limit, including inherited walls.
-    'tree/scaleRocket.ts': reviewedCensus.app['tree/scaleRocket.ts'] + 1 + 2 + 1,
+    'tree/scaleRocket.ts': reviewedCensus.app['tree/scaleRocket.ts'] + 1 + 2 + 1 - 1, // Dec26:S4a-b7: one landing-speed sentence fewer.
+    // Dec26:S3a-2 refuses a drawing buffer smaller than asked for (Rocket3D.export.test covers equal and smaller).
+    'components/Rocket3D.tsx': reviewedCensus.app['components/Rocket3D.tsx'] + 1,
+    'components/TreeSchematic.tsx': reviewedCensus.app['components/TreeSchematic.tsx'] - 1, // Dec26:S3a-b11: caliper help without a comparison word.
     // W2O removed a duplicate message (-1). W3C S3c-b4 adds the refresh checks
     // (+2) and checks the revision, time and byte count in the Recent read (+3).
     // RecentDesignsDialog and recentDesigns tests exercise those identity checks.
@@ -1335,7 +1338,7 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'components/PropertyPanel.tsx': reviewedCensus.app['components/PropertyPanel.tsx'] + 15 + 6 - 1,
     // W4I S3b-g5 converts a spinner step to the preferred motor dimension.
     // ScaleDialog.test covers clicking and ArrowUp. Fit limits are unchanged.
-    'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1 + 2, // Dec21:S13b-g1 renders the shared verdict and outside limit.
+    'components/ScaleDialog.tsx': reviewedCensus.app['components/ScaleDialog.tsx'] + 1 + 2 - 1, // Dec26:S4a-b7 removed one sentence; // Dec21:S13b-g1 renders the shared verdict and outside limit.
     'services/configSync.ts': 1, // Dec21:S13b-g1 chooses the units-formatted dimension from Scale's shared fit result.
     // W2H S7b-12 checks ordered on-guide travel and the clipped guide end.
     // W2-t shares the same noticeEqual call across both profile formats.

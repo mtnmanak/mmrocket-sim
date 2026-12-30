@@ -241,8 +241,8 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
   };
   const finH = Math.max(
     0,
-    ...collect(tree.components, finSpan),
-    ...collect(tree.components, protuberanceSpan),
+    ...collect(tree.components, finSpan, hidden),
+    ...collect(tree.components, protuberanceSpan, hidden),
   );
   const axialLen = totalLen;
   let fore = 0;
@@ -257,14 +257,14 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
     const start = motorStart(mount, mountAft, motor);
     includeAxial(start, start + motor.length);
   };
-  function scanChildren(parent: ComponentNode, start: number, length: number, inPod: boolean) {
+  function scanChildren(parent: ComponentNode, start: number, length: number) {
     for (const child of parent.children ?? []) {
       const t = child.type;
       if (isHidden(child) || oversizedFinOutline(child) || !hasSurfaceSize(child) || (t.endsWith('finset') && !isFinSet(child, parent))) continue;
       const childLength = axialLength(child);
       const childStart = axialStart(child, childLength, start, length);
       if (isAssembly(t)) {
-        scanAxial(child.children ?? [], childStart, true);
+        scanAxial(child.children ?? [], childStart);
       } else if ((t as string) === 'tubehole') {
         for (const hole of tubeHoleMarks(child)) {
           includeAxial(start + hole.station - hole.diameter / 2, start + hole.station + hole.diameter / 2);
@@ -275,9 +275,7 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
         // not stretch the frame either (review of the W3I merge).
         const omittedShroud = t === 'fairing'
           && !(shroudHalfWidth(drawnRadius(parent), kernelNum(child, 'width'), isConformal(child)) > 0);
-        const external = t.endsWith('finset') || t === 'launchlug' || t === 'railbutton'
-          || t === 'fairing' || (t as string) === 'protuberance';
-        if ((inPod || external) && !omittedShroud) {
+        if (!omittedShroud) {
           const [front, back] = drawnSpan(child);
           const halfButton = t === 'railbutton' ? num(child, 'outerDiameter', 0.0097) / 2 : 0;
           const lastInstance = t === 'railbutton' || t === 'launchlug'
@@ -285,11 +283,11 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
           includeAxial(childStart + front - halfButton + Math.min(0, lastInstance),
             childStart + back + halfButton + Math.max(0, lastInstance));
         }
-        scanChildren(child, childStart, childLength, inPod);
+        scanChildren(child, childStart, childLength);
       }
     }
   }
-  function scanAxial(nodes: ComponentNode[], start: number, inPod: boolean) {
+  function scanAxial(nodes: ComponentNode[], start: number) {
     for (const node of nodes) {
       if (!CHAIN.has(node.type)) continue;
       const length = axialLength(node);
@@ -306,12 +304,12 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
           if (num(node, 'aftShoulderRadius', 0) > 0) back += num(node, 'aftShoulderLength', 0);
         }
         includeAxial(front, back);
-        scanChildren(node, start, length, inPod);
+        scanChildren(node, start, length);
       }
       start += length;
     }
   }
-  scanAxial(chain, 0, false);
+  scanAxial(chain, 0);
   totalLen = Math.max(aft - fore, 0.05);
 
   // Vertical half-extent (m): the core body + fins, plus any off-axis pod's
@@ -336,7 +334,20 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
       } else {
         const r = (CHAIN.has(n.type) ? drawnRadius(n)
           : Math.max(num(n, 'aftRadius', 0), num(n, 'outerRadius', 0), num(n, 'foreRadius', 0))) || parentR;
-        scanRadial(n.children ?? [], r, centre);
+        let reach = centre;
+        if (n.type === 'innertube' || n.type === 'tubecoupler') {
+          const radius = num(n, 'outerRadius', kernelDefault(n.type, 'outerRadius') ?? parentR);
+          if (n.type === 'innertube') {
+            const direction = num(n, 'radialDirection', 0);
+            const radial = num(n, 'radialPosition', 0);
+            const offsets = clusterOffsets(n['cluster'] as string | undefined, radius,
+              num(n, 'clusterScale', 1), num(n, 'clusterRotation', 0), { radialDirection: direction });
+            reach += Math.max(...offsets.map(({ y, z }) =>
+              Math.hypot(y + radial * Math.cos(direction), z + radial * Math.sin(direction))));
+          }
+          vHalf = Math.max(vHalf, reach + radius);
+        }
+        scanRadial(n.children ?? [], r, reach);
       }
     }
   };
@@ -920,20 +931,18 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
       if (t === 'freeformfinset') {
         const raw = (child['points'] as [number, number][] | undefined) ?? [];
         if (raw.length >= 3) {
-          // TWO different lengths, deliberately. `chord` is the drawn EXTENT —
+          // TWO different lengths, deliberately. `drawnSpan` gives the full extent —
           // a freeform fin may legitimately overhang its own root, and the
           // silhouette (and its hover box) has to show that. `axialLength` is
           // the kernel's LENGTH for the same fin (FreeformFinSet.java: the
           // last point's x, the root chord), and BOTH the fin's station and
           // its tab are resolved against that. v0.105 aligned the tab and
-          // left the station on `chord`, so a 'bottom'/'middle'-anchored fin
+          // left the station on the drawn extent, so a 'bottom'/'middle'-anchored fin
           // with an overhanging tip was drawn forward of where the kernel
           // flew it by the overhang — 119.5 mm on `ninja_4in_54mm-MMT.ork`,
           // with the property panel printing the kernel's station beside it.
           // finCutOutline (solidMesh.ts:372) and the printed template
           // (finTemplate.ts) both use the kernel's definition too.
-          let chord = -Infinity;
-          for (const [x] of raw) chord = Math.max(chord, x);
           const tabChord = Math.max(0, raw[raw.length - 1]![0]);
           const start = axialStart(child, axialLength(child), pStart, pLen);
           // On its mount the way the kernel attaches it (tree/finRoot.ts): y = 0
@@ -964,7 +973,8 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
           const clears = (p: number): boolean =>
             outline.some(([x, y]) => (r0 + y) * Math.abs(p) > mount.radiusAt(xFront + x));
           const projections = finFactors(child, frameRoll);
-          noteHoverFins(child, ctx.x0 + start * ctx.scale, ctx.x0 + (start + chord) * ctx.scale,
+          const [front, back] = drawnSpan(child);
+          noteHoverFins(child, ctx.x0 + (start + front) * ctx.scale, ctx.x0 + (start + back) * ctx.scale,
             baseY, reach, rootR, wallR, projections);
           const clip = airframeClip(baseY, wallR);
           for (const { p, near, i, angle } of projections) {
@@ -1012,8 +1022,9 @@ export function layoutSchematic(tree: RocketTree, o: SchematicLayoutOptions): Sc
         const r0 = mount.radiusAt(start - pStart);
         const reach = r0 + height;
         const projections = finFactors(child, frameRoll);
-        noteHoverFins(child, ctx.x0 + start * ctx.scale,
-          ctx.x0 + (start + Math.max(root, sweep + tip)) * ctx.scale,
+        const [front, back] = drawnSpan(child);
+        noteHoverFins(child, ctx.x0 + (start + front) * ctx.scale,
+          ctx.x0 + (start + back) * ctx.scale,
           baseY, reach, r0, r0, projections);
         const finClip = airframeClip(baseY, r0);
         for (const { p, near, i, angle } of projections) {
