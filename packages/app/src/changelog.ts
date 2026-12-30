@@ -40,6 +40,34 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.291",
+    "date": "2026-12-30",
+    "title": "Repairs from the December audit, second part",
+    "summary": [
+      "This release repairs the rest of the faults that the December audit of the app had listed.",
+      "An imported motor that sits in your rocket now stays as it is when you import another motor with the same name: case, thrust, weight and nozzle exit. The new one flies only after you load it.",
+      "Undo after a question about a motor in an opened file no longer takes back a motor that you loaded later on another mount.",
+      "A two-stage rocket whose booster has no ejection charge can now be launched when the upper motor is set to Auto delay. The upper motor does not light, and the app says so.",
+      "If a network answers with a page of its own in place of the app, the copy that works offline now stays."
+    ],
+    "items": [
+      "IMPORTED MOTORS. A motor from a file keeps its own case, thrust curve, weights and automatic nozzle exit while it is mounted, also when you import another one under the same name. Before, the nozzle exit of the new one could be used for the old one. Loading the new motor clears a nozzle exit that was typed for the old one; an exit set to 0 stays. In Batch a new motor of the same name flies with the weight from its file, and the row says that the weighing belongs to the old one.",
+      "MOTORS FROM RASAERO FILES. When the file names a motor that the app does not know, and you load one with the same name from another maker, its weight is no longer taken out of the stated launch weight as if it were the same motor.",
+      "UNDO. Undo of the answer to a question about motors in an opened file changes only the mounts that the answer was about. In a RockSim file with several stages the ignition settings are put back as well.",
+      "LAUNCH. Auto delay no longer refuses a rocket in which a motor cannot light because the stage below has no ejection charge. The saved file states the delay that flew. After Launch the page moves to the results only when they are not in view: on a phone it now goes to their beginning, where a warning stands, and on a large screen the Launch button stays in view.",
+      "SAVING. An older save that finishes late no longer changes the message or the unsaved mark of a newer one. A failed export says that it failed. A stage file for RASAero without a calculated weight is refused before you choose a place, with Save .ork offered in its place.",
+      "RESULTS. The drogue descent rate is now that of the last group that opens before the main, also when three groups open. The run table can end with a new column, First booster ending. Small values of max q times alpha are no longer shown as zero. When the simulation stops on the guide before a second motor has lit, the rail length needed is no longer reported as out of reach. A booster that runs out of simulation time no longer hides the altitude range of the rocket.",
+      "RECOVERY. The sizing panel names parachutes that did not open in the matching flight.",
+      "FINS. Fins with a very long root and a strong cant no longer leave the rocket without a mass and a center of gravity. If a mass cannot be calculated for another reason, the app names the part in place of failing at Launch.",
+      "KEYBOARD AND SCREEN READER. In the run table the arrow keys move between rows, Enter opens a run, and Tab goes to its buttons. Progress and results of longer steps are read out once. A removed line in a notice is no longer read as a new notice.",
+      "DESIGN. When the fin tab cannot be fitted by the app, it says why. A tube fin of zero diameter warns when a typed drag coefficient still counts. A part whose catalogue could not be loaded says so and offers to try again. When a fin tab is cut less deep than typed, the export says so. A new rail button is not placed by a balance point that lacks a motor.",
+      "UPDATES AND OFFLINE USE. A new version is checked before it takes the place of the old one. If a network answers with a page of its own, the old version stays and the update is tried again. The message on a failed start says how to get the current version. Two couplers in the parts catalogue whose source gives the same inner and outer diameter are refused with a note.",
+      "NOZZLES. When a Loki motor in the motor list gets another case, the nozzle of the old case is no longer used. Two notes on nozzles are more complete.",
+      "NOTICES. The notice bar stays closed when a line is removed or a routine note replaces another. Texts about wide nozzle exits use your units.",
+      "GUIDE. About 30 sentences in the user guide are corrected, among them those on the units of the drawings, the delay notes of saved files and the nozzle exit."
+    ]
+  },
+  {
     "version": "0.290",
     "date": "2026-12-30",
     "title": "Repairs from the December audit, first part",

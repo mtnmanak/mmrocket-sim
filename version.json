@@ -1,5 +1,5 @@
 {
-  "version": "0.290",
+  "version": "0.291",
   "released": "2026-12-30",
-  "note": "Repairs from the December audit: motor length and rail checks, opening and saving files, printing, updates."
+  "note": "The rest of the repairs from the December audit: imported motors, Undo, launch of staged rockets, keyboard use, offline copy."
 }
