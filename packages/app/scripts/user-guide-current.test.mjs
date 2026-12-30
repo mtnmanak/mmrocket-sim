@@ -760,6 +760,15 @@ describe('a nozzle-database rebuild the guide has not caught up with', () => {
     expect(() => compileGuide({ dataDir: further })).toThrow(/machined out to 2\.0″; nozzles\.json's 76 mm Loki rows say 2\.1 in/);
   });
 
+  it('S5b-b6 catches a compact percent and a repeated Loki band in the guide', () => {
+    const source = readFileSync(SRC, 'utf8');
+    const duplicate = source.replace(/K1100T's two options differ by \d+ % in area/,
+      "$&\n\nK1100T's two options differ by 1% in area.");
+    expect.soft(() => compileGuide({ markdown: duplicate })).toThrow(/K1100T.*1 % in area/);
+    const repeatedBand = source.replace(/against the \d+\.\d+″ band it is \d+ %/, 'against the 1.818″ band it is 21 %');
+    expect.soft(() => compileGuide({ markdown: repeatedBand })).toThrow(/76 mm Loki exits/);
+  });
+
   it('refuses to compile when the 76 mm percentages are not the areas of their own diameters', () => {
     const md = readFileSync(SRC, 'utf8');
     expect(md).toContain('1.818″ is 21 % more area');

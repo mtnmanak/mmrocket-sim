@@ -119,7 +119,7 @@ it('S10c-b4 requires an altitude datum and converts MSL back to height above the
 });
 
 it('S10c-1 refuses an isolated gap across barometric apogee and accepts a slower descent rate', () => {
-  const fx = synthFlight();
+  const fx = synthFlight({ descentS: 10 });
   const options = synthOpts(fx, { baroText: fx.baroCsv, padTempC: 15 });
   const { apogeeS } = analyse(options);
   const [header, ...rows] = fx.baroCsv.trimEnd().split('\n');
@@ -131,6 +131,11 @@ it('S10c-1 refuses an isolated gap across barometric apogee and accepts a slower
   expect(analyse({ ...options, baroText: dropout, apogeeS }).apogeeS).toBe(apogeeS);
   const slower = companion(after.filter((_, i) => (i + 1) % 10 === 0));
   expect(analyse({ ...options, baroText: slower }).apogeeS).toBe(apogeeS);
+  const hiddenPeak = [header, ...rows.filter(row => {
+    const t = Number(row.split(',')[0]);
+    return t <= 16 || (t >= 19.86 && Math.abs((t - 19.86) / 2 - Math.round((t - 19.86) / 2)) < 1e-8);
+  })].join('\n');
+  expect(() => analyse({ ...options, baroText: hiddenPeak })).toThrow(/^R6:.*gap.*--apogee-s/);
 });
 
 it.each([['accelCsv', 0], ['accelCsv', 3], ['baroCsv', 0], ['baroCsv', 1], ['baroCsv', 2]])(

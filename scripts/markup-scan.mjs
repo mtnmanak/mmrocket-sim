@@ -17,6 +17,7 @@ export function markupTagEnd(text, start) {
 /** Consume each attribute once; HTML permits boolean and unquoted values. */
 export function* markupAttributes(text, html = false) {
   const token = /([^\s"'/>=]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/y;
+  const seen = new Set();
   for (let at = 0; at < text.length;) {
     if (/\s/.test(text[at])) { at++; continue; }
     token.lastIndex = at;
@@ -27,7 +28,11 @@ export function* markupAttributes(text, html = false) {
     if (!match) throw new Error('invalid markup attribute');
     at = token.lastIndex;
     const value = match[2] ?? match[3];
-    if (!html && value === undefined) throw new Error('XML attribute needs a quoted value');
+    if (!html) {
+      if (value === undefined) throw new Error('XML attribute needs a quoted value');
+      if (seen.has(match[1])) throw new Error(`XML duplicate attribute ${match[1]}`);
+      seen.add(match[1]);
+    }
     if (value !== undefined || match[4] !== undefined) yield [match[1], value ?? match[4]];
   }
 }

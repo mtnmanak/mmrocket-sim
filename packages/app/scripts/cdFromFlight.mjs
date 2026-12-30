@@ -910,11 +910,9 @@ function requireSamples(values, label, { increasing = false, positive = false, o
   }
 }
 
-function requireNoGaps(times, dt, label, advice = '') {
-  // Five nominal intervals allow timestamp jitter and isolated dropped rows,
-  // but cannot justify bridging a missing section of thrust or coast data.
+function requireNoGaps(times, maxInterval, label, advice = '') {
   for (let i = 1; i < times.length; i++) {
-    if (times[i] - times[i - 1] > 5 * dt + 1e-9) {
+    if (times[i] - times[i - 1] > maxInterval + 1e-9) {
       fail('R6', `${label} has a telemetry gap from ${times[i - 1].toFixed(3)} to ${times[i].toFixed(3)} s; Cd cannot be inferred across missing readings.${advice}`);
     }
   }
@@ -1273,7 +1271,8 @@ export function solve(prepared, options) {
       + 'extraction already moves 1.8 % at 50 Hz, and by 10 Hz a single sample spans 25 m of a '
       + 'coast whose density is changing under it. Use the high-rate log.');
   }
-  requireNoGaps(usedTimes, dt, prepared.label);
+  // Five nominal intervals allow jitter and isolated dropped rows during coast.
+  requireNoGaps(usedTimes, 5 * dt, prepared.label);
   requireSamples(prepared.rawAxial.subarray(launch, usedEnd), `${prepared.label} ${prepared.accelColumnName}`, { offset: launch });
   t = t.subarray(0, usedEnd);
   if (baro && (useMeasured || hasBaroAlt)) {
@@ -1287,12 +1286,12 @@ export function solve(prepared, options) {
       altitudeM: baro.altitudeM?.subarray(lo, hi), pressurePa: baro.pressurePa?.subarray(lo, hi) };
     requireSamples(baro.t, `${baro.label} time`, { increasing: true, offset: lo });
     const coastDt = medianDt(baro.t);
-    requireNoGaps(baro.t, coastDt, baro.label);
+    requireNoGaps(baro.t, 5 * coastDt, baro.label);
     if (hasBaroAlt) requireSamples(baro.altitudeM, `${baro.label} altitude`, { offset: lo });
     if (useMeasured) requireSamples(baro.pressurePa, `${baro.label} pressure`, { positive: true, offset: lo });
     if (confirmUntil >= 0) {
-      // A sustained slower descent cadence can explain the interval crossing
-      // apogee. Keep it out of the independent coast gap check above.
+      // A sustained slower descent cadence can explain one interval across the
+      // peak. Allow one coast interval for the changeover between the clocks.
       const descentTimes = originalTimes.subarray(confirmUntil, confirmUntil + 7);
       let increasing = 0;
       let i = 1;
@@ -1301,7 +1300,8 @@ export function solve(prepared, options) {
         if (descentTimes[i] > descentTimes[i - 1]) increasing++;
       }
       const descentDt = increasing >= 3 ? medianDt(descentTimes.subarray(0, i)) : coastDt;
-      requireNoGaps(originalTimes.subarray(apogee.peak, confirmUntil + 1), Math.max(coastDt, descentDt),
+      const confirmationLimit = Math.max(5 * coastDt, descentDt + coastDt);
+      requireNoGaps(originalTimes.subarray(apogee.peak, confirmUntil + 1), confirmationLimit,
         `${baro.label} around apogee`, ' Pass --apogee-s with a known time.');
     }
   }

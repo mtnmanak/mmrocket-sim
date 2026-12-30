@@ -7,6 +7,7 @@ import { build, loadConfigFromFile } from 'vite';
 import { expect, it, vi } from 'vitest';
 
 type WorkerEvent = {
+  type?: string;
   data?: { type: string };
   ports?: { postMessage: (result: { ready: boolean | null; repairing: boolean }) => void }[];
   request?: Request;
@@ -18,13 +19,15 @@ class ExtendableEvent {
 }
 class FetchEvent extends ExtendableEvent {}
 
-async function checkEmittedWorker(dist: string, source: string, shellHtml: string) {
+async function checkEmittedWorker(dist: string, source: string, shellHtml: string,
+  previous: { sw: string; html: string; revision: string }) {
   const scope = 'https://app.test/sim/';
   const cacheName = `workbox-precache-v2-${scope}`;
-  const listeners = new Map<string, ((event: WorkerEvent) => void)[]>();
   const entries = new Map<string, Response>();
   const match = vi.fn(async (key: string | Request) => entries.get(typeof key === 'string' ? key : key.url)?.clone());
-  const put = vi.fn(async (key: string, response: Response) => { entries.set(key, response); });
+  const put = vi.fn(async (key: string | Request, response: Response) => {
+    entries.set(typeof key === 'string' ? key : key.url, response);
+  });
   const remove = vi.fn(async (key: string | Request) => entries.delete(typeof key === 'string' ? key : key.url));
   let cacheExists = false;
   const open = vi.fn(async () => {
@@ -32,53 +35,64 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
     return { match, put, delete: remove, keys: async () => [...entries.keys()].map(key => new Request(key)) };
   });
   const fetch = vi.fn<(request: string | Request, init?: RequestInit) => Promise<Response>>();
-  const runtime: Record<string, unknown> = {};
   let manifest: { url: string; revision: string | null }[] = [];
-  const define = ([dependency]: string[], factory: (runtime: unknown) => void) => {
-    if (dependency === 'exports') { factory(runtime); return; }
-    const precacheAndRoute = runtime.precacheAndRoute as (files: typeof manifest, options: unknown) => void;
-    factory({ ...runtime, precacheAndRoute: (files: typeof manifest, options: unknown) => {
-      manifest = files;
-      precacheAndRoute(files, options);
-    } });
-  };
   const location = new URL('sw.js', scope);
   let clock = 0;
   /** The timers of a minute, to be run by hand: how long a download may stay silent. */
   const minutes = new Map<number, () => void>();
   let timers = 0;
-  const globals = { performance: { now: () => clock }, AbortController, Blob, Headers, URL, Request, Response, ExtendableEvent, FetchEvent, location, define, fetch,
+  const globals = { performance: { now: () => clock }, AbortController, Blob, Headers, URL, Request, Response, ExtendableEvent, FetchEvent, location, fetch,
     navigator: { userAgent: 'worker fixture' }, __WB_DISABLE_DEV_LOGS: true,
     setTimeout: (run: () => void, ms: number) => {
       if (ms !== 60_000) return setTimeout(run, ms);
       minutes.set(--timers, run);
       return timers;
     },
-    clearTimeout: (id: number | undefined) => { if (id !== undefined && id < 0) minutes.delete(id); else clearTimeout(id); }, importScripts() {}, registration: { scope }, clients: { claim: vi.fn() },
-    addEventListener(name: string, listener: (event: WorkerEvent) => void) {
-      const events = listeners.get(name) ?? [];
-      events.push(listener);
-      listeners.set(name, events);
-    }, caches: {
+    clearTimeout: (id: number | undefined) => { if (id !== undefined && id < 0) minutes.delete(id); else clearTimeout(id); }, importScripts() {}, registration: { scope },
+    caches: {
       open, match: async (key: string | Request, options: { cacheName: string }) => {
         expect(options.cacheName).toBe(cacheName);
         return match(key);
       }, has: async () => cacheExists, keys: async () => [cacheName],
     },
   };
-  const context = createContext({ ...globals, self: globals });
   const runtimeFile = readdirSync(dist).find(file => /^workbox-[\da-f]+\.js$/.test(file))!;
-  runInContext(readFileSync(join(dist, runtimeFile), 'utf8'), context);
-  runInContext(source, context);
+  const runtimeSource = readFileSync(join(dist, runtimeFile), 'utf8');
+  function boot(workerSource: string, captureManifest = false) {
+    const runtime: Record<string, unknown> = {};
+    const listeners = new Map<string, ((event: WorkerEvent) => void)[]>();
+    const skipWaiting = vi.fn();
+    const define = ([dependency]: string[], factory: (runtime: unknown) => void) => {
+      if (dependency === 'exports') { factory(runtime); return; }
+      const precacheAndRoute = runtime.precacheAndRoute as (files: typeof manifest, options: unknown) => void;
+      factory({ ...runtime, precacheAndRoute: (files: typeof manifest, options: unknown) => {
+        if (captureManifest) manifest = files;
+        precacheAndRoute(files, options);
+      } });
+    };
+    const self = { ...globals, define, skipWaiting, clients: { claim: vi.fn() },
+      addEventListener(name: string, listener: (event: WorkerEvent) => void) {
+        const events = listeners.get(name) ?? [];
+        events.push(listener);
+        listeners.set(name, events);
+      },
+    };
+    const context = createContext({ ...self, self });
+    runInContext(runtimeSource, context);
+    runInContext(workerSource, context);
 
-  async function dispatch(name: string, event: Omit<WorkerEvent, 'waitUntil'>) {
-    const work: Promise<unknown>[] = [];
-    const init: WorkerEvent = { ...event, waitUntil: promise => { work.push(promise); } };
-    for (const listener of listeners.get(name) ?? []) {
-      listener((name === 'fetch' ? new FetchEvent(init) : new ExtendableEvent(init)) as WorkerEvent);
+    async function dispatch(name: string, event: Omit<WorkerEvent, 'waitUntil'>) {
+      const work: Promise<unknown>[] = [];
+      const init: WorkerEvent = { ...event, type: name, waitUntil: promise => { work.push(promise); } };
+      for (const listener of listeners.get(name) ?? []) {
+        listener((name === 'fetch' ? new FetchEvent(init) : new ExtendableEvent(init)) as WorkerEvent);
+      }
+      await Promise.all(work);
     }
-    await Promise.all(work);
+    return { dispatch, skipWaiting };
   }
+  const { dispatch, skipWaiting } = boot(source, true);
+  const older = boot(previous.sw);
   async function ask(type = 'MMR_PRECACHE_READY') {
     const postMessage = vi.fn();
     await dispatch('message', { data: { type }, ports: [{ postMessage }] });
@@ -104,6 +118,59 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   const startup = manifest.find(({ url }) => /^assets\/index-.*\.js$/.test(url))!.url;
   const fill = () => manifest.forEach(({ url }) => entries.set(key(url), url === 'index.html' ? page() : asset()));
   const network = async (request: string | Request) => String(request instanceof Request ? request.url : request).endsWith('/index.html') ? page() : asset();
+
+  const oldKey = `${scope}index.html?__WB_REVISION__=${previous.revision}`;
+  const moduleTag = shellHtml.match(/<script\b[^>]+type="module"[^>]+><\/script>/)![0];
+  const headersTag = shellHtml.match(/<meta\b[^>]+name="mmr-headers-revision"[^>]+>/)![0];
+  const serve = (html: string) => fetch.mockImplementation(async request =>
+    (request instanceof Request ? request.url : request) === `${scope}index.html`
+      ? new Response(html, { headers: { 'Content-Type': 'text/html' } }) : asset());
+  const route = async (address: string, send = dispatch) => {
+    const respondWith = vi.fn();
+    await send('fetch', { request: new Request(new URL(address, scope)), respondWith });
+    return await (respondWith.mock.calls[0]?.[0] as Promise<Response> | undefined)?.then(response => response.text());
+  };
+  serve(previous.html);
+  await older.dispatch('install', {});
+  await older.dispatch('activate', {});
+  for (const html of ['<html>Network filter</html>', `<!-- ${moduleTag}${headersTag} -->`,
+    `<script>const saved = '${moduleTag.replace('</script>', '')}${headersTag}';</script>`,
+    `<template>${moduleTag}${headersTag}</template>`]) {
+    serve(html);
+    await expect(dispatch('install', {})).rejects.toThrow(/app shell/i);
+    fetch.mockRejectedValue(new Error('offline'));
+    expect(await route('index.html', older.dispatch)).toBe(previous.html);
+    expect(skipWaiting).not.toHaveBeenCalled();
+    expect(entries.has(key('index.html'))).toBe(false);
+  }
+  serve(shellHtml);
+  await dispatch('install', {});
+  expect(await route('index.html', older.dispatch)).toBe(previous.html);
+  await dispatch('message', { data: { type: 'SKIP_WAITING' } });
+  expect(skipWaiting).toHaveBeenCalledOnce();
+  await dispatch('activate', {});
+  expect(entries.has(oldKey)).toBe(false);
+  expect(await route('index.html')).toBe(shellHtml);
+  // A bad shell cannot leave a first visit controlled by a worker with no page.
+  entries.clear();
+  serve(shellHtml.replace(moduleTag, ''));
+  await expect(dispatch('install', {})).rejects.toThrow(/app shell/i);
+  expect(entries.has(key('index.html'))).toBe(false);
+
+  const beacon = shellHtml.replace('</body>', "<script defer src='https://static.cloudflareinsights.com/beacon.min.js'></script></body>");
+  serve(beacon);
+  await dispatch('install', {});
+  expect(await entries.get(key('index.html'))?.clone().text()).toBe(beacon);
+  expect(await ask()).toEqual({ ready: true, repairing: false });
+  entries.clear();
+  serve(shellHtml);
+  await dispatch('install', {});
+  await dispatch('activate', {});
+  expect(await ask()).toEqual({ ready: true, repairing: false });
+  entries.clear();
+  open.mockClear();
+  fetch.mockClear();
+  remove.mockClear();
 
   expect(await ask()).toEqual({ ready: false, repairing: false });
   expect(open).not.toHaveBeenCalled();
@@ -253,11 +320,6 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   entries.set(key(startup), page());
   fetch.mockImplementation(network);
   await dispatch('activate', {});
-  const route = async (address: string) => {
-    const respondWith = vi.fn();
-    await dispatch('fetch', { request: new Request(new URL(address, scope)), respondWith });
-    return await (respondWith.mock.calls[0]?.[0] as Promise<Response> | undefined)?.then(response => response.text());
-  };
   expect(entries.has(key(startup))).toBe(false);
   expect(await route(startup)).toBe('asset');
   expect(await route('?mode=test')).toBe(shellHtml);
@@ -294,7 +356,7 @@ it('S11-g1 changes the precached shell revision when only the served headers cha
       const html = readFileSync(join(root, 'dist', 'index.html'), 'utf8');
       const sw = readFileSync(join(root, 'dist', 'sw.js'), 'utf8');
       const revision = sw.match(/["']?\burl["']?\s*:\s*"index\.html",\s*["']?revision["']?\s*:\s*"([a-f0-9]+)"/)?.[1];
-      expect(revision).toBeDefined();
+      if (!revision) throw new Error('The emitted worker did not revise index.html.');
       expect(sw).not.toMatch(/["']?\burl["']?\s*:\s*"_headers"/);
       return { html, revision, sw };
     };
@@ -315,7 +377,7 @@ it('S11-g1 changes the precached shell revision when only the served headers cha
     expect(cspOnly.sw).not.toBe(before.sw);
     expect(cspOnly.html).not.toBe(before.html);
 
-    await checkEmittedWorker(join(root, 'dist'), cspOnly.sw, cspOnly.html);
+    await checkEmittedWorker(join(root, 'dist'), cspOnly.sw, cspOnly.html, before);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

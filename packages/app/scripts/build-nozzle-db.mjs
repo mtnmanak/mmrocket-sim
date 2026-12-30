@@ -2988,6 +2988,7 @@ export function main({
   publishedPath = OUT,
   motorsPath = MOTORS,
   python,
+  build = buildNozzleDb,
   extract = (dir, instructionFiles = []) => JSON.parse(execFileSync(python ?? resolveSetting({
     key: 'tools.python', envVar: 'PYTHON', isPath: true, fallback: 'python',
   }).value, [EXTRACTOR, dir, ...instructionFiles], {
@@ -3035,7 +3036,7 @@ export function main({
     }
     verifyPublishedAssemblyDrawings(raw, published, source);
     const motorsDb = JSON.parse(readFileSync(motorsPath, 'utf8'));
-    built = buildNozzleDb({ raw, motorsDb, lokiSheets, sheetExits });
+    built = build({ raw, motorsDb, lokiSheets, sheetExits });
     verifyPublishedExits(published, built.db, values['allow-exit-changes']);
   } catch (err) {
     if (!(err instanceof BuildRefused)) throw err;

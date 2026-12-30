@@ -74,7 +74,7 @@ import { noteField } from '../src/services/noteField.ts';
 import { digestMotorFile, hasSingleMotorHeader, motorHeaderMasses } from './motor-digest.mjs';
 import { sampleListProblem } from './motor-samples.mjs';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
-import { hasCurveCurationMetadata, hasTraceableCurveId, isQuarantinedCurveFile, PREFERRED_CURVE_FILES, simfileCreatedDate } from '../src/services/curveCuration.mjs';
+import { hasCurveCurationMetadata, hasTraceableCurveId, isQuarantinedCurveFile, PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES, simfileCreatedDate } from '../src/services/curveCuration.mjs';
 import { RETRYABLE_STATUSES, ThrustcurveChallengeError, ThrustcurveUnavailableError, thrustcurveFetch } from './thrustcurve-client.mjs';
 
 const API = 'https://www.thrustcurve.org/api/v1';
@@ -87,6 +87,7 @@ export const BATCH = 50;
 const PAUSE_MS = 250;
 const motorLabel = m => noteField(`${m.manufacturerAbbrev ?? ''} ${m.designation ?? m.motorId}`.trim());
 const preferredOwners = new Map(PREFERRED_CURVE_FILES.map(({ simfileId, motorId }) => [simfileId, motorId]));
+const quarantinedOwners = new Map(QUARANTINED_CURVE_FILES.map(({ simfileId, motorId }) => [simfileId.toLowerCase(), motorId]));
 
 /** Reapply local metadata and withholding after the upstream checks have run. */
 export function curateCurveBundle(bundle) {
@@ -185,7 +186,6 @@ export function addDigests(bundle, results) {
 }
 
 const usableFileId = id => typeof id === 'string' && id.trim() !== '';
-const distinctFileCount = files => new Set(files.map(file => file.simfileId).filter(usableFileId)).size;
 
 function indexSimFiles(files) {
   const byId = new Map();
@@ -338,13 +338,12 @@ export async function fetchCurves(motors, {
   let files = 0, points = 0;
   const failed = [];
   let indeterminate = false;
-  const needsCurve = (m, own) => (previous && hadCurves(previous, m.motorId))
-    || m.dataFiles > distinctFileCount(own);
   const noUsableFile = m => previous && hadCurves(previous, m.motorId)
     ? 'download.json returned no usable file for a motor that had curves'
     : `download.json returned no usable file for a motor with ${m.dataFiles} advertised simulator files`;
-  const compactResults = (m, own, downloaded = own) => {
+  const compactResults = (m, downloaded) => {
     try {
+      const own = downloaded.filter(f => !isQuarantinedCurveFile(f.simfileId));
       if (own.some(file => malformedHeldIdentity(previous, file))) throw new Error(MALFORMED_HELD_IDENTITY);
       const problems = [];
       const rejected = new Set();
@@ -354,13 +353,18 @@ export async function fetchCurves(motors, {
       };
       const usable = own.map(f => checkedCompactFile(previous, f, onUnusable)).filter(Boolean);
       const byId = indexSimFiles(usable);
+      // An explicitly withheld file counts toward the upstream total only for
+      // its recorded owner. A broken curve with an ID still supplies no coverage.
+      const withheld = new Set(downloaded.map(f => f.simfileId).filter(usableFileId).map(id => id.trim().toLowerCase())
+        .filter(id => quarantinedOwners.get(id) === m.motorId));
+      const short = m.dataFiles > byId.size + withheld.size;
       // Legacy downloads without IDs are accepted only when the catalogue did
       // not advertise a file count for this motor.
       const unkeyed = m.dataFiles > 0 ? [] : usable.filter(file => !usableFileId(file.simfileId));
       const files = [...byId.values(), ...unkeyed];
       if (!files.length) {
         if (!problems.length) {
-          if (needsCurve(m, downloaded)) problems.push(noUsableFile(m));
+          if ((previous && hadCurves(previous, m.motorId)) || short) problems.push(noUsableFile(m));
           else log(`  WARNING ${motorLabel(m)}: no usable curve; check simulator-file metadata and samples\n`);
         }
       } else if (previous && hadCurves(previous, m.motorId)) {
@@ -388,7 +392,7 @@ export async function fetchCurves(motors, {
             + changedSamples.map(file => noteField(file.simfileId)).join(', '));
         }
       }
-      if (files.length && m.dataFiles > distinctFileCount(downloaded)) {
+      if (files.length && short) {
         log(`  WARNING ${motorLabel(m)}: download.json returned fewer simulator files than the ${m.dataFiles} listed\n`);
       }
       if (problems.length) failed.push(`${motorLabel(m)}: ${problems.join('; ')}`);
@@ -442,7 +446,7 @@ export async function fetchCurves(motors, {
     const usable = [];
     for (const m of batch) {
       const own = answered.get(m.motorId);
-      if (own) usable.push(...compactResults(m, own.filter(f => !isQuarantinedCurveFile(f.simfileId)), own));
+      if (own) usable.push(...compactResults(m, own));
     }
     const unanswered = batch.filter(m => !answered.has(m.motorId));
     for (const m of unanswered) {
@@ -470,7 +474,7 @@ export async function fetchCurves(motors, {
           }
           const own = retryFiles.filter(f => f.motorId === m.motorId);
           if (!own.length) throw new Error('download.json returned no usable file for the requested motor after individual retry');
-          usable.push(...compactResults(m, own.filter(f => !isQuarantinedCurveFile(f.simfileId)), own));
+          usable.push(...compactResults(m, own));
         } catch (err) {
           stopRequests ||= stopsDownloads(err);
           failed.push(`${m.manufacturerAbbrev} ${m.designation}: ${err.message}`);

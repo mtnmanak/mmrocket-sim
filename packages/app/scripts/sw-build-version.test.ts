@@ -20,7 +20,8 @@ it('changes the import filename with the build version to avoid a cached import 
 });
 
 it('Dec21:S11-b1 checks every manifest entry without modifying the precache', async () => {
-  const shellHtml = '<script type="module" src="./assets/index-this-build.js"></script>';
+  const shellHtml = '<meta name="mmr-headers-revision" content="test-revision">'
+    + '<script type="module" src="./assets/index-this-build.js"></script>';
   const source = workerPrecacheCheck([
     { url: 'index.html', revision: 'this-shell' },
     { url: 'assets/index-this-build.js', revision: null },

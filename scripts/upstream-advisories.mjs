@@ -42,8 +42,11 @@ export function auditFix(fix, installed) {
   if (fix && typeof fix.name === 'string' && typeof fix.version === 'string') {
     let route = fix.isSemVerMajor ? 'outside declared range' : 'outside declared range (non-major)';
     if (installed) {
-      const semver = requireApp('semver');
-      if (semver.valid(installed) && semver.valid(fix.version)) {
+      let semver;
+      try { semver = requireApp('semver'); }
+      catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
+      if (!semver) route = 'outside declared range';
+      else if (semver.valid(installed) && semver.valid(fix.version)) {
         if (semver.lt(fix.version, installed)) route = 'downgrade';
         else if (semver.major(fix.version) > semver.major(installed)) route = 'MAJOR';
         else route = 'outside declared range (non-major)';

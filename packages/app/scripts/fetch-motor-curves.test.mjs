@@ -146,6 +146,16 @@ it.each(['batch', 'individual retry'])('rejects a foreign quarantined row in the
   expect(curvesDocument(got, '2026-12-10', '2026-12-11').complete).toBeUndefined();
 });
 
+it.each([true, false])('S10c-g4 accounts for an advertised quarantined file only for its recorded owner (%s)', async owner => {
+  const motorId = owner ? quarantined.motorId : 'different-motor';
+  const output = await fetchCurves([{ motorId, designation: 'Fixture', dataFiles: 1 }], {
+    fetchImpl: async () => ({ ok: true, json: async () => ({ results: [countedFile({ ...quarantined, motorId })] }) }),
+    sleep: async () => {}, log: () => {},
+  });
+  expect(output.files).toBe(0);
+  expect(output.failed).toHaveLength(owner ? 0 : 1);
+});
+
 it('recurates offline, preserving record evidence and becoming byte-idempotent', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'recurate-'));
   try {
@@ -789,34 +799,35 @@ describe('ci-3: a 200 batch with no usable file for motors that had curves', () 
     }
   });
 
-  it('Dec21:S10c-b4 warns without failing when one usable file arrives out of two advertised', async () => {
-    const lines = [];
-    const result = await fetchCurves([{ motorId: 'm1', manufacturerAbbrev: 'Test', designation: 'F1', dataFiles: 2 }], {
-      fetchImpl: answer(() => [sample('m1')]), sleep: noSleep, log: line => lines.push(line),
-    });
-    expect(result.failed).toEqual([]);
-    expect(curvesDocument(result, '2026-09-21', '2026-09-22').complete).toBe(true);
-    expect(lines).toContain('  WARNING Test F1: download.json returned fewer simulator files than the 2 listed\n');
-  });
-
-  it.each([['all returned', 1, 0], ['one omitted', 2, 1]])(
-    'Dec21:S10c-b4 counts unusable returned files before deciding whether advertised files are missing (%s)',
-    async (_case, advertised, exit) => {
-      const w = prepared(2, bundleOf(['m0']));
+  it.each([{ state: 'absent', extra: [] }, { state: 'unusable', extra: [{ ...sample('m1'), simfileId: 'unusable', samples: [] }] }])(
+    'S10c-g4 warns when one of two advertised files is $state', async ({ extra }) => {
       const lines = [];
+      const result = await fetchCurves([{ motorId: 'm1', manufacturerAbbrev: 'Test', designation: 'F1', dataFiles: 2 }], {
+        fetchImpl: answer(() => [sample('m1'), ...extra]), sleep: noSleep, log: line => lines.push(line),
+      });
+      expect(result.failed).toEqual([]);
+      expect(curvesDocument(result, '2026-09-21', '2026-09-22').complete).toBe(true);
+      expect(lines).toContain('  WARNING Test F1: download.json returned fewer simulator files than the 2 listed\n');
+    });
+
+  it.each([1, 2])(
+    'S10c-g4 does not satisfy %i advertised files with an unusable return',
+    async advertised => {
+      const w = prepared(2, bundleOf(['m0']));
+      const summary = vi.spyOn(console, 'log').mockImplementation(() => {});
       try {
         const db = JSON.parse(readFileSync(w.dbPath, 'utf8'));
         writeFileSync(w.dbPath, JSON.stringify({ ...db, advertisedSimulatorFiles: { m1: advertised } }));
         const fetchImpl = answer(() => [sample('m0'), { ...sample('m1'), samples: [] }]);
-        const refresh = allowPartial => main({ ...w, fetchImpl, sleep: noSleep, log: line => lines.push(line), allowPartial });
-        expect(await refresh(false)).toBe(exit);
-        if (exit === 0) {
-          expect(await refresh(true)).toBe(0);
-          expect(await refresh(false)).toBe(0);
-          expect(JSON.parse(readFileSync(w.outPath, 'utf8')).complete).toBe(true);
-          expect(lines.join('')).toMatch(/WARNING Test F1: no usable curve/);
-        }
-      } finally { rmSync(w.dir, { recursive: true, force: true }); }
+        const refresh = () => main({ ...w, fetchImpl, sleep: noSleep, log: quiet });
+        const before = readFileSync(w.outPath, 'utf8');
+        expect(await refresh()).toBe(1);
+        expect(readFileSync(w.outPath, 'utf8')).toBe(before);
+        expect(summary).toHaveBeenCalledWith(expect.stringMatching(/Test F1.*no usable file.*advertised simulator files/));
+      } finally {
+        summary.mockRestore();
+        rmSync(w.dir, { recursive: true, force: true });
+      }
     });
 
   it.each(['writer', 'validation'])('Dec21:S10c-b5 covers catalogue ID stamp %s in main', async kind => {

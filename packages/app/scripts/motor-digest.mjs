@@ -335,7 +335,10 @@ function* xmlEvents(text) {
     }
     if (!selfClosing) names.push(name);
     const attrs = new Map();
-    for (const a of attrText.matchAll(ATTR)) attrs.set(a[1], unescapeXml(a[2] ?? a[3]));
+    for (const [, key, doubleQuoted, singleQuoted] of attrText.matchAll(ATTR)) {
+      if (attrs.has(key)) throw new Error(`RSE: duplicate attribute ${key}`);
+      attrs.set(key, unescapeXml(doubleQuoted ?? singleQuoted));
+    }
     yield { open: name, attrs };
     if (selfClosing) yield { close: name };
   }

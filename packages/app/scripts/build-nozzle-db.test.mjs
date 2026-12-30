@@ -1982,6 +1982,33 @@ describe('main', () => {
     expect(errors[1]).toMatch(/: the extractor did not read it/);
   });
 
+  it('S10a-1 preserves the old bytes on exit drift and writes only with the override', async () => {
+    const { main, buildNozzleDb } = await builder();
+    const outPath = join(dir, 'nozzles.json');
+    const motorsPath = join(dir, 'motors.json');
+    const raw = RAW();
+    const motorsDb = CATALOGUE();
+    const build = input => buildNozzleDb({ ...input, lokiReloadList: [], observations: [], measured: [],
+      sheetJoins: [], instructionRows: [], storePages: [] });
+    const published = build({ raw, motorsDb, lokiSheets: [], sheetExits: [] }).db;
+    const previous = published.motors.find(row => row.motorId === 'at-m1000');
+    const nextExitIn = previous.exitDiameterIn;
+    previous.exitDiameterIn = 1.5;
+    const before = JSON.stringify(published);
+    writeFileSync(outPath, before);
+    writeFileSync(motorsPath, JSON.stringify(motorsDb));
+    const run = argv => main({ argv, source: dir, lokiSource: dir, outPath, publishedPath: outPath, motorsPath,
+      extract: () => raw, build, lokiSheets: [], sheetExits: [] });
+    const { readFileSync } = await import('node:fs');
+    expect(run([])).toBe(1);
+    expect(errors).toContainEqual(expect.stringContaining(`exitDiameterIn 1.5 -> ${nextExitIn}`));
+    expect(readFileSync(outPath, 'utf8')).toBe(before);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(run(['--allow-exit-changes'])).toBe(0);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`exitDiameterIn 1.5 -> ${nextExitIn}`));
+    expect(JSON.parse(readFileSync(outPath, 'utf8')).motors.find(row => row.motorId === 'at-m1000').exitDiameterIn).toBe(nextExitIn);
+  });
+
   it.each(['wrong family', 'empty LOM'])('Dec21:S10a-1 refuses a cited path with %s', async problem => {
     const { main } = await builder();
     const outPath = join(dir, 'output.json');

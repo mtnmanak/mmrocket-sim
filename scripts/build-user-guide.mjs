@@ -437,7 +437,7 @@ function checkNozzleClaims(raw, facts) {
   }
 
   // An AREA, from two diameters — the comparison this project has got wrong most often.
-  for (const at of find(/\b([A-Z]\d+[A-Z]*)'s two options differ by (\d+) % in area\b/g)) {
+  for (const at of find(/\b([A-Z]\d+[A-Z]*)'s two options differ by (\d+)\s*% in area\b/g)) {
     const [, name, said] = at.m;
     const row = facts.rows.find((m) => m.designation.startsWith(name) && m.alternatives?.length);
     if (!row) {
@@ -454,7 +454,7 @@ function checkNozzleClaims(raw, facts) {
 
   // Loki's 76 mm exit machined out, against each standard exit the app fills in
   // for that casing: two areas from three diameters, every one of them the file's.
-  for (const at of find(/\b(\d*\.\d+)″ against the standard (\d*\.\d+)″ is (\d+) % more area, and against the (\d*\.\d+)″ band it is (\d+) %/g)) {
+  for (const at of find(/\b(\d*\.\d+)″ against the standard (\d*\.\d+)″ is (\d+)\s*% more area, and against the (\d*\.\d+)″ band it is (\d+)\s*%/g)) {
     const [, out, ...said] = at.m;
     const pairs = [[said[0], said[1]], [said[2], said[3]]];
     // A figure is the file's when it reads the same at the decimals the guide writes.
@@ -462,7 +462,9 @@ function checkNozzleClaims(raw, facts) {
     const l76 = facts.rows.filter((m) => m.manufacturer === 'Loki' && m.casingDiameterMm === 76
       && m.exitDiameterIn !== undefined);
     const bands = [...new Set(l76.map((m) => m.exitDiameterIn))].sort((a, b) => b - a);
-    if (bands.length !== pairs.length || !pairs.every(([d]) => bands.some((x) => asWritten(d, x)))) {
+    const diameters = pairs.map(([d]) => d).sort((a, b) => Number(b) - Number(a));
+    if (bands.length !== diameters.length || new Set(diameters.map(Number)).size !== bands.length
+      || !diameters.every((d, i) => asWritten(d, bands[i]))) {
       report(`user-guide.md compares a machined-out 76 mm Loki exit with ${pairs.map(([d]) => `${d}″`).join(' and ')}; `
         + `nozzles.json's 76 mm Loki exits are ${bands.length > 1 ? `${bands.slice(0, -1).join(', ')} and ${bands.at(-1)}` : bands[0]} in`, at.ln);
     }

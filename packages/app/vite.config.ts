@@ -1,12 +1,12 @@
 /// <reference types="vitest/config" />
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { lazyModulesInEntry, startupPreloadLinks } from './scripts/lazy-chunks.mjs';
-import { checkDist, duplicatePrecacheUrls, precacheManifest } from './scripts/precache-coverage.mjs';
+import { checkDist, duplicatePrecacheUrls, precacheManifest, wrapPrecacheInstall } from './scripts/precache-coverage.mjs';
 import { checkDistHtml } from './scripts/served-headers.mjs';
 import { bundleLicences } from './scripts/bundle-licences.mjs';
 import { releaseNotesPlugin } from './scripts/release-notes.mjs';
@@ -37,20 +37,49 @@ const workerIdentity = workerBuild(APP_VERSION);
 const licences = bundleLicences();
 export const APP_NAVIGATION = /^\/(?:index\.html)?(?:\?.*)?$/;
 
-// Vite emits the external module tag in this form in the built shell.
-const SHELL_MODULE = /<script\b[^>]*\s+type="module"[^>]*\s+src="([^"]+)"[^>]*>/i;
-// servedHeadersRevision() below writes this marker: a deploy that changes only _headers keeps the module's name.
-const SHELL_HEADERS = /<meta\b[^>]*\s+name="mmr-headers-revision"[^>]*\s+content="([^"]+)"[^>]*>/i;
+/** Read the two build markers in HTML, skipping comments, raw text and inert markup. */
+function shellIdentity(html: string) {
+  const tags = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
+  const attributes = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  let moduleSrc: string | undefined;
+  let headersRevision: string | undefined;
+  let inactive = 0;
+  for (let match; (match = tags.exec(html));) {
+    if (!match[2]) continue;
+    const [, closing, tag, markup = ''] = match;
+    const name = tag.toLowerCase();
+    if (['template', 'svg', 'math'].includes(name)) {
+      if (closing) inactive = Math.max(0, inactive - 1);
+      else if (name === 'template' || !markup.endsWith('/')) inactive++;
+      continue;
+    }
+    if (closing) continue;
+    if (['script', 'style', 'title', 'textarea', 'noscript', 'xmp', 'iframe', 'noembed', 'noframes'].includes(name)) {
+      const endTag = new RegExp(`</${name}\\s*>`, 'gi');
+      endTag.lastIndex = tags.lastIndex;
+      if (!endTag.exec(html)) break;
+      tags.lastIndex = endTag.lastIndex;
+    }
+    if (inactive || (name !== 'script' && name !== 'meta')) continue;
+    const attrs = new Map<string, string>();
+    for (const [, key = '', doubleQuoted, singleQuoted, bare] of markup.matchAll(attributes)) {
+      const lower = key.toLowerCase();
+      if (!attrs.has(lower)) attrs.set(lower, doubleQuoted ?? singleQuoted ?? bare ?? '');
+    }
+    if (name === 'script' && attrs.get('type')?.trim().toLowerCase() === 'module') moduleSrc ??= attrs.get('src');
+    if (name === 'meta' && attrs.get('name') === 'mmr-headers-revision') headersRevision ??= attrs.get('content');
+  }
+  return { moduleSrc, headersRevision };
+}
 
 /** Use the actual Workbox revisions for this worker, even for a same-version rebuild. */
 export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest>, shellHtml: string): string {
-  const shellModule = SHELL_MODULE.exec(shellHtml)?.[1];
-  const shellHeaders = SHELL_HEADERS.exec(shellHtml)?.[1] ?? '';
-  if (!shellModule || !manifest.some(({ url }) => url === 'index.html')) {
-    throw new Error('The offline manifest must include index.html with its startup module.');
+  const { moduleSrc: shellModule, headersRevision: shellHeaders } = shellIdentity(shellHtml);
+  if (!shellModule || !shellHeaders || !manifest.some(({ url }) => url === 'index.html')) {
+    throw new Error('The offline manifest must include index.html with its startup module and headers revision.');
   }
   return `
-{
+const mmrGuardPrecacheInstall = (() => {
   const scope = self.registration.scope;
   const cacheName = 'workbox-precache-v2-' + scope;
   const files = ${JSON.stringify(manifest)}.map(({ url, revision }) => {
@@ -61,13 +90,13 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
   });
   const wrongKind = (file, response) => !file.page
     && response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() === 'text/html';
+  const identity = ${shellIdentity};
   const wrongShell = async (file, body) => {
     if (file.url !== 'index.html') return false;
     try {
-      const text = await body.text();
-      const module = ${SHELL_MODULE}.exec(text)?.[1];
-      return !module || new URL(module, file.address).href !== new URL(${JSON.stringify(shellModule)}, file.address).href
-        || (${SHELL_HEADERS}.exec(text)?.[1] ?? '') !== ${JSON.stringify(shellHeaders)};
+      const { moduleSrc, headersRevision } = identity(await body.text());
+      return !moduleSrc || new URL(moduleSrc, file.address).href !== new URL(${JSON.stringify(shellModule)}, file.address).href
+        || headersRevision !== ${JSON.stringify(shellHeaders)};
     } catch { return true; }
   };
   const check = async () => {
@@ -155,7 +184,30 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
       event.ports[0].postMessage({ ready, repairing: !!repairing });
     }));
   });
-}
+  // Workbox registers its install listener through precacheAndRoute. Validate the exact
+  // response it cached, after its install promise settles and before the browser can activate.
+  return registerPrecache => {
+    const add = self.addEventListener;
+    self.addEventListener = function (type, listener, options) {
+      if (type !== 'install') return add.call(this, type, listener, options);
+      return add.call(this, type, event => {
+        const pending = [];
+        const wait = event.waitUntil;
+        event.waitUntil = promise => { pending.push(promise); wait.call(event, promise); };
+        try { listener(event); } finally { event.waitUntil = wait; }
+        event.waitUntil(Promise.all(pending).then(async () => {
+          const file = files.find(file => file.url === 'index.html');
+          const cache = await caches.open(cacheName);
+          const response = await cache.match(file.key);
+          if (response && response.ok && !await wrongShell(file, response)) return;
+          if (response) await cache.delete(file.key);
+          throw new Error('The app shell did not match this worker.');
+        }));
+      }, options);
+    };
+    try { registerPrecache(); } finally { self.addEventListener = add; }
+  };
+})();
 `;
 }
 
@@ -232,9 +284,10 @@ function precacheCoversBuild(): Plugin {
             + 'A file matched by workbox.globPatterns must not also be in includeAssets or the '
             + 'manifest icons (includeManifestIcons).');
         }
-        // Append to the main worker script so the browser checks this data on
+        // Include the guard in the main worker script so the browser checks this data on
         // every update, including a rebuild with the same versioned imports.
-        appendFileSync(worker, workerPrecacheCheck(precacheManifest(source), readFileSync(resolve(outDir, 'index.html'), 'utf8')));
+        const guard = workerPrecacheCheck(precacheManifest(source), readFileSync(resolve(outDir, 'index.html'), 'utf8'));
+        writeFileSync(worker, guard + wrapPrecacheInstall(source));
         const missing = checkDist(outDir);
         if (missing.length > 0) {
           throw new Error(`the service worker does not precache ${missing.length} built file(s), `

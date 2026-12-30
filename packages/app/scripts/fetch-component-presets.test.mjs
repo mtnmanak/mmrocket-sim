@@ -89,6 +89,12 @@ it.each(['"', "'"])('keeps quoted > characters in material start tags (%s)', quo
   expect(warnings).toEqual([]);
 });
 
+it('refuses duplicate XML attributes on a material instead of taking the last unit', () => {
+  const xml = '<Materials><Material UnitsOfMeasure="g/cm3" UnitsOfMeasure="kg/m3">'
+    + '<Name>Paper</Name><Type>BULK</Type><Density>1</Density></Material></Materials>';
+  expect(() => parseMaterials(xml, 'duplicate.orc', [])).toThrow(/duplicate attribute UnitsOfMeasure/);
+});
+
 it.each(['Components', 'BodyTube', 'Manufacturer'])('refuses unclosed %s elements without rescanning later openers', tag => {
   const repeated = `<${tag}>`.repeat(20_000);
   const xml = tag === 'Components' ? repeated
@@ -201,6 +207,17 @@ describe('the converters', () => {
 });
 
 describe('parseOrc', () => {
+  it.each(['BodyTube', 'TubeCoupler', 'LaunchLug', 'EngineBlock', 'CenteringRing'])(
+    'S10b-g5 refuses a zero bore on a hollow %s', kind => {
+      const part = bore => `<${kind}><Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber><Length>0.3</Length>`
+        + `<OutsideDiameter>0.03</OutsideDiameter>${bore}</${kind}>`;
+      const result = parseOrc(`<Components>${part('<InsideDiameter>0</InsideDiameter><Thickness>0.002</Thickness>')}
+        ${part('<InnerDiameter>0</InnerDiameter>')}${part('')}${part('<Thickness>0.002</Thickness>')}</Components>`,
+      'bore.orc', new Map());
+      expect(result.skippedComponents).toBe(3);
+      expect(result.presets).toMatchObject([{ insideDiameter: 0.026, thickness: 0.002 }]);
+    });
+
   it('S10b-g5 emits picker dimensions from diameter aliases and tube walls', () => {
     const identity = '<Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber><Length>0.3</Length>';
     const result = parseOrc(`<Components>
@@ -221,6 +238,15 @@ describe('parseOrc', () => {
     expect(result.skippedComponents).toBe(3);
     expect(result.presets).toMatchObject([{ lineCount: 4 }]);
     expect(result.warnings).toContain('counts.orc: Parachute "P": conflicting <LineCount> values 3 and 4; using the last');
+  });
+
+  it('S10b-g3 normalizes CD and checks mixed drag coefficient tags for conflicts', () => {
+    const chute = drag => `<Parachute><Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber><Diameter>0.5</Diameter>${drag}</Parachute>`;
+    const result = parseOrc(`<Components>${chute('<CD>1.5</CD>')}
+      ${chute('<DragCoefficient>0.8</DragCoefficient><CD>1.5</CD>')}</Components>`, 'drag.orc', new Map());
+    expect(result.presets).toMatchObject([{ dragCoefficient: 1.5 }, { dragCoefficient: 1.5 }]);
+    expect(result.presets.every(preset => !Object.hasOwn(preset, 'cD'))).toBe(true);
+    expect(result.warnings).toContain('drag.orc: Parachute "P": conflicting <DragCoefficient> values 0.8 and 1.5; using the last');
   });
   const ORC = `<?xml version="1.0"?>
 <OpenRocketComponent>
@@ -562,9 +588,11 @@ describe('main', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it('S10b-b10 leaves a refused file out of provenance and the material pool', async () => {
+  it.each(['duplicate section', 'no usable parts'])('S10b-b10 excludes a refused source with %s from the material pool', async reason => {
     const material = '<Materials><Material UnitsOfMeasure="kg/m3"><Name>Paper</Name><Type>BULK</Type><Density>900</Density></Material></Materials>';
-    const bad = `<OpenRocketComponent>${material}<Components>${tube('BAD')}</Components><Components/></OpenRocketComponent>`;
+    const bad = reason === 'duplicate section'
+      ? `<OpenRocketComponent>${material}<Components>${tube('BAD')}</Components><Components/></OpenRocketComponent>`
+      : `<OpenRocketComponent>${material}<Components>${tube('BAD').replace(/<Length[^>]*>[^<]+<\/Length>/, '')}</Components></OpenRocketComponent>`;
     const good = orc('BORROW').replace('</BodyTube>', '<Material>Paper</Material></BodyTube>');
     const { code, written } = await run({ fetchImpl: github({ files: { 'a.orc': bad, 'b.orc': good } }), allowPartial: true });
     expect(code).toBe(0);

@@ -212,23 +212,30 @@ export function exitFromDescription(desc) {
  * the outer throats "plugged". Rows resolved that way are marked, never hidden.
  */
 export function medusaOpening(desc) {
-  let m = new RegExp(String.raw`${tokenStart}1C\s*${numberToken}"?\s*\+\s*${numberToken}M\s*${numberToken}${tokenEnd}`, 'i').exec(desc)
+  const outerDrill = String.raw`M\s*DRILL(?:ED)?\b(?:\s+TO\b)?`;
+  const combinedDrill = center => new RegExp(String.raw`${center}\s*\+\s*${numberToken}\s*${outerDrill}\s*${numberToken}${tokenEnd}`, 'i');
+  const centerFirst = String.raw`${tokenStart}1C\s*${numberToken}"?`;
+  const countFirst = String.raw`${tokenStart}1\s*x\s*${numberToken}"?C\b`;
+  let m = combinedDrill(centerFirst).exec(desc) ?? combinedDrill(countFirst).exec(desc)
+    ?? new RegExp(String.raw`${centerFirst}\s*\+\s*${numberToken}M\s*${numberToken}${tokenEnd}`, 'i').exec(desc)
     ?? new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C?\s*${slash}\s*${numberToken}\s*x\s*${numberToken}(?:"?M\b|${tokenEnd})`, 'i').exec(desc);
   if (m) {
     const centerThroatIn = decimalMeasurement(m[1]), outerCount = countOpenings(m[2]), outerThroatIn = decimalMeasurement(m[3]);
     return centerThroatIn !== undefined && outerThroatIn !== undefined && outerCount !== undefined
       ? { centerThroatIn, outerCount, outerThroatIn } : null;
   }
-  m = new RegExp(String.raw`${tokenStart}1\s*x\s*${numberToken}"?C\b(\s*${slash})?`, 'i').exec(desc);
+  // An unresolved combined opening must not fall through to either opening alone.
+  if (new RegExp(String.raw`(?:${centerFirst}|${countFirst})\s*\+`, 'i').test(desc)) return null;
+  const explicitOuter = new RegExp(String.raw`(?:\b|\d)${outerDrill}`, 'i');
+  m = new RegExp(String.raw`${countFirst}(\s*${slash})?`, 'i').exec(desc);
   if (m) {
     const centerThroatIn = decimalMeasurement(m[1]);
-    return centerThroatIn === undefined || m[2] ? null : { centerThroatIn, outerCount: 0 };
+    return centerThroatIn === undefined || m[2] || explicitOuter.test(desc) ? null : { centerThroatIn, outerCount: 0 };
   }
   // No `\.?` in front of the capture: the descriptions write ".242" with no
   // leading zero, and a separate optional dot ate it, turning 0.242 in into
   // 242 in and a 12 m throat (caught 2026-09-08 by the report's own numbers).
-  const outerDrill = String.raw`M\s*DRILL(?:ED)?\b(?:\s+TO\b)?`;
-  m = new RegExp(String.raw`${tokenStart}(?<!\d\s*\?\s*)${numberToken}\s*${outerDrill}\s*${numberToken}${tokenEnd}`, 'i').exec(desc);
+  m = new RegExp(String.raw`${tokenStart}(?<!\d\s*[^\w\s()]\s*)${numberToken}\s*${outerDrill}\s*${numberToken}${tokenEnd}`, 'i').exec(desc);
   if (m) {
     const outerCount = countOpenings(m[1]), outerThroatIn = decimalMeasurement(m[2]);
     return outerThroatIn !== undefined && outerCount !== undefined ? { outerCount, outerThroatIn } : null;
@@ -236,7 +243,7 @@ export function medusaOpening(desc) {
   // A failed explicit count must not turn into an assumed centre-only opening.
   const casing = new RegExp(String.raw`\(\s*(?:RMS\s*-\s*)?\d{2,3}\s*${slash}\s*\d+\s+MEDUSA\s*\)`, 'i');
   const withoutCase = desc.replace(casing, '');
-  if (new RegExp(String.raw`(?:\b|\d)${outerDrill}`, 'i').test(withoutCase) || slashConnectedNumbers.test(withoutCase)) return null;
+  if (explicitOuter.test(withoutCase) || slashConnectedNumbers.test(withoutCase)) return null;
   const t = throatFromDescription(desc);
   if (t !== undefined) return { centerThroatIn: t, outerCount: 0, outerCountAssumed: true };
   return null;

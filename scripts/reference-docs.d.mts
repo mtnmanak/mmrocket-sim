@@ -2,6 +2,7 @@ export interface ReferenceOptions {
   env?: NodeJS.ProcessEnv;
   repoRoot?: string;
   isDirectory?: (path: string) => boolean;
+  onReadError?: (path: string, error: Error) => void;
 }
 export const REFERENCE_FOLDERS: string[];
 export function referenceRoots(options?: ReferenceOptions): string[];

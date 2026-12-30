@@ -9,7 +9,12 @@ import { downloadRawFiles } from './fetch-motor-curves.mjs';
 
 vi.mock('node:fs', async original => {
   const fs = await original();
-  return { ...fs, readdirSync: (path, options) => {
+  return { ...fs, statSync: (path, options) => {
+    if (String(path).endsWith(join('blocked-reference-fixture', 'User files'))) {
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    }
+    return fs.statSync(path, options);
+  }, readdirSync: (path, options) => {
     if (String(path).endsWith('unreadable-census-fixture')) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
     return fs.readdirSync(path, options);
   } };
@@ -49,6 +54,15 @@ it('S10c-12 refuses and names an unreadable discovered subtree', () => {
   const child = join(dir, 'docs', 'unreadable-census-fixture');
   mkdirSync(child, { recursive: true });
   expect(() => localDesignPaths(dir)).toThrow(/unreadable-census-fixture.*permission denied/s);
+});
+
+it('S10c-12 refuses an inaccessible configured reference folder before writing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'digest-configured-')); dirs.push(dir);
+  const reference = join(dir, 'blocked-reference-fixture');
+  const out = join(dir, 'out');
+  vi.stubEnv('MMRSIM_REFERENCE_ROOT', reference);
+  await expect(main(['--no-dropbox', '--out', out])).rejects.toThrow(/blocked-reference-fixture.*User files.*permission denied/);
+  expect(existsSync(out)).toBe(false);
 });
 
 it.each(['missing', 'file'])('S10c-b13 refuses a Dropbox root that is %s before creating output', async kind => {

@@ -176,7 +176,9 @@ describe('the loaders\' steps', () => {
     const plain = rse('', [[0, 0, 40, 35], [0.5, 10, 20, 35], [1, 0, 0, 35]]);
     expect(digestMotorFile(plain, 'RockSim')).toHaveLength(1);
     for (const malformed of [plain.replace('</data>', '</datum>'), plain.replace('</engine-database>', ''),
-      plain.replace('<eng-data t="0.5" f=', '<eng-data t="0.5" f ')]) {
+      plain.replace('<eng-data t="0.5" f=', '<eng-data t="0.5" f '),
+      plain.replace('code="F10"', 'code="OTHER" code="F10"'),
+      plain.replace('f="10"', 'f="5" f="10"')]) {
       expect.soft(digestMotorFile(malformed, 'RockSim')).toEqual([]);
     }
   });

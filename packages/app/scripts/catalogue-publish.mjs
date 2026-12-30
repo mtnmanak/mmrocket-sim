@@ -30,6 +30,7 @@ import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { hasSimFileIdentity } from './simfile-identity.mjs';
+import { nozzleCaseDiffers } from './nozzle-case.mjs';
 import { curveFileIdentity, curveFileMultiset, diffCurveFiles } from './curve-file-diff.mjs';
 import { publicationReview, reviewSummary } from './catalogue-limits.mjs';
 import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
@@ -159,13 +160,7 @@ export function nozzleCasingDiffers(motor, nozzle) {
     && motor.diameter !== nozzle.casingDiameterMm;
 }
 
-const lokiCaseKey = value => typeof value === 'string' ? value.trim().toLowerCase().replace(/\s*[/-]\s*/g, '/') : '';
-
-export function nozzleCaseDiffers(motor, nozzle) {
-  if (!motor || nozzle?.exitSource !== 'loki-case-table') return false;
-  const currentCase = lokiCaseKey(motor.caseInfo);
-  return !currentCase || currentCase !== lokiCaseKey(nozzle.caseFamily);
-}
+export { nozzleCaseDiffers };
 
 /** Attach public nozzle data and known record/curve conflicts before planning. */
 export function joinCatalogueNozzles(motorsBytes, nozzles, curvesBytes) {

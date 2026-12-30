@@ -32,6 +32,7 @@ import type { RepairedMotorSpec } from './thrustcurve.js';
 import { exitDiameterFromRse, getExMotor, type ExMotor } from './exMotors.js';
 import { nozzleData } from './nozzleData.js';
 import { getCatalogue, type MotorDbEntry } from './motorDb.js';
+import { nozzleCaseDiffers } from '../../scripts/nozzle-case.mjs';
 
 /** One motor's nozzle, as the panel needs it. */
 export interface NozzleEntry {
@@ -124,6 +125,7 @@ interface RawMotor {
   casingDiameterMm?: number;
   throatDiameterM?: number;
   exitSource?: string;
+  caseFamily?: string;
   nozzlePartNo?: string;
   exitConfidence?: string;
   confidenceNote?: string;
@@ -137,9 +139,11 @@ interface RawDb {
   motors: RawMotor[];
 }
 
-let byMotorId: Map<string, NozzleEntry> | null = null;
+type BundledGeometry = Pick<NozzleEntry, 'motorId' | 'casingDiameterMm' | 'exitSource'> & Pick<RawMotor, 'caseFamily'>;
+type BundledEntry = NozzleEntry & BundledGeometry;
+let byMotorId: Map<string, BundledEntry> | null = null;
 /** Every published throat, also of a row without a usable exit: a typed exit can fly with it. */
-let throatById = new Map<string, { motorId: string; throatM: number; casingDiameterMm?: number }>();
+let throatById = new Map<string, BundledGeometry & { throatM: number }>();
 let loading: Promise<'ready' | 'failed'> | null = null;
 let failed = false;
 let revision = 0;
@@ -172,18 +176,22 @@ export function publishedExitSync(motorId: string, catalogue = getCatalogue()): 
 }
 
 // Dec21:S10a-b1: the published figure was joined to a specific casing size.
-function casingMismatch(entry: Pick<NozzleEntry, 'motorId' | 'casingDiameterMm'> | undefined, catalogue: readonly MotorDbEntry[]): boolean {
-  if (entry?.casingDiameterMm === undefined) return false;
-  const active = catalogue.find(m => m.motorId === entry.motorId);
-  return active !== undefined && Math.abs(active.diameter - entry.casingDiameterMm) > 1.5;
+function casingMismatch(entry: Pick<BundledGeometry, 'casingDiameterMm'>, active: MotorDbEntry | undefined): boolean {
+  return entry.casingDiameterMm !== undefined && active !== undefined && Math.abs(active.diameter - entry.casingDiameterMm) > 1.5;
 }
 
-function publishedEntry(entry: NozzleEntry | undefined, catalogue: readonly MotorDbEntry[]): NozzleEntry | null {
-  return casingMismatch(entry, catalogue) ? null : entry ?? null;
+function geometryMatches(entry: BundledGeometry, catalogue: readonly MotorDbEntry[]): boolean {
+  const active = catalogue.find(m => m.motorId === entry.motorId);
+  return !casingMismatch(entry, active) && !nozzleCaseDiffers(active, entry);
+}
+
+function publishedEntry(entry: BundledEntry | undefined, catalogue: readonly MotorDbEntry[]): NozzleEntry | null {
+  return entry && geometryMatches(entry, catalogue) ? entry : null;
 }
 
 export function publishedNozzleCasingMismatch(motorId: string, catalogue = getCatalogue()): boolean {
-  return casingMismatch(byMotorId?.get(motorId), catalogue);
+  const entry = byMotorId?.get(motorId);
+  return entry !== undefined && casingMismatch(entry, catalogue.find(m => m.motorId === motorId));
 }
 
 /**
@@ -194,13 +202,13 @@ export function publishedThroatSync(motorId: string, catalogue = getCatalogue())
   if (!motorId || motorId.startsWith('ex:')) return null;
   if (!byMotorId) return failed ? null : undefined;
   const row = throatById.get(motorId);
-  return row && !casingMismatch(row, catalogue) ? row.throatM : null;
+  return row && geometryMatches(row, catalogue) ? row.throatM : null;
 }
 
 export const nozzleDbFailed = (): boolean => failed && byMotorId === null;
 export const nozzleLoadFailure = 'Nozzle data could not be loaded, so the flight used no automatic exit.';
 
-function toEntry(m: RawMotor): NozzleEntry | null {
+function toEntry(m: RawMotor): BundledEntry | null {
   // A row with no motorId cannot become an entry, because `NozzleEntry.motorId` is the key
   // callers look it up by. The caller already skips these, but with `motorId` now declared
   // OPTIONAL — which is what the data has always been — that guard no longer narrows across
@@ -228,6 +236,7 @@ function toEntry(m: RawMotor): NozzleEntry | null {
     ...(typeof m.throatDiameterM === 'number' && Number.isFinite(m.throatDiameterM) && m.throatDiameterM > 0
       ? { throatDiameterM: m.throatDiameterM } : {}),
     ...(m.exitSource ? { exitSource: m.exitSource } : {}),
+    ...(m.caseFamily ? { caseFamily: m.caseFamily } : {}),
     ...(m.nozzlePartNo ? { nozzlePartNo: m.nozzlePartNo } : {}),
     confidence,
     ...(m.confidenceNote ? { note: m.confidenceNote } : {}),
@@ -237,7 +246,7 @@ function toEntry(m: RawMotor): NozzleEntry | null {
   };
 }
 
-async function db(): Promise<Map<string, NozzleEntry>> {
+async function db(): Promise<Map<string, BundledEntry>> {
   // Only a LOADED map is kept: a rejected import (offline before the service
   // worker cached the chunk, or a tab older than the deploy that replaced it)
   // leaves this null, so nothing HERE stops a later look-up from importing again
@@ -252,7 +261,7 @@ async function db(): Promise<Map<string, NozzleEntry>> {
   if (!byMotorId) {
     const mod = await nozzleData.load();
     const raw = mod.default as unknown as RawDb;
-    const map = new Map<string, NozzleEntry>();
+    const map = new Map<string, BundledEntry>();
     const throats: typeof throatById = new Map();
     for (const m of raw.motors ?? []) {
       // A ROW WITH NO motorId CANNOT BE LOOKED UP, so it must not be inserted.
@@ -267,7 +276,8 @@ async function db(): Promise<Map<string, NozzleEntry>> {
       if (e) map.set(e.motorId, e);
       const throatM = m.throatDiameterM;
       if (typeof throatM === 'number' && Number.isFinite(throatM) && throatM > 0) {
-        throats.set(m.motorId, { motorId: m.motorId, throatM, casingDiameterMm: m.casingDiameterMm });
+        throats.set(m.motorId, { motorId: m.motorId, throatM, casingDiameterMm: m.casingDiameterMm,
+          exitSource: m.exitSource, caseFamily: m.caseFamily });
       }
     }
     byMotorId = map;

@@ -181,7 +181,7 @@ LENGTH_FIELDS.delete('ScrewMass');
 const MASS_FIELDS = new Set(['Mass', 'ScrewMass', 'NutMass']);
 
 // Integer / plain-number fields (no unit conversion).
-const COUNT_FIELDS = new Set(['Sides', 'LineCount', 'DragCoefficient', 'CD']);
+const COUNT_FIELDS = new Set(['Sides', 'LineCount', 'DragCoefficient']);
 
 // String fields.
 const STRING_FIELDS = new Set(['Shape', 'FinishMaterial']);
@@ -192,6 +192,7 @@ const BOOL_FIELDS = new Set(['Filled']);
 // A source row needs enough geometry to identify a usable preset. Optional
 // dimensions, masses and materials are still read when the source provides them.
 const TUBE_GEOMETRY = ['length', 'outsideDiameter'];
+const HOLLOW_KINDS = new Set(['BodyTube', 'TubeCoupler', 'LaunchLug', 'EngineBlock', 'CenteringRing']);
 const MINIMUM_GEOMETRY = new Map([
   ...['BodyTube', 'TubeCoupler', 'CenteringRing', 'EngineBlock', 'LaunchLug', 'BulkHead', 'NoseCone']
     .map(kind => [kind, TUBE_GEOMETRY]),
@@ -501,7 +502,7 @@ export function parseOrc(xml, fileName, globalMaterials, pooledDensities = new M
       };
 
       for (const el of fields) {
-        const tag = el.tag;
+        const tag = el.tag === 'CD' ? 'DragCoefficient' : el.tag;
         const unit = el.attrs.Unit;
         const ctx = `${kind} in ${fileName}`;
 
@@ -580,14 +581,13 @@ export function parseOrc(xml, fileName, globalMaterials, pooledDensities = new M
       if (kind === 'Transition' && endDiameters.every(value => value === 0)) {
         throw new Error('at least one transition end diameter must be positive');
       }
-      if (kind === 'BodyTube' && dims.filled !== true && !(dims.insideDiameter > 0 || dims.thickness > 0)) {
-        throw new Error('hollow body tube requires a positive inside diameter or wall thickness');
-      }
-      if (dims.filled !== true && ['BodyTube', 'TubeCoupler', 'LaunchLug', 'EngineBlock', 'CenteringRing'].includes(kind)) {
-        if (dims.insideDiameter === undefined && dims.thickness > 0) {
+      if (dims.filled !== true && HOLLOW_KINDS.has(kind)) {
+        if (dims.insideDiameter === undefined) {
+          if (!(dims.thickness > 0)) throw new Error('hollow component requires a positive inside diameter or wall thickness');
           dims.insideDiameter = round(dims.outsideDiameter - 2 * dims.thickness);
           if (!(dims.insideDiameter > 0)) throw new Error('hollow wall thickness leaves no positive bore');
         }
+        if (dims.insideDiameter <= 0) throw new Error('hollow component requires a positive inside diameter');
         if (dims.insideDiameter >= dims.outsideDiameter) throw new Error('inside diameter must be smaller than outside diameter');
       }
 
@@ -692,15 +692,15 @@ export async function main({
   let skippedFiles = 0;
   let skippedComponents = 0;
 
-  // Pass 1: fetch everything and pool all <Materials> definitions so a file
-  // can reference a material defined elsewhere (e.g. generic_materials.orc).
+  // Pool definitions from sources that pass component validation, including
+  // the named materials-only files. Missing densities do not affect acceptance.
   const fetched = [];
   const globalMaterials = new Map();
   const pooledDensities = new Map();
   const pool = (xml, fileName) => {
     // Pass 2 reports material diagnostics with the component diagnostics.
     const { materials, skippedFiles: refused } = orcSections(xml, fileName, []);
-    if (refused) return;
+    if (refused || parseOrc(xml, fileName, new Map()).skippedFiles) return;
     for (const [name, byType] of materials) {
       const existing = globalMaterials.get(name) ?? {};
       globalMaterials.set(name, { ...byType, ...existing });
@@ -734,7 +734,7 @@ export async function main({
       if (!/\.orc$/i.test(name)) continue;
       const xml = stripComments(readFileSync(join(desktopDir, name), 'utf8'));
       localFiles.push({ name: `desktop:${name}`, xml });
-      pool(xml, name); // GitHub definitions take precedence over desktop definitions.
+      pool(xml, `desktop:${name}`); // GitHub definitions take precedence over desktop definitions.
     }
     console.log(`Found ${localFiles.length} desktop-internal .orc files in ${desktopDir}`);
   } else {

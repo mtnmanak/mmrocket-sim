@@ -15,6 +15,20 @@ import * as thrustcurveClient from './thrustcurve-client.mjs';
 import { parseOrc } from './fetch-component-presets.mjs';
 import { catalogueIdHash } from './fetch-motor-db.mjs';
 
+const moduleFixture = vi.hoisted(() => ({ missingSemver: false }));
+vi.mock('node:module', async original => {
+  const module = await original();
+  return { ...module, createRequire: url => {
+    const require = module.createRequire(url);
+    return Object.assign(name => {
+      if (name === 'semver' && moduleFixture.missingSemver) {
+        throw Object.assign(new Error('Cannot find module semver'), { code: 'MODULE_NOT_FOUND' });
+      }
+      return require(name);
+    }, require);
+  } };
+});
+
 const noPublishedCatalogue = async () => { throw new Error('offline catalogue fixture'); };
 
 it('S5b-b3 refuses a truncated motor correction search', async () => {
@@ -468,6 +482,15 @@ describe('npm audit records', () => {
     const report = { vulnerabilities: { [name]: { severity: 'low', nodes: [node], via: ['vite'],
       fixAvailable: { name, version: '1.1.0', isSemVerMajor: true } } } };
     expect(npmAdvisories(report, locked)[0]).toContain('downgrade: vite-plugin-pwa@1.1.0');
+  });
+  it('S5b-15 keeps npm advisory lines when the app dependencies are absent', () => {
+    moduleFixture.missingSemver = true;
+    try {
+      const { output } = runSection(result(audit, 1), result([[]]));
+      expect(output).toContain('outside declared range: vite@8.3.1');
+      expect(output).toContain('esbuild moderate (dev/build-only)');
+      expect(output).toContain('vite-node moderate (dev/build-only)');
+    } finally { moduleFixture.missingSemver = false; }
   });
   it.each([null, {}, { vulnerabilities: [] }, { vulnerabilities: 'bad' }, fixture('npm-error')])('refuses malformed or failed audit %j', (report) => {
     expect(() => npmAdvisories(report, lock)).toThrow();

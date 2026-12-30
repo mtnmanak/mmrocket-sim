@@ -61,6 +61,23 @@ describe('the published nozzle lookup', () => {
     expect(changed.map(m => m.motorId)).toEqual([]);
   });
 
+  it('S10a-b3 checks a case-table exit and throat against the refreshed case family', async () => {
+    const row = nozzles.motors.find(m => m.designation === 'J300LR' && m.exitSource === 'loki-case-table')!;
+    const before = MOTOR_DB.find(m => m.motorId === row.motorId)!;
+    expect(before.caseInfo).toBe('54/1200');
+    await loadNozzleDb();
+    try {
+      for (const [caseInfo, valid] of [['54 - 1200', true], ['54/2000', false], ['', false]] as const) {
+        setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: MOTOR_DB_DATE, liveCount: MOTOR_DB.length,
+          added: [], changed: [{ motorId: before.motorId, before, after: { ...before, caseInfo }, fields: ['caseInfo'] }],
+          removed: [], rejected: [] });
+        expect.soft(publishedExitSync(before.motorId)).toBe(valid ? row.exitDiameterM : null);
+        expect.soft(publishedThroatSync(before.motorId)).toBe(valid ? row.throatDiameterM : null);
+        expect.soft((await nozzleForMotorId(before.motorId))?.exitDiameterM ?? null).toBe(valid ? row.exitDiameterM : null);
+      }
+    } finally { setCatalogueOverlay(null); }
+  });
+
   it('keeps the exit source for both measured and published catalogue rows', async () => {
     const published = nozzles.motors.find(m => m.motorId && m.exitDiameterM && m.exitSource !== 'measured')!;
     type MotorRow = (typeof nozzles.motors)[number];

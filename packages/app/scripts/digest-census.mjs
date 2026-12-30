@@ -84,10 +84,13 @@ export function uniqueByPath(entries, platform = process.platform) {
 /** Living docs plus relocated static folders, without counting a path twice. */
 export function localDesignPaths(repoRoot = ROOT, unreadable) {
   const docs = join(repoRoot, 'docs');
-  const roots = REFERENCE_FOLDERS.map(name => referenceDir(name, { repoRoot })).filter(Boolean);
-  // docs/ can be absent from a worktree. An existing root must be readable.
-  if (statSync(docs, { throwIfNoEntry: false })) roots.unshift(docs);
   const failures = unreadable ?? [];
+  const onReadError = (path, error) => failures.push(`${path}: ${error.message}`);
+  const roots = REFERENCE_FOLDERS.map(name => referenceDir(name, { repoRoot, onReadError })).filter(Boolean);
+  // docs/ can be absent from a worktree. An existing root must be readable.
+  try {
+    if (statSync(docs, { throwIfNoEntry: false })) roots.unshift(docs);
+  } catch (error) { onReadError(docs, error); }
   const paths = roots.flatMap(root => walk(root, failures));
   if (!unreadable) refuseUnreadable(failures);
   return uniqueByPath(paths.map(path => ({ path: resolve(path) })))

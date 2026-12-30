@@ -1413,7 +1413,13 @@ describe('build-nozzle-db\'s conversions and readers', () => {
     expect(medusaOpening('1C .359" + 3M .297" DT DRILLED')).toEqual({ centerThroatIn: 0.359, outerCount: 3, outerThroatIn: 0.297 });
     expect(medusaOpening('4M DRILLED .256"')).toEqual({ outerCount: 4, outerThroatIn: 0.256 });
     expect(medusaOpening('4M DRILL TO .256"')).toEqual({ outerCount: 4, outerThroatIn: 0.256 });
-    expect(medusaOpening('2?4 M DRILL TO .266"')).toBeNull();
+    for (const prefix of ['', '1C .359" + ', '1 X .228C + ']) {
+      for (const separator of ['?', ':', '*', '|']) {
+        expect.soft(medusaOpening(`${prefix}2${separator}4 M DRILL TO .266"`)).toBeNull();
+      }
+    }
+    expect(medusaOpening('1 X .228C + 4M DRILL TO .256"'))
+      .toEqual({ centerThroatIn: 0.228, outerCount: 4, outerThroatIn: 0.256 });
     // The one form that states no outer count: read as the moulded state,
     // centre only, and MARKED as assumed.
     expect(medusaOpening('MEDUSA NOZZLE CENTER DRILL TO .266"'))
