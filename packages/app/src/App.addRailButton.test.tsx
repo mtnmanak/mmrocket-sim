@@ -109,6 +109,19 @@ afterEach(async () => {
 });
 
 describe('a Rail button added from the Add menu', () => {
+  it('S3a-b5 uses the tube placement when an unresolved motor leaves the loaded CG incomplete', async () => {
+    const length = 0.4;
+    const host = await addRailButton({ tree: { name: 'Missing motor', components: [
+      { type: 'stage', id: 'stage', overrideCGX: 0.28, overrideSubcomponentsCG: true,
+        children: [{ type: 'bodytube', id: 'tube', name: 'Body tube', length, outerRadius: 0.025, thickness: 0.001, motorMount: true }] },
+    ] }, mountMotors: {}, unmatchedRefs: { tube: { designation: 'Unresolved', manufacturer: 'Fixture', diameter: 0.018, length: 0.07, delay: 5 } },
+    launch: DEFAULT_CONDITIONS, savedAt: Date.now() });
+    const [added] = railButtons();
+    expect(startFromPosition(positionOf(added!), 0, length)).toBeCloseTo(length / 2, 8);
+    expect(added!['instanceSeparation']).toBeCloseTo(length / 2 - RAIL_BUTTON_AFT_GAP, 8);
+    expect(button(host, 'Auto-place rail buttons').disabled).toBe(true);
+  }, 30000);
+
   it('places the pair by the tube when the loaded mass is zero', async () => {
     const length = 0.4;
     await addRailButton({ tree: { name: 'Zero mass', components: [

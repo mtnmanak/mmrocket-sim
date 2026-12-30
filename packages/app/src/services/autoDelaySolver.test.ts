@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { RocketTree } from '@online-openrocket/engine';
 import { canReplayDelays, delayMountsOf, LATE_BURNOUT_CAUTION, resolutionMatches, resolutionMatchesPolicy, solveAutoDelays, validDelayResolution } from './autoDelaySolver.js';
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
 import { labelMotor } from './motorLabels.testSupport.js';
@@ -14,6 +15,18 @@ function policyMotor(designation: string, delays: string, auto: boolean, delay: 
 }
 
 const mounts = () => delayMountsOf([['a', testMotor()], ['b', testMotor()]], { a: 'Core', b: 'Booster MMT' });
+
+it.each(['automatic', 'ejectioncharge'] as const)('S13a-12-1 keeps a provisional Auto delay above a plugged source (%s)', event => {
+  const upper = testMotor(true, 5);
+  upper.ignition.event = event;
+  const booster = testMotor(false, Infinity);
+  const tree: RocketTree = { components: [
+    { type: 'stage', id: 'upper', children: [{ type: 'bodytube', id: 'a', motorMount: true }] },
+    { type: 'stage', id: 'booster', children: [{ type: 'bodytube', id: 'b', motorMount: true }] },
+  ] };
+  expect(delayMountsOf([['a', upper], ['b', booster]], undefined, tree)[0]).toMatchObject({ mode: 'manual', delay: 5 });
+  expect(delayMountsOf([['a', upper], ['b', testMotor(false, 3)]], undefined, tree)[0]?.mode).toBe('auto');
+});
 const solve = (probe = () => probeFlight()) => solveAutoDelays({ mounts: mounts(), probe, budget: { probes: 0 }, yieldToUi: async () => {} });
 
 it('indexes saved delay-policy evidence by mount', () => {

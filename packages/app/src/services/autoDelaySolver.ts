@@ -4,7 +4,7 @@ import { throwIfAborted } from './abortSignal.js';
 import type { MountMotor } from '../model/design.js';
 import { motorIdentity } from './hardwareMass.js';
 import { knownUnlitIgnition } from './ignitionEvent.js';
-import { hasIgnitionSourceStage } from '../tree/treeModel.js';
+import { hasIgnitionSourceStage, ignitionChargeContext, missingIgnitionCharge, type MissingCharge } from '../tree/treeModel.js';
 import { delayConstraint, delayOptions, delayPolicy, fixedPluggedOnly, isCustomMotorDelay, recommendedMotorDelay, type DelayConstraint, type DelayPolicyMotor } from './motorDelayPolicy.js';
 import { stableJson } from './dirtyState.js';
 import { mountedDelayEntry } from './motorLabels.js';
@@ -61,6 +61,7 @@ export interface MountDelayContext {
   tree: RocketTree;
   mountId: string;
   ignitionEvent?: MountMotor['ignition']['event'];
+  missingCharge?: MissingCharge;
 }
 
 /** Provisional delay and Auto eligibility used by flight and file export. */
@@ -70,7 +71,7 @@ export function mountedDelaySelection(mm: MountMotor, context?: MountDelayContex
   const constraint = entry && delayConstraint(entry);
   const pluggedAuto = mm.meta?.autoDelay === true && !!policy && fixedPluggedOnly(policy);
   const autoSelected = mm.meta?.autoDelay === true && !pluggedAuto;
-  const autoEligible = mm.meta?.autoDelay === true && !knownUnlitIgnition(context?.ignitionEvent ?? mm.ignition?.event,
+  const autoEligible = mm.meta?.autoDelay === true && !context?.missingCharge && !knownUnlitIgnition(context?.ignitionEvent ?? mm.ignition?.event,
     context !== undefined && !hasIgnitionSourceStage(context.tree, context.mountId));
   const auto = autoSelected && autoEligible;
   const selected = mm.spec?.ejectionDelay ?? Infinity;
@@ -82,9 +83,11 @@ export function mountedDelaySelection(mm: MountMotor, context?: MountDelayContex
 
 export function delayMountsOf(assigned: readonly (readonly [string, MountMotor])[], names: Record<string, string> = {},
   tree?: RocketTree, adviseFixed?: ReadonlySet<string>, overrideEntries?: ReadonlyMap<string, DelayPolicyMotor>): DelayMount[] {
+  const charges = tree && assigned.some(([, motor]) => motor.meta?.autoDelay) ? ignitionChargeContext(tree, assigned) : undefined;
   return assigned.map(([id, mm]) => {
     const { entry, policy, constraint, legacyAuto, auto, delay } = mountedDelaySelection(mm,
-      tree && { tree, mountId: id }, overrideEntries?.get(id));
+      tree && { tree, mountId: id, missingCharge: charges && mm.meta?.autoDelay
+        ? missingIgnitionCharge(tree, id, mm.ignition?.event, assigned, undefined, charges) : undefined }, overrideEntries?.get(id));
     return {
       mountId: id, mountName: Object.hasOwn(names, id) ? names[id]! : id,
       motorIdentity: mm.meta.motorId ?? motorIdentity(mm.meta, mm.spec.designation),

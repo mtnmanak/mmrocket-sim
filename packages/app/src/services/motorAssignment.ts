@@ -11,7 +11,7 @@ import { ignitionDefaultFor } from './ignitionDefault.js';
 import { attachedOf } from './importApply.js';
 import type { HeldNote } from './notices.js';
 import type { NoteTier } from '../components/Note.js';
-import type { OrkMotorRef } from './orkFile.js';
+import { NEWER_ORK_FORMAT_PREFIX, type OrkMotorRef } from './orkFile.js';
 import type { MotorMeta } from './simReport.js';
 import { reconcileIncludedMotor, type StatedWeightText } from './statedLaunchWeight.js';
 import { mountedMotorName } from './motorLabels.js';
@@ -214,5 +214,5 @@ export function retireLoadoutNote(prev: HeldNote | null, repairedConfig: SavedCo
   if (!text) return null;
   return { ...prev, text, ...(group ? { group } : {}),
     ...(group && prev.severity === 'warn' && highestTier(group.lines) === 'information'
-      && !group.lines.some(l => l.text.startsWith('Warning: this file uses format ')) ? { severity: 'info' } : {}) };
+      && !group.lines.some(l => l.text.startsWith(NEWER_ORK_FORMAT_PREFIX)) ? { severity: 'info' } : {}) };
 }

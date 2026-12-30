@@ -342,7 +342,10 @@ describe('complete per-mount Launch protocol', () => {
     expect(calls).toContainEqual(['ignition', 'booster', event, 0]);
     expect(() => reflyRun(handle, { ...input, delayResolution: flight.delayResolution, delayS: flight.flownDelayS,
       fly: { supersonic: false, kbf: false }, restore: { supersonic: false, kbf: false } })).not.toThrow();
-    const withSource = await flyLaunch(handle, { ...input, tree: { components: [
+    const withSource = await flyLaunch(handle, { ...input,
+      assigned: input.assigned.map(([id, motor]) => [id, id === 'sustainer'
+        ? { ...motor, ignition: { event: 'launch', delay: 0 } } : motor]),
+      isOnLaunchStage: id => id === 'sustainer', tree: { components: [
       { ...tree.components[0]!, children: [{ type: 'innertube', id: 'booster', motorMount: true }] },
       { type: 'stage', id: 'lower', children: [{ type: 'innertube', id: 'sustainer', motorMount: true }] },
     ] } });

@@ -56,8 +56,9 @@ async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** The cap error keeps its message through decodeShareFragment's rewording. */
-const BOMB_ERROR_NAME = 'ShareLinkInflateCapError';
+// Keep the diagnostic reasons recognized by the session debug log.
+const FRAGMENT_CAP_MESSAGE = 'the link is far longer than any real design — refusing to decode it';
+const INFLATE_CAP_MESSAGE = `this link expands past ${MAX_INFLATED_BYTES / (1024 * 1024)} MB — that is not a rocket design`;
 
 /**
  * Inflate with a hard output cap: a manual reader loop that aborts the moment
@@ -76,10 +77,7 @@ async function inflateCapped(bytes: Uint8Array): Promise<Uint8Array> {
       if (done) break;
       total += value.length;
       if (total > MAX_INFLATED_BYTES) {
-        const err = new Error(
-          `this link expands past ${MAX_INFLATED_BYTES / (1024 * 1024)} MB — that is not a rocket design`);
-        err.name = BOMB_ERROR_NAME;
-        throw err;
+        throw shareSizeError(INFLATE_CAP_MESSAGE);
       }
       chunks.push(value);
     }
@@ -154,6 +152,12 @@ function canDeflateRaw(): boolean {
  */
 export function shareLinkOpenFailure(e: unknown): string {
   if (isChunkLoadError(e)) return `The code or parts catalogue needed to open the link could not be downloaded. ${CHUNK_LOAD_GUIDANCE}`;
+  if (e instanceof Error && e.name === SHARE_TOO_LARGE_ERROR_NAME) {
+    const limit = e.message === FRAGMENT_CAP_MESSAGE
+      ? `the link exceeds the ${MAX_FRAGMENT_CHARS.toLocaleString('en-US')}-character limit`
+      : `this link expands past the ${MAX_INFLATED_BYTES / (1024 * 1024)} MiB limit`;
+    return `Couldn't open the design because ${limit}. Ask for the .ork file.`;
+  }
   // A design over the part limit (board row 84) decoded fine: not a damaged link either.
   if (e instanceof Error && [UNSUPPORTED_ERROR_NAME, TOO_MANY_PARTS_ERROR_NAME, TOO_MANY_INSTANCES_ERROR_NAME].includes(e.name)) {
     return `Couldn't open the design in this link: ${e.message}`;
@@ -166,13 +170,15 @@ export function shareLinkOpenFailure(e: unknown): string {
 /** Either share-link size cap (XML bytes or fragment characters); the message is unchanged. */
 export const SHARE_TOO_LARGE_ERROR_NAME = 'ShareLinkTooLargeError';
 
+function shareSizeError(message: string): Error {
+  const error = new Error(message);
+  error.name = SHARE_TOO_LARGE_ERROR_NAME;
+  return error;
+}
+
 /** Encode a .ork XML string as a URL fragment ("#d=1.…"). */
 export async function encodeShareFragment(xml: string): Promise<string> {
-  const tooLarge = () => {
-    const err = new Error('This design is too large for a share link — send the .ork file instead.');
-    err.name = SHARE_TOO_LARGE_ERROR_NAME;
-    return err;
-  };
+  const tooLarge = () => shareSizeError('This design is too large for a share link — send the .ork file instead.');
   const bytes = new TextEncoder().encode(xml);
   if (bytes.length > MAX_INFLATED_BYTES) throw tooLarge();
   if (!canDeflateRaw()) {
@@ -195,6 +201,9 @@ export async function encodeShareFragment(xml: string): Promise<string> {
  * (`shareLinkOpenFailure` tells the two apart).
  */
 export async function decodeShareFragment(hash: string): Promise<string> {
+  if (hash.length > MAX_FRAGMENT_CHARS) {
+    throw shareSizeError(FRAGMENT_CAP_MESSAGE);
+  }
   // Base64url never contains '&'; suffix parameters cannot damage the payload.
   const m = /^#?d=([0-9]+)\.(.+)$/.exec(hash.split('&', 1)[0]!);
   if (!m) throw new Error('not a share link (missing the d=<version>.<data> payload)');
@@ -213,7 +222,7 @@ export async function decodeShareFragment(hash: string): Promise<string> {
     inflated = await inflateCapped(fromBase64Url(m[2]!));
   } catch (e) {
     // The cap error already names its condition — let it through untouched.
-    if (e instanceof Error && e.name === BOMB_ERROR_NAME) throw e;
+    if (e instanceof Error && e.name === SHARE_TOO_LARGE_ERROR_NAME) throw e;
     // Chromium surfaces a bad deflate stream as a generic "Failed to fetch"
     // (the stream read) — name the actual condition instead, and keep the
     // original as `cause` for whoever debugs a report of it.

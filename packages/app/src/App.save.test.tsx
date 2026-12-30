@@ -26,6 +26,7 @@ import type { FlightTree, MountMotor, SavedConfig } from './model/design.js';
 import type { StageMassOverride } from './services/stageMassOverrides.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { autoDelayHardwareKey, autosavedDesignFile, verifiedAutosaveDelays } from './services/autosaveBackup.js';
+import * as autosaveBackup from './services/autosaveBackup.js';
 import { loadCatalogueMotor, mountMotorFromDb } from './services/motorMatch.js';
 import { labelMotor } from './services/motorLabels.testSupport.js';
 import * as motorMatch from './services/motorMatch.js';
@@ -35,7 +36,7 @@ import { exportOrk, importOrk, MAX_ORK_CONFIGURATIONS } from './services/orkFile
 import { parseXml } from './services/xmlParse.js';
 import { importRkt } from './services/rocksimFile.js';
 import { cdx1MotorName, importCdx1, loadRasaeroMotorNames } from './services/rasaeroFile.js';
-import { saveFile, type SaveOutcome } from './services/saveFile.js';
+import { isSavingFile, saveFile, type SaveOutcome } from './services/saveFile.js';
 import * as batchSweep from './services/batchSweep.js';
 import { safeName } from './services/fileName.js';
 import { sessionUnreadable, type SessionState } from './services/session.js';
@@ -230,6 +231,105 @@ async function bundledNozzleMotor(): Promise<MountMotor> {
   }
   throw new Error('No shipped catalogue motor with a bundled curve and nozzle exit');
 }
+
+it('S2-b2 holds reload from the start of .ork preparation until the save settles', async () => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  let release!: () => void;
+  const gate = new Promise<'ready'>(resolve => { release = () => resolve('ready'); });
+  vi.spyOn(nozzleDb, 'loadNozzleDb').mockReturnValue(gate);
+  await saveAs(host, 'Save .ork', false);
+  try {
+    expect(saveFile).not.toHaveBeenCalled();
+    expect(isSavingFile()).toBe(true);
+  } finally { await act(async () => { release(); await gate; }); }
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'save after nozzle lookup');
+  expect(isSavingFile()).toBe(false);
+});
+
+it('S2-2 verifies the restored Auto delay evidence once across edits', async () => {
+  const tree = defaultTree();
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now() }));
+  const verify = vi.spyOn(autosaveBackup, 'verifiedAutosaveDelays');
+  const host = await mountApp();
+  expect(verify).toHaveBeenCalled();
+  const reads = verify.mock.calls.length;
+  await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Renamed design');
+  expect(verify).toHaveBeenCalledTimes(reads);
+});
+
+it.each(['rkt', 'CDX1'] as const)('BX26-8 writes Rocket into a blank-name %s copy', async format => {
+  await loadRasaeroMotorNames();
+  const tree = defaultTree();
+  tree.name = '   ';
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+    appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  await saveAs(host, `Save .${format}`);
+  await waitFor(() => vi.mocked(saveFile).mock.calls.length === 1, 'lossy save');
+  const xml = await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).text();
+  expect(xml).toContain(format === 'rkt' ? '<Name>Rocket</Name>' : '<Comments>Rocket</Comments>');
+}, 30_000);
+
+it('S13a-18-6 offers the .ork fallback for staged CDX1 export without build figures', async () => {
+  const tree = treeModel.addStage(defaultTree()).tree;
+  const stages = treeModel.stages(tree);
+  stages[1]!.children = [{ type: 'bodytube', id: 'booster-tube', length: 0.2, outerRadius: 0.0124 }];
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+    appVersion: APP_VERSION, savedAt: Date.now() }));
+  vi.spyOn(designBuild, 'buildDesign').mockReturnValue({ error: 'Build unavailable in test' });
+  const host = await mountApp();
+  await saveAs(host, 'Save .CDX1', false);
+  await waitFor(() => !!host.querySelector('[role="dialog"]'), 'staged CDX1 refusal');
+  const dialog = host.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('The app could not calculate the stage weights and CGs');
+  expect(button(dialog, 'Save .ork instead')).toBeDefined();
+  expect(saveFile).not.toHaveBeenCalled();
+}, 30000);
+
+it.each([true, false])('CR-6 offers help for a wide exit on a confirmed EX motor (same ID: %s)', async sameId => {
+  const tree = defaultTree();
+  const id = motorMounts(tree)[0]!.id!;
+  const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+  const exMotorId = 'ex:fixture-c6';
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+    unmatchedRefs: { [id]: { designation: 'C6', manufacturer: 'Estes', diameter: 0, length: 0, delay: 5,
+      exMotorId: sameId ? exMotorId : 'ex:other-c6', statedNozzleExitM: 0.030 } },
+    savedAt: Date.now(), appVersion: APP_VERSION }));
+  const picker = vi.spyOn(motorPicker, 'MotorPicker');
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  expect(host.textContent).not.toContain('The app ignored this exit');
+  await act(async () => picker.mock.lastCall![0].onSelect(motor.label, motor.spec, { ...motor.meta, exMotorId }));
+  const notice = host.querySelector('.notice-bar')!;
+  const expand = notice.querySelector<HTMLButtonElement>('.notice-toggle[aria-expanded="false"]');
+  if (expand) await act(async () => expand.click());
+  expect(notice.textContent).toContain(sameId ? 'The app ignored this exit' : 'could not confirm that the motor');
+  expect(!!notice.querySelector('button[aria-label="Explain note I11.motor-nozzle-exit-too-wide"]')).toBe(sameId);
+});
+
+it('S13a-12-1 completes Launch with an Auto sustainer waiting on a plugged booster', async () => {
+  const tree = defaultTree();
+  tree.components = asStageNodes(tree);
+  const upperId = motorMounts(tree)[0]!.id!;
+  const motor = (await loadCatalogueMotor('Estes', 'C6', 5))!;
+  const upper = { ...motor, meta: { ...motor.meta, autoDelay: true }, ignition: { event: 'ejectioncharge', delay: 0 } } satisfies MountMotor;
+  const booster = { ...motor, spec: { ...motor.spec, ejectionDelay: Infinity } };
+  tree.components.push({ type: 'stage', id: 'booster', children: [
+    { type: 'bodytube', id: 'booster-mount', outerRadius: 0.0124, thickness: 0.001, length: 0.14, motorMount: true },
+  ] });
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [upperId]: upper, 'booster-mount': booster },
+    launch: DEFAULT_CONDITIONS, configLayers: 1, appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  await openTab(host, 'Motors & Configuration');
+  const upperCard = host.querySelector(`#ejection-delay-${upperId}`)?.closest('.mount-card');
+  expect(upperCard?.textContent).toContain('provisional');
+  expect(upperCard?.textContent).not.toContain('Auto delay not yet calculated');
+  await act(async () => button(host, 'Launch').click());
+  const runs = () => JSON.parse(localStorage.getItem('online-openrocket.sim-runs.v1') ?? '[]') as SimRun[];
+  await waitFor(() => runs().length === 1, 'Launch with a plugged booster');
+  expect(runs()[0]?.delayResolution?.mounts.find(m => m.mountId === upperId)).toMatchObject({ mode: 'manual', flownDelay: 5 });
+}, 30000);
 
 it('J23N r4 loads nozzle data for an inactive configuration with no active motors', async () => {
   const tree = defaultTree();
@@ -6024,7 +6124,7 @@ describe('an open and ✕ New leave a design that reads saved', () => {
     expect(vi.mocked(saveFile).mock.lastCall?.[1].suggestedName).toBe('Rocket.ork');
   });
 
-  it.each(['CDX1', 'rkt'])('Dec21:BX-14 keeps the raw blank name in .%s while offering a Rocket filename', async ext => {
+  it.each(['CDX1', 'rkt'])('BX26-8 writes the displayed name in .%s without editing the source design', async ext => {
     const comment = 'Old & note\nSecond line';
     const tree = { ...defaultTree(), name: '', provenance: { comment } };
     localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, mountMotors: {},
@@ -6037,8 +6137,8 @@ describe('an open and ✕ New leave a design that reads saved', () => {
     expect(options.suggestedName).toBe(`Rocket.${ext}`);
     expect(check.mock.lastCall?.[1].tree.name).toBe('');
     const xml = parseXml(await (blob as Blob).text(), 'Malformed export');
-    if (ext === 'CDX1') expect(xml.querySelector('RocketDesign > Comments')?.textContent).toBe(comment);
-    else expect(xml.querySelector('RocketDesign > Name')?.textContent).toBe('');
+    if (ext === 'CDX1') expect(xml.querySelector('RocketDesign > Comments')?.textContent).toBe(`Rocket\n${comment}`);
+    else expect(xml.querySelector('RocketDesign > Name')?.textContent).toBe('Rocket');
   });
 
   it('an opened file reads saved, and so does the empty design ✕ New leaves', async () => {

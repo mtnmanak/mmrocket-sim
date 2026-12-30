@@ -797,7 +797,7 @@ export function ScopedSurfaceFinish({ nodes, onChange }: {
 /** The note of a preset pick goes when a value it can speak about is edited. */
 const PRESET_NOTE_KEYS = ['outerRadius', 'innerRadius', 'presetPartNo', 'packedLength', 'packedRadius'] as const;
 
-export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo, completeLoadout = true, flight, onPatch, onCommitPatch = onPatch,
+export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo, completeLoadout = true, unresolvedLoadout, flight, onPatch, onCommitPatch = onPatch,
   numericEdit, onNumericEditBefore, onNumericPatch = (patch, _editing, discrete) => (discrete ? onCommitPatch : onPatch)(patch),
   onPatchAll, onApplyFinish, onAutoAlignFins }: {
   tree: RocketTree;
@@ -820,6 +820,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
   rocketInfo?: StaticInfo | null;
   /** Whether whole-rocket placement figures include every assigned motor. */
   completeLoadout?: boolean;
+  unresolvedLoadout?: string | null;
   onPatch: (patch: Partial<ComponentNode>) => void;
   onCommitPatch?: (patch: Partial<ComponentNode>) => void;
   numericEdit?: NumFieldTransaction;
@@ -841,7 +842,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
    * component in the rocket.
    */
   const uid = useId();
-  const idFor = (key: string) => `${uid}-${key}`;
+  const idFor = (key: string) => key === 'overrideMass' && node.id ? `design-override-mass-${node.id}` : `${uid}-${key}`;
   // Shown only while the part still holds the value it speaks about (Undo, a later edit).
   const [roughnessNotice, setRoughnessNotice] = useState<{ text: string; value: number } | null>(null);
   useEffect(() => { setRoughnessNotice(null); }, [node.id]);
@@ -1882,8 +1883,8 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
       {node.type === 'railbutton' && (() => {
         // One-shot AUTO-PLACE: the pair across the CG and an inch off the
         // tail — the rule is services/railButtonPlacement.ts; the words are here.
-        if (!completeLoadout) return <button className="file-btn" style={{ marginTop: 6, width: '100%' }} disabled
-          title="Auto-place unavailable: motor omitted from build, so the loaded CG is unavailable. Keep the current placement or place the buttons by hand; resolve the motor before using Auto-place.">
+        if (!completeLoadout || unresolvedLoadout) return <button className="file-btn" style={{ marginTop: 6, width: '100%' }} disabled
+          title={`Auto-place unavailable: ${unresolvedLoadout ?? 'motor omitted from build'}, so the loaded CG is unavailable. Keep the current placement or place the buttons by hand. Resolve the motor before using Auto-place.`}>
           📍 Auto-place rail buttons
         </button>;
         if (!rocketInfo || !info || !parent || parent === 'stage') return null;
@@ -2368,6 +2369,10 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
         // chord (tree/fitHelpers.ts).
         const tab = tabFit;
         if (!tab) return null;
+        if ('reason' in tab) return <>
+          <button className="file-btn" style={{ marginTop: 6 }} disabled>Fit fin tab</button>
+          <p className="field-hint">{tab.reason}</p>
+        </>;
         return (
           <button
             className="file-btn"
@@ -2469,6 +2474,9 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
           Overrides (blank = calculated)
           {node.type === 'stage' ? ' — whole stage' : ''}
         </h3>
+        {node.type === 'tubefinset' && numOpt(node, 'outerRadius') === 0 && numOpt(node, 'overrideCD') !== undefined && (
+          <Note as="p" tier="caution">The Cd override still applies once per tube at zero diameter. Clear it to remove this drag.</Note>
+        )}
         {statedLaunch && (
           <Note as="p" tier="caution" className="override-inert override-stated-launch" role="note">
             <strong>{statedLaunchCopy.lead}</strong>

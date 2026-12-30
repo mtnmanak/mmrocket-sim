@@ -40,6 +40,14 @@ it.each(['rkt', 'cdx1'] as const)('reports the loss of a loaded motor’s as-fil
 });
 
 describe('lossy fix regressions', () => {
+  it.each(['', '   '])('BX26-8 uses the displayed name for a blank .CDX1 design (%j)', name => {
+    const d = input();
+    d.tree.name = name;
+    const report = checkFormatLoss('cdx1', d);
+    expect(report.refused).toBeNull();
+    expect(report.losses).not.toContain('With no rocket name in Comments, this design reopens under the filename.');
+  });
+
   it('Dec21:S1c-b4 refuses empty file saves with the same reason in both foreign previews', () => {
     const d = input();
     d.tree.components[0]!.children = [];

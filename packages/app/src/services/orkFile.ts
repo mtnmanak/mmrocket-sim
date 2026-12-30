@@ -118,6 +118,8 @@ export function validCdx1SourceEngine(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 512;
 }
 
+export const NEWER_ORK_FORMAT_PREFIX = 'This file uses format ';
+
 export interface OrkMotorRef {
   curveAsFiled?: true;
   /** Original engine text from a RASAero-written CDX1. */
@@ -573,7 +575,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   // Format 1.10 is the newest the app understands (and the format we write).
   const newerFormat = fileVersion > 110;
   if (newerFormat) {
-    notes.push(`Warning: this file uses format ${versionMatch![0]} from a newer OpenRocket than the app understands. `
+    notes.push(`${NEWER_ORK_FORMAT_PREFIX}${versionMatch![0]} from a newer OpenRocket than the app understands. `
       + 'Some settings may be ignored or lost if you save it again.');
   }
   /**

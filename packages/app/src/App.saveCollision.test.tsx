@@ -12,6 +12,8 @@ import { PrefsProvider } from './prefs/PrefsContext.js';
 import * as files from './services/saveFile.js';
 import * as recentDesigns from './services/recentDesigns.js';
 import * as schematicExport from './services/schematicExport.js';
+import * as orkFile from './services/orkFile.js';
+import * as simulateDesign from './services/simulateDesign.js';
 
 vi.mock('./services/recentDesigns.js', () => ({
   rememberRecentDesign: vi.fn(async (): Promise<string | null> => null),
@@ -491,6 +493,87 @@ it('S1d-b8 r3 preserves the new import notice when the old schematic is still en
   expect(download).toHaveBeenCalledOnce();
   expect(host.querySelector('.notice-bar')?.textContent).toBe(importNotice);
   expect(host.querySelector('.earlier-save-note')?.textContent).toMatch(/disk full.*browser's downloads.*\.png/);
+}, 30000);
+
+it.each([false, true])('BL-5 reveals completed Results only if the user stayed at the handoff (scrolled: %s)', async scrolled => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  let scrollY = 0;
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrollY);
+  const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {});
+  const flyBuiltDesign = simulateDesign.flyBuiltDesign;
+  vi.spyOn(simulateDesign, 'flyBuiltDesign').mockImplementation((...args) => {
+    if (scrolled) scrollY = 100;
+    return flyBuiltDesign(...args);
+  });
+  await fly(host);
+  const results = host.querySelector('.results-column');
+  expect(results).toBe(document.activeElement);
+  expect(scroll.mock.contexts.includes(results)).toBe(!scrolled);
+}, 30000);
+
+it('BL-6 leaves the empty export status silent', async () => {
+  const host = await mountApp();
+  expect(host.querySelector('.export-download-note')?.textContent).toBe('');
+});
+
+it('A1108:44 marks an incomplete copy dirty when it becomes the named file', async () => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  await saveOrkTo(host, 'Original.ork');
+  const exportOrk = orkFile.exportOrk;
+  vi.spyOn(orkFile, 'exportOrk').mockImplementation(data => {
+    if (!data.onOmittedMotor) return exportOrk(data);
+    data.onOmittedMotor();
+    return exportOrk({ ...data, motors: {} });
+  });
+  pickNext('Incomplete.ork');
+  await saveAs(host, 'Save .ork');
+  await writtenTo('Incomplete.ork');
+  expect(host.textContent).toContain('Incomplete.ork');
+  expect(status(host)).toBe('Unsaved changes');
+}, 30000);
+
+it.each(['component export', 'share link'])('S2-b3/S2-b4 queues an earlier %s behind a save warning', async action => {
+  const host = await mountApp();
+  await waitFor(starterStored, 'starter motor');
+  const componentName = 'Components.xlsx';
+  let releaseClipboard!: () => void;
+  const clipboard = vi.fn(() => new Promise<void>(resolve => { releaseClipboard = resolve; }));
+  const oldClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
+  const releaseWrite = hold(componentName);
+  const picker = (window as PickerWin).showSaveFilePicker as ReturnType<typeof vi.fn>;
+  if (action === 'component export') {
+    pickNext(componentName);
+    await saveAs(host, 'Export .xlsx');
+    await waitFor(() => picker.mock.calls.length === 1, 'component picker');
+  } else {
+    await saveAs(host, 'Copy share link');
+    await waitFor(() => clipboard.mock.calls.length === 1, 'clipboard write');
+  }
+  picker.mockResolvedValueOnce({ name: 'Rejected.ork', path: `${folder}/Rejected.ork`,
+    createWritable: async () => { throw new Error('Chosen folder unavailable'); } });
+  const fallback = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    await saveAs(host, 'Save .ork');
+    const note = () => host.querySelector('.notice-bar')?.textContent;
+    await waitFor(() => !!note()?.includes('Chosen folder unavailable'), 'newer save warning');
+    const warning = note();
+    if (action === 'component export') {
+      await act(async () => releaseWrite());
+      await writtenTo(componentName);
+    } else await act(async () => releaseClipboard());
+    expect(fallback).toHaveBeenCalledOnce();
+    expect(note()).toBe(warning);
+    expect(host.querySelector('.earlier-save-note')?.textContent)
+      .toContain(action === 'component export' ? componentName : 'Share link copied');
+  } finally {
+    releaseWrite();
+    releaseClipboard?.();
+    if (oldClipboard) Object.defineProperty(navigator, 'clipboard', oldClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 }, 30000);
 
 describe('what does not dirty the saved design', () => {

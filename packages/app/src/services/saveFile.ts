@@ -183,21 +183,28 @@ export function afterFileSaves(): Promise<void> {
   return isSavingFile() ? new Promise(resolve => pendingSaveWaiters.add(resolve)) : Promise.resolve();
 }
 
+/** Hold reload while a file save is preparing its inputs. */
+export function holdFileSave(): () => void {
+  pendingSaves++;
+  return () => {
+    pendingSaves--;
+    if (isSavingFile()) return;
+    pendingSaveWaiters.forEach(resolve => resolve());
+    pendingSaveWaiters.clear();
+  };
+}
+
 /**
  * Save `data` as a file, through a real Save-As dialog where the browser has
  * one. Never throws for an ordinary refusal: a cancelled dialog resolves to
  * `cancelled`, and any picker failure falls back to the download path.
  */
 export async function saveFile(data: BlobPart, opts: SaveOptions): Promise<SaveOutcome> {
-  pendingSaves++;
+  const release = holdFileSave();
   try {
     return await saveWithPickerOrDownload(data, opts);
   } finally {
-    pendingSaves--;
-    if (!isSavingFile()) {
-      pendingSaveWaiters.forEach(resolve => resolve());
-      pendingSaveWaiters.clear();
-    }
+    release();
   }
 }
 

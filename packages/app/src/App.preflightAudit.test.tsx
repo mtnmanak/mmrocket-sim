@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.js';
 import { PrefsProvider } from './prefs/PrefsContext.js';
 import { DEFAULT_CONDITIONS } from './components/LaunchPanel.js';
-import { defaultTree, findNode, updateNode } from './tree/treeModel.js';
+import { defaultTree, findNode, motorMounts, updateNode } from './tree/treeModel.js';
 import { snapshotLoadedConfig } from './services/configSnapshot.js';
 import { buildDesign } from './services/buildDesign.js';
 import { readAuditMasses } from './services/preflightAudit.js';
 import type { StabilityRange, StabilityRangeInput } from './services/configStabilityRange.js';
 import { APP_VERSION } from './version.js';
+import { testMotor } from './services/autoDelay.testSupport.js';
 
 vi.mock('./services/buildDesign.js', async original => {
   const real = await original<typeof import('./services/buildDesign.js')>();
@@ -48,6 +49,19 @@ const stored = () => {
 };
 
 describe('Design preflight wiring', () => {
+  it('S3d-3 focuses the covered mass field after selecting the part', async () => {
+    const tree = defaultTree();
+    const body = tree.components[0]!.children!.find(n => n.type === 'bodytube')!;
+    const fin = body.children!.find(n => n.type === 'trapezoidfinset')!;
+    Object.assign(body, { overrideMass: 0.1, overrideSubcomponentsMass: true });
+    Object.assign(fin, { name: 'Covered fins', overrideMass: 0.015 });
+    localStorage.setItem(KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, savedAt: Date.now(), appVersion: APP_VERSION }));
+    await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
+    const select = [...host.querySelectorAll('.preflight-audit button')].find(b => b.textContent?.includes('View mass note for “Covered fins”')) as HTMLButtonElement;
+    await act(async () => select.click());
+    expect(document.activeElement).toBe(host.querySelector('.design-props input[aria-label^="Mass override"]'));
+  });
+
   it('keeps an existing recovery warning visible in Design notes and links to it once', async () => {
     const originalBuild = vi.mocked(buildDesign).getMockImplementation()!;
     vi.mocked(buildDesign).mockImplementation((...args) => {
@@ -70,7 +84,7 @@ describe('Design preflight wiring', () => {
     } finally { vi.mocked(buildDesign).mockImplementation(originalBuild); }
   });
 
-  it('keeps the stability range beside active-configuration audit advice; selection changes neither inputs nor diagnostics', async () => {
+  it('A1017:62 keeps the stability range when the design is named with an unsynced motor', async () => {
     // Exercise both sides of the v0.188 merge through App. The worker's canned
     // answer checks routing and rendering; service tests check numerical results.
     const workers: RangeWorker[] = [];
@@ -88,7 +102,9 @@ describe('Design preflight wiring', () => {
     const config = snapshotLoadedConfig(tree, {});
     config.name = 'Electronics off';
     config.deployments[chute.id!]!.deployEvent = 'never';
-    localStorage.setItem(KEY, JSON.stringify({ tree, mountMotors: {}, launch: DEFAULT_CONDITIONS,
+    const motor = testMotor(false, 5);
+    motor.spec.diameter = 0.018;
+    localStorage.setItem(KEY, JSON.stringify({ tree, mountMotors: { [motorMounts(tree)[0]!.id!]: motor }, launch: DEFAULT_CONDITIONS,
       configLayers: 1, savedConfigs: [config], detachedOverrides: {}, activeConfigId: config.id,
       appVersion: APP_VERSION, savedAt: Date.now() }));
     await act(async () => root.render(<PrefsProvider><App /></PrefsProvider>));
@@ -117,6 +133,7 @@ describe('Design preflight wiring', () => {
       cases: [minimum, maximum], min: minimum, max: maximum, complete: true, builds: 2,
     } } }));
     expect(rangePanel.textContent).toContain('Lowest margin: Electronics off');
+    expect(Object.keys(request.input!.configs[0]!.motors)).toHaveLength(1);
     const rangeRequests = worker.messages.length;
     const before = stored();
     const builds = vi.mocked(buildDesign).mock.calls.length;
@@ -135,5 +152,13 @@ describe('Design preflight wiring', () => {
     const after = stored();
     for (const key of ['tree', 'mountMotors', 'launch', 'savedConfigs', 'activeConfigId', 'measured']) expect(after[key]).toEqual(before[key]);
     expect(findNode(tree, chute.id!)!['deployEvent']).toBe('apogee');
+    const name = host.querySelector<HTMLInputElement>('#rocket-name')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'New name');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(stored().tree).toMatchObject({ name: 'New name' });
+    expect(rangePanel.textContent).toContain('Lowest margin: Electronics off');
+    expect(worker.messages).toHaveLength(rangeRequests);
   });
 });

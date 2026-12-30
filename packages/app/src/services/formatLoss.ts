@@ -1,4 +1,5 @@
 import { noteField } from './noteField.js';
+import { rocketDisplayName } from './fileName.js';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { getCatalogue, matchDbMotor, manufacturerMatches, type MotorDbEntry } from './motorDb.js';
 import { asStageNodes, hasStageParts, nameOr, stageDefaultName } from '../tree/treeModel.js';
@@ -165,11 +166,11 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   try {
     // Geometry/motor refusals and the writer's existing notes stay owned by the
     // writer, which runs dry: every refusal and note, no XML.
-    if (format === 'rkt') exportRkt({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
+    if (format === 'rkt') exportRkt({ name: rocketDisplayName(input.tree.name), tree: input.tree,
       motors: input.motors, overrides: input.overrides, measured: input.measured, compInfo: input.compInfo ?? {},
       notes: losses, dryRun: true, writtenChargeTypes,
       ...(input.distanceUnit !== undefined ? { distanceUnit: input.distanceUnit } : {}) });
-    else exportCdx1({ name: input.tree.name ?? 'My Rocket', tree: input.tree,
+    else exportCdx1({ name: rocketDisplayName(input.tree.name), tree: input.tree,
       motors: input.motors, overrides: input.overrides, launch: input.launch, ...input.cdx1Figures,
       stageActiveness: active?.stageActiveness, notes: losses, units: input.units, dryRun: true, staging });
   } catch (e) { refused = e instanceof Error ? e.message : String(e); }

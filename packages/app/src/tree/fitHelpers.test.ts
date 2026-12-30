@@ -14,7 +14,7 @@ describe('finTabFit', () => {
       points: [[0, 0], [0.04, 0.05], [0.1, 0]] });
     const mount = node({ type: 'innertube', length: 0.3, outerRadius: 0.005, motorMount: true });
     const rod = node({ type: 'innertube', length: 0.3, outerRadius: 0.0005, radialPosition: 0.0115 });
-    expect(finTabFit(fin, node({ type: 'bodytube', length: 0.3, children: [mount, rod, fin] }))).toBeNull();
+    expect(finTabFit(fin, node({ type: 'bodytube', length: 0.3, children: [mount, rod, fin] }))).toMatchObject({ reason: expect.any(String) });
   });
   it.each(['rounded', 'airfoil'])('fits %s tabs using omitted tube radii', crossSection => {
     const fin = node({ type: 'freeformfinset', crossSection, points: [[0, 0], [0.04, 0.05], [0.1, 0]] });
@@ -31,9 +31,9 @@ describe('finTabFit', () => {
     const obstacle = node({ type: 'innertube', length: 0.3, radialPosition: 0.06 });
     const mount = node({ type: 'innertube', outerRadius: 0.045, length: 0.3, motorMount: true });
     const parent = node({ type: 'bodytube', length: 0.3, outerRadius: 0.075, children: [mount, obstacle, fin] });
-    expect(finTabFit(fin, parent)).toBeNull();
+    expect(finTabFit(fin, parent)).toMatchObject({ reason: expect.any(String) });
     obstacle['outerRadius'] = 0.0095; // ComponentFactory's inner-tube default (kernelDefaults.ts).
-    expect(finTabFit(fin, parent)).toBeNull();
+    expect(finTabFit(fin, parent)).toMatchObject({ reason: expect.any(String) });
     obstacle['radialDirection'] = Math.PI / 2;
     expect(finTabFit(fin, parent)?.depth).toBeCloseTo(0.03, 12);
   });
@@ -45,7 +45,7 @@ describe('finTabFit', () => {
       { type: 'innertube', length: 0.3, outerRadius: 0.003175, radialPosition: 0.06 },
     ] });
     expect(finTabFit(fin, node({ type: 'bodytube', length: 0.3, outerRadius: 0.06985,
-      children: [mount, coupler, fin] }))).toBeNull();
+      children: [mount, coupler, fin] }))).toMatchObject({ reason: expect.any(String) });
   });
   it.each((['rounded', 'airfoil'] as const).flatMap(section => (['innertube', 'tubecoupler'] as const)
     .map(holderType => [section, holderType] as const)))(
@@ -57,7 +57,7 @@ describe('finTabFit', () => {
           position: { method: 'top', offset: 0.15 } }] });
       const mount = node({ type: 'innertube', outerRadius: 0.05065, length: 0.4, motorMount: true });
       expect(finTabFit(fin, node({ type: 'bodytube', outerRadius: 0.06985, length: 0.4,
-        children: [holder, mount, fin] }))).toBeNull();
+        children: [holder, mount, fin] }))).toMatchObject({ reason: expect.any(String) });
     });
   it.each(['rounded', 'airfoil'])('refuses a canted %s tab intersecting an offset rod', crossSection => {
     const fin = node({ type: 'freeformfinset', crossSection, finCount: 1, cant: Math.PI / 12,
@@ -66,7 +66,7 @@ describe('finTabFit', () => {
       radialPosition: Math.hypot(0.06, 0.008), radialDirection: Math.atan2(0.008, 0.06) });
     const mount = node({ type: 'innertube', outerRadius: 0.05065, length: 0.3, motorMount: true });
     const parent = node({ type: 'bodytube', outerRadius: 0.06985, length: 0.3, children: [rods, mount, fin] });
-    expect(finTabFit(fin, parent)).toBeNull();
+    expect(finTabFit(fin, parent)).toMatchObject({ reason: expect.any(String) });
     fin['cant'] = 0;
     expect(finTabFit(fin, parent)?.depth).toBeCloseTo(0.0192, 12);
   });
@@ -76,9 +76,9 @@ describe('finTabFit', () => {
       cluster: '3-ring', clusterScale: 16.28, clusterRotation: Math.PI / 2 });
     const mount = node({ type: 'innertube', outerRadius: 0.05065, length: 0.3, motorMount: true });
     const parent = node({ type: 'bodytube', outerRadius: 0.06985, length: 0.3, children: [rods, mount, fin] });
-    expect(finTabFit(fin, parent)).toBeNull();
+    expect(finTabFit(fin, parent)).toMatchObject({ reason: expect.any(String) });
     mount['motorMount'] = false;
-    expect(finTabFit(fin, parent)).toBeNull();
+    expect(finTabFit(fin, parent)).toMatchObject({ reason: expect.any(String) });
   });
   it.each(['rounded', 'airfoil'])('ignores structural rod clusters beside %s fins', crossSection => {
     const fin = node({ type: 'freeformfinset', crossSection, points: [[0, 0], [0.04, 0.05], [0.1, 0]] });
@@ -101,7 +101,7 @@ describe('finTabFit', () => {
     const fin = node({ type: 'freeformfinset', points: [[0, 0], [0.04, 0.05], [0.1, 0]] });
     const mount = node({ type: 'innertube', outerRadius: 0.01, length: 0.3, motorMount: true, ...layout });
     const parent = node({ type: 'bodytube', length: 0.3, outerRadius: 0.03, children: [mount, fin] });
-    expect(finTabFit(fin, parent)).toBeNull();
+    expect(finTabFit(fin, parent)).toMatchObject({ reason: expect.any(String) });
   });
   it.each([{ radialPosition: 0.018 }, { cluster: 'double', clusterScale: 4 }])('refuses a nested mount protruding beyond the holder %j', layout => {
     const fin = node({ type: 'freeformfinset', crossSection: 'airfoil', points: [[0, 0], [0.04, 0.05], [0.1, 0]] });
@@ -109,7 +109,7 @@ describe('finTabFit', () => {
       node({ type: 'innertube', outerRadius: 0.005, length: 0.3, motorMount: true, ...layout }),
     ] });
     const parent = node({ type: 'bodytube', length: 0.3, outerRadius: 0.03, children: [holder, fin] });
-    expect(finTabFit(fin, parent)).toBeNull();
+    expect(finTabFit(fin, parent)).toMatchObject({ reason: expect.any(String) });
   });
   const FIN = node({
     id: 'f1', type: 'trapezoidfinset', rootChord: 0.1, tipChord: 0.05, sweep: 0.03, height: 0.06,
@@ -127,7 +127,7 @@ describe('finTabFit', () => {
 
   it('sizes a freeform tab off the ROOT chord, not an overhanging tip', () => {
     const ff = node({ id: 'ff', type: 'freeformfinset', points: [[0, 0], [0.48, 0.156], [0.405, 0.027], [0.36, 0]] });
-    expect(finTabFit(ff, tube([MMT, ff]))!.patch['tabLength']).toBeCloseTo(0.36 * 0.6, 15);
+    expect(finTabFit(ff, tube([MMT, ff]))!.patch?.['tabLength']).toBeCloseTo(0.36 * 0.6, 15);
   });
 
   it('B6 fits tabs to the kernel wall when no motor tube or wall is stated', () => {

@@ -61,7 +61,7 @@ export interface FinTabFit {
  * — withheld, as on a nose cone or transition, which can be solid too. Read
  * through the wall a solid tube states, it offered that wall as the depth.
  */
-export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | null): FinTabFit | null {
+export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | null): FinTabFit | { reason: string; depth?: never; patch?: never; toMount?: never; toTube?: never } | null {
   if (!parent || parent === 'stage' || parent.type !== 'bodytube') return null;
   if (parent['filled'] === true) return null;
   const outerR = kernelNum(parent, 'outerRadius');
@@ -75,7 +75,7 @@ export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | 
   const interval = finTabInterval({ ...fin, ...tabFields }, root);
   if (!interval) return null;
   const contact = tabContactRadius(parent, fin, root, interval);
-  if (contact === undefined) return null;
+  if (typeof contact === 'string') return { reason: contact };
   // One-shot sizes obey the typed field's limits too (open-items, 22–23
   // September: "Fit shoulder can still write what it repairs").
   const limit = fieldLimit(fin.type, 'tabHeight')!;
@@ -96,8 +96,8 @@ export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | 
 
 /**
  * The radial height (m) at which the tab stock first touches a centred tube and its role,
- * or null when it cannot reach one. Undefined means a mount or obstacle
- * prevents a common fit across the fin set.
+ * or null when it cannot reach one. A string explains why a common fit across
+ * the fin set is unavailable.
  *
  * A tube that only touches an end of the tab does not overlap it.
  * Stations are in the parent's frame.
@@ -114,7 +114,7 @@ export function finTabFit(fin: ComponentNode, parent: ComponentNode | 'stage' | 
  */
 function tabContactRadius(
   parent: ComponentNode, fin: ComponentNode, root: number, interval: { x0: number; x1: number },
-): { radius: number; motorMount: boolean } | null | undefined {
+): { radius: number; motorMount: boolean } | null | string {
   const pLen = axialLength(parent);
   const span = (n: ComponentNode): [number, number] => {
     const len = axialLength(n);
@@ -157,7 +157,7 @@ function tabContactRadius(
     const isMount = tube['motorMount'] === true || holdsMount(tube);
     const sections = innerTubeSections(tube, pLen).filter(s => s.end > tabFore && s.start < tabAft);
     if (!alongside || tube.type === 'tubecoupler') {
-      if (sections.length && isMount) return undefined;
+      if (sections.length && isMount) return 'A tube around the motor mount crosses the tabs. Set the tab depth by hand.';
       obstacles.push(...sections);
       continue;
     }
@@ -165,7 +165,7 @@ function tabContactRadius(
     // The tab contacts this tube's exterior, not the mounts inside its holder.
     if (num(tube, 'radialPosition', 0) !== 0 || clusterCount(tube['cluster'] as string | undefined) > 1
       || sections.some(s => Math.hypot(s.y, s.z) + s.r > r + 1e-9)) {
-      if (isMount) return undefined;
+      if (isMount) return 'An offset or clustered motor mount can require different depths for different fins. Set the tab depth by hand.';
       obstacles.push(...sections);
       continue;
     }
@@ -190,7 +190,9 @@ function tabContactRadius(
         const z0 = -(fore - pivot) * tangent, z1 = -(aft - pivot) * tangent;
         const nearestAcross = Math.min(Math.max(z0, z1), Math.max(Math.min(z0, z1), across));
         const nearest = Math.min(outer, Math.max(selected, along));
-        if (Math.hypot(along - nearest, across - nearestAcross) < s.r + halfStock / c) return undefined;
+        if (Math.hypot(along - nearest, across - nearestAcross) < s.r + halfStock / c) {
+          return 'Another part crosses at least one tab. Set the tab depth by hand.';
+        }
       }
     }
   }

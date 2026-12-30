@@ -50,7 +50,7 @@ function cpAoaColumn(lengthUnit: string, aoaDeg: number): string {
 }
 
 // Dec21:S3b-b1, Dec21:S3b-b2: the preview and exported table describe the same sweep.
-export const POWER_ON_ASSUMPTION = 'Power-on assumes all stages are thrusting.';
+export const POWER_ON_ASSUMPTION = 'Power-on assumes every motor is burning.';
 
 export interface DragTableMeta {
   design: string;

@@ -3740,7 +3740,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         const fieldsRead = launch.latitudeDeg === undefined ? otherConditions
           : `The app reads no other launch condition from a .rkt than the guide length and the launch site's ${launch.launchAltitudeM === undefined
             ? 'latitude and longitude' : 'latitude, longitude and site altitude'}.`;
-        notes.push(`${source} states a guide length of ${rktGuideLengthText(guideM)}. The app set Rod length to that value ${location}.`
+        notes.push(`${source} states a guide length of ${rktGuideLengthText(guideM, opts?.units?.length)}. The app set Rod length to that value ${location}.`
           + (different ? ` ${different} other simulation${different === 1 ? ' states' : 's state'} a different guide length.` : '')
           + ` ${fieldsRead} Check wind and Rod angle before flying.`);
         if (guide?.unreadable !== undefined) cautionNote(notes, 'I24.guide-length', `${source} has an unreadable guide length (“${guide.unreadable}”). The app uses the readable length in this record for Rod length ${location}.`);

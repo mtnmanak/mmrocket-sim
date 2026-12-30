@@ -11,6 +11,7 @@ import type { SessionState } from './services/session.js';
 import { APP_VERSION } from './version.js';
 import { addExMotors, exToDbEntry, exToMotorSpec, parseEng } from './services/exMotors.js';
 import * as catalogue from './components/useCatalogue.js';
+import * as motorPicker from './components/MotorPicker.js';
 import { BATCH_CONFIRM_ABOVE_FLIGHTS } from './services/batchCriteria.js';
 import { MOTOR_PICKER_LABEL } from './services/motorPickerLabel.js';
 import { escapeXml } from './services/xmlUtil.js';
@@ -248,7 +249,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); flushTestAutosave(); vi.unstubAllGlobals(); });
 
-async function open(name = 'Ask motor', extra = '', simulations = '', radius = 0.016, digest = '') {
+async function open(name = 'Ask motor', extra = '', simulations = '', radius = 0.016, digest = '', sibling = '') {
   const motor = (id: string) => `<motor configid="${id}"><manufacturer>Enerjet</manufacturer><designation>F67</designation><diameter>0.0286</diameter><length>0.127</length><delay>9</delay>${digest ? `<digest>${digest}</digest>` : ''}</motor>`;
   const xml = `<openrocket version="1.10" creator="OpenRocket 24.12"><rocket><name>${escapeXml(name)}</name>${extra}
     <motorconfiguration configid="a" default="true"><name>First</name></motorconfiguration>
@@ -256,7 +257,7 @@ async function open(name = 'Ask motor', extra = '', simulations = '', radius = 0
     <subcomponents><stage><name>Sustainer</name><subcomponents><bodytube><name>Motor tube</name>
     <length>0.5</length><radius>${radius}</radius><thickness>0.001</thickness>
     <motormount><ignitionevent>automatic</ignitionevent>${motor('a')}${motor('b')}</motormount>
-    </bodytube></subcomponents></stage></subcomponents></rocket>${simulations}</openrocket>`;
+    </bodytube>${sibling}</subcomponents></stage></subcomponents></rocket>${simulations}</openrocket>`;
   const picker = host.querySelector<HTMLInputElement>('input[aria-label="Open a design file"]')!;
   Object.defineProperty(picker, 'files', { configurable: true, value: [new File([xml], 'Ask.ork')] });
   await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
@@ -309,7 +310,7 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
     <IsMotorMount>1</IsMotorMount></BodyTube></Stage3Parts></RocketDesign></DesignInformation>
     <SimulationResultsList>${simulation('Opened guide', 4572, 3)}${simulation('Short guide', 914.4, 5)}
     </SimulationResultsList></RockSimDocument>`;
-  const chosenGuideNote = 'Simulation 2 states a guide length of 0.9144 m (3 ft)';
+  const chosenGuideNote = 'Simulation 2 states a guide length of 914.4 mm (3 ft)';
   const notice = () => host.querySelector('[aria-label="Notices"]')?.textContent ?? '';
   const choose = async (label: string, rodM = 4.572) => {
     const select = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
@@ -357,7 +358,7 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
   expect(stored().launch.launchRodLengthM).toBeCloseTo(0.9144, 8);
   expect(notice()).not.toContain(chosenGuideNote);
   await choose('Opened guide', 0.9144);
-  const openedGuideNote = 'Simulation 1 states a guide length of 4.572 m (15 ft), but Rod length is 0.9144 m (3 ft)';
+  const openedGuideNote = 'Simulation 1 states a guide length of 4572 mm (15 ft), but Rod length is 914.4 mm (3 ft)';
   expect(notice()).toContain(openedGuideNote);
   const setRod = async (metres: number) => {
     const field = host.querySelector<HTMLInputElement>('[data-launch-field="launchRodLengthM"] input')!;
@@ -371,16 +372,24 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
     act(() => { flush(); });
   };
   await setRod(4.572);
-  expect(notice()).not.toContain('states a guide length of 4.572 m (15 ft), but');
+  expect(notice()).not.toContain('states a guide length of 4572 mm (15 ft), but');
   for (const button of [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Notices"] button[aria-label^="Dismiss"]')]) await act(async () => button.click());
   await setRod(6);
-  expect(notice()).toContain('Simulation 1 states a guide length of 4.572 m (15 ft), but Rod length is 6 m');
+  expect(notice()).toContain('Simulation 1 states a guide length of 4572 mm (15 ft), but Rod length is 6000 mm');
   await setRod(0.9144);
   expect(notice()).toContain(openedGuideNote);
   // Dismissed, it is back with the next switch to that configuration.
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Notices"] button[aria-label^="Dismiss"]')]
     .find(b => b.getAttribute('aria-label')!.includes('states a guide length'))!.click());
   expect(notice()).not.toContain(openedGuideNote);
+  const setRodUnit = (unit: string) => act(async () => {
+    const select = host.querySelector<HTMLSelectElement>('[data-launch-field="launchRodLengthM"] select')!;
+    select.value = unit;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await setRodUnit('in');
+  expect(notice()).not.toContain('Simulation 1 states a guide length');
+  await setRodUnit('mm');
   await choose('Short guide', 0.9144);
   await choose('Opened guide', 0.9144);
   expect(notice()).toContain(openedGuideNote);
@@ -388,7 +397,7 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Notices"] button[aria-label^="Dismiss"]')]
     .find(b => b.getAttribute('aria-label')!.includes('states a guide length'))!.click());
   await setRod(4.572);
-  expect(notice()).not.toContain('states a guide length of 4.572 m (15 ft), but');
+  expect(notice()).not.toContain('states a guide length of 4572 mm (15 ft), but');
   await setRod(0.9144);
   expect(notice()).toContain(openedGuideNote);
   // A configuration switch is not an edit of the design: it starts the history over, with a stated guide too.
@@ -746,6 +755,32 @@ it('the real file-open dialog applies all configurations, marks dirty, and undoe
   expect(stored().savedConfigs).toEqual(after.savedConfigs);
 }, 20000);
 
+it('A1009:1 preserves a later pick on another mount through motor-answer undo and redo', async () => {
+  await open('Two mounts', '', '', 0.016, '', `<bodytube><name>Other mount</name>
+    <length>0.3</length><radius>0.010</radius><thickness>0.001</thickness>
+    <motormount><ignitionevent>automatic</ignitionevent></motormount></bodytube>`);
+  const [answered, other] = motorMounts(stored().tree);
+  expect(other?.name).toBe('Other mount');
+  await act(async () => button('Apply').click());
+  await waitFor(() => !host.querySelector('[aria-label="Choose motors for this file"]'));
+  const picker = vi.spyOn(motorPicker, 'MotorPicker');
+  try {
+    await act(async () => button('Motors & Configuration').click());
+    const props = picker.mock.calls.map(([p]) => p).find(p => p.primaryControlId === `cfg-mount-${other!.id!}-motor`)!;
+    const pick = testMotor(false, 5);
+    await act(async () => props.onSelect(pick.label, pick.spec, pick.meta));
+    flush();
+    const laterPick = stored().mountMotors![other!.id!];
+    expect(laterPick?.label).toBe(pick.label);
+    for (const redo of [false, true]) {
+      await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: redo })));
+      flush();
+      expect(stored().mountMotors![other!.id!]).toEqual(laterPick);
+      expect(!!stored().mountMotors![answered!.id!]?.openNote).toBe(!redo);
+    }
+  } finally { picker.mockRestore(); }
+}, 30000);
+
 it('PREF-1 keeps one digest caution through confirm, Undo, Redo and re-Apply', async () => {
   const notice = () => host.querySelector('[aria-label="Notices"]')!.textContent!;
   const digestText = 'saved with in desktop OR';
@@ -931,7 +966,7 @@ it('expands a clean newer-format import after a prior import warning was collaps
   if (discard) await act(async () => discard.click());
   await waitFor(() => !!host.querySelector('[aria-label="Notices"]')?.textContent?.includes('Future format'));
   expect.soft(toggle().getAttribute('aria-expanded')).toBe('true');
-  expect(host.querySelector('[aria-label="Notices"]')!.textContent).toContain('Warning: this file uses format 1.11');
+  expect(host.querySelector('[aria-label="Notices"]')!.textContent).toContain('This file uses format 1.11');
 }, 20000);
 it('retires warning severity after the last other-maker caution is answered', async () => {
   // Complete launch conditions keep a separate retained-field caution out of this motor-only test.
