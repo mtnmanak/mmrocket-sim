@@ -149,7 +149,7 @@ describe('re-picking the motor backs it out again, as re-opening the file does (
     const xml = k62nFile();
     const stated = statedOf(xml);
     const spec = await bundledOnlyFetchSpec(current(), 0);
-    expect(spec.length).toBeCloseTo(0.37425, 9);
+    expect(spec.length).toBeCloseTo(0.3743, 9);
 
     const stale = importCdx1(xml, { catalogue: before148() });
     const mountId = mountIdOf(stale);

@@ -40,6 +40,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.293",
+    "date": "2026-12-30",
+    "title": "Motor data with the corrections from thrustcurve.org",
+    "summary": [
+      "The motor list has the corrections that thrustcurve.org made on 30 December: 17 motors show corrected figures, such as impulse, maximum thrust, propellant weight or length, and one is marked out of production.",
+      "Almost nothing flies differently, because the app flies the thrust curve files. Three motors change a little: AeroTech N1000W, KBA M3500R and SkyR J263G. Only the N1000W is still in production.",
+      "Two maximum thrusts in the app were wrong: the AeroTech F52C is 64.33 N, not 74.6, and the H13ST is 43.51 N, not 50.4. The thrust curves that the app flies for them did not have this error."
+    ],
+    "items": [
+      "TWO OF THE APP’S OWN CORRECTIONS WERE WRONG. Since v0.159 the app listed a maximum thrust of 74.6 N for the AeroTech F52C and 50.4 N for the H13ST. They came from AeroTech’s product pages and from certification letters that turned out to be undated drafts, with every thrust figure 16 % too high. Tripoli’s final letters, dated 14 September 2020, give 64.33 N and 43.51 N, and the app shows those again. thrustcurve.org took over the wrong figures from Mountain Man Rockets on 30 December; until it changes them back, the app replaces them. The thrust curves were never affected.",
+      "CORRECTED FIGURES. AeroTech H210R: total impulse 209.67 N·s (was 215.41), maximum thrust 264.92 N, propellant 110.8 g. AeroTech F62T: maximum thrust 76 N, burn time 0.8 s. Hypertek J295FX: 655 N·s (998.8), propellant 409 g. SkyR J263G: 844 N·s (1,248), length 607 mm (749). Contrail I747-HP: maximum thrust 4,644 N (464); H222-HP: propellant 83 g (22); K265-SP: burn time 6.26 s. Cesaroni 650J270-13A: maximum thrust 301.9 N. Loki K690-SF: propellant 950 g (1,400), loaded 1,800 g (2,400); smaller weight corrections for G80-LW, H144-LW, I405-LW, J175-LW, J525-LW and J820-LW. Quest C6: loaded 24.3 g. AeroTech K62N: length 374.3 mm. AeroTech J615ST-20A is marked out of production.",
+      "WHAT FLIES DIFFERENTLY. AeroTech N1000W and KBA M3500R fly a file without the 0.15 s and 0.11 s of ignition delay at the start; maximum thrust stays the same, and the impulse within 0.01 %. The SkyR J263G is 142 mm shorter, which moves its center of gravity. The AeroTech K62N is 0.05 mm longer than before, which makes no difference in practice. A motor that is already loaded in an open design keeps its old data: pick it again and press Launch.",
+      "THRUST CURVE FILES. thrustcurve.org removed 17 files that Mountain Man Rockets had asked it to delete, and a file with the same thrust curve as a good older one is new for the Cesaroni L1115; the app flies the same file for that motor as before. The catalogue still has 1,157 motors."
+    ]
+  },
+  {
     "version": "0.292",
     "date": "2026-12-30",
     "title": "The TSP D20 flies the maker’s curve again",

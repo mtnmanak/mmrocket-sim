@@ -17,12 +17,12 @@
   "motorsLoadableWithExit": 291,
   "aerotechMatched": 235,
   "lokiMatched": 58,
-  "aerotechMatchedInProduction": 233,
+  "aerotechMatchedInProduction": 232,
   "lokiMatchedInProduction": 57,
   "motorsWithTwoNozzleOptions": 9,
   "catalogueMotors": 1157,
   "catalogueAeroTech": 306,
-  "catalogueAeroTechInProduction": 270,
+  "catalogueAeroTechInProduction": 269,
   "reloadableDrawings": 324,
   "dmsDrawings": 51,
   "dmsRows": 49,
@@ -114,8 +114,8 @@
       ]
      },
      "54": {
-      "inProduction": 53,
-      "withNozzleRow": 52,
+      "inProduction": 52,
+      "withNozzleRow": 51,
       "withExitDiameter": 51,
       "missing": [
        "J550ST-14"

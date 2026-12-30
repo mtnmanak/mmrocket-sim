@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as mod from './motor-corrections.mjs';
 import { MOTOR_CORRECTIONS, applyMotorCorrections, correctMotorRow } from './motor-corrections.mjs';
+import { retired } from './motor-corrections.testSupport.mjs';
 
 const here = (name) => fileURLToPath(new URL(name, import.meta.url));
 const IMPL = readFileSync(here('./motor-corrections.mjs'), 'utf8');
@@ -68,7 +69,9 @@ function unseconded(c) {
       if (problem) problems.push(problem);
       else seconding.push(s);
     }
-    if (new Set(seconding.map((s) => documentOf(s.url))).size < 2) {
+    // `restores` undoes a figure that we asked thrustcurve.org to enter: one dated letter is enough.
+    const needed = c.restores ? 1 : 2;
+    if (new Set(seconding.map((s) => documentOf(s.url))).size < needed) {
       problems.push(`${field}: one document is not enough to correct a row: a second has to state ${figures.good} too`);
     }
     if (!seconding.some((s) => Number(s.states[field]) === figures.good)) {
@@ -148,8 +151,10 @@ describe('every correction is sourced, and none from thrustcurve.org', () => {
     expect(c.why.length).toBeGreaterThan(40);
     for (const s of c.sources) {
       expect(s.url).toMatch(/^https?:\/\//);
-      expect(s.url, 'thrustcurve.org is where the error is, so it cannot source its own correction')
-        .not.toMatch(/thrustcurve\.org/);
+      // Its scan of a dated Tripoli letter is the letter, not thrustcurve.org's own figure: only for `restores`.
+      const letterScan = c.restores && /^https:\/\/www\.thrustcurve\.org\/motors\/cert\/[0-9a-f]{24}\/[\w-]+\.pdf$/.test(s.url);
+      expect(letterScan || !/thrustcurve\.org/.test(s.url),
+        'thrustcurve.org is where the error is, so it cannot source its own correction').toBe(true);
       expect(s.by.length).toBeGreaterThan(10);
       expect(s.read).toMatch(/^\d{4}-\d\d-\d\d$/);
     }
@@ -162,7 +167,7 @@ describe('every correction is sourced, and none from thrustcurve.org', () => {
     });
 
   it('refuses a second document that only bounds the figure, or cannot tell it from the known-bad one', () => {
-    const k62n = MOTOR_CORRECTIONS.find((c) => c.designation === 'K62N');
+    const k62n = retired('K62N');
     // The verifier's case: the letter and the drawing, the NAR's list taken out.
     expect(unseconded({ ...k62n, sources: k62n.sources.filter((s) => !s.by.startsWith('NAR')) }))
       .toEqual(['length: one document is not enough to correct a row: a second has to state 374.25 too']);
@@ -195,7 +200,7 @@ describe('every correction is sourced, and none from thrustcurve.org', () => {
    * left the suite green, because every real entry passes them all.
    */
   describe('each clause of the two-document rule, pinned', () => {
-    const K62N = MOTOR_CORRECTIONS.find((c) => c.designation === 'K62N');
+    const K62N = retired('K62N');
     const [LETTER, NAR] = K62N.sources;
     const withSources = (...sources) => ({ ...K62N, sources });
 
@@ -281,17 +286,26 @@ describe('every correction is sourced, and none from thrustcurve.org', () => {
   });
 });
 
-describe('Tier 0 row 57 rulings, 2026-10-04', () => {
+describe('Tier 0 row 57 rulings, 2026-10-04, as amended 2026-12-30', () => {
+  // Row 57 set 74.6 and 50.4 N from undated drafts. The final letters are dated September 14, 2020.
   it.each([
-    ['F52C', { maxThrustN: { bad: 64.33, good: 74.6 } }],
-    ['H13ST', { maxThrustN: { bad: 43.51, good: 50.4 } }],
-  ])('%s corrects exactly the ruled fields', (designation, fields) => {
-    const c = MOTOR_CORRECTIONS.find((c) => c.designation === designation);
-    expect(c?.fields).toEqual(fields);
-    const row = shipped.motors.find((m) => m.motorId === c.motorId);
-    const before = { ...row, ...Object.fromEntries(Object.entries(fields).map(([f, v]) => [f, v.bad])) };
-    expect(correctMotorRow(before)).toEqual(row);
-    expect(applyMotorCorrections([before]).applied).toHaveLength(Object.keys(fields).length);
+    ['F52C', { totImpulseNs: 66.2, maxThrustN: 64.33, avgThrustN: 52.65 }],
+    ['H13ST', { totImpulseNs: 211.19, maxThrustN: 43.51, avgThrustN: 13.89 }],
+  ])('%s ships the figures of its final Tripoli letter', (designation, letter) => {
+    const row = shipped.motors.find((m) => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation);
+    expect(row).toMatchObject(letter);
+    expect(correctMotorRow(row)).toEqual(row);
+    // While thrustcurve.org still has the draft's figure, the entry puts the letter's back. Never the reverse.
+    const entry = MOTOR_CORRECTIONS.find((c) => c.designation === designation);
+    if (entry) {
+      expect(entry.fields).toEqual({ maxThrustN: { bad: expect.any(Number), good: letter.maxThrustN } });
+      expect(correctMotorRow({ ...row, maxThrustN: entry.fields.maxThrustN.bad })).toEqual(row);
+    }
+  });
+
+  it('allows `restores` only for the two figures that we got wrong upstream', () => {
+    expect(MOTOR_CORRECTIONS.filter((c) => c.restores).every((c) => ['F52C', 'H13ST'].includes(c.designation))).toBe(true);
+    for (const c of MOTOR_CORRECTIONS.filter((c) => c.restores)) expect(c.sources[0].by).toContain('dated September 14, 2020');
   });
 
   it('keeps J99N and B6W unchanged when their conditions are not met', () => {

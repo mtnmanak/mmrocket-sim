@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { MOTOR_CORRECTIONS } from '../../scripts/motor-corrections.mjs';
 import { MOTOR_DB, filterMotors } from './motorDb.js';
 import { bundledSimFiles, defaultDelay, fetchMotorSpec, pickSampleFile } from './thrustcurve.js';
 
@@ -22,25 +21,20 @@ function offered(motorId: string, roomM: number): boolean {
   }, MOTOR_DB).some((x) => x.motorId === motorId);
 }
 
-describe('a corrected length, as the app flies and filters it', () => {
-  const lengths = MOTOR_CORRECTIONS.filter((c) => c.fields['length'] !== undefined);
-
-  it('has corrections to test', () => {
-    expect(lengths.length).toBeGreaterThan(0);
-  });
-
-  it.each(lengths.map((c) => [`${c.manufacturer} ${c.designation}`, c] as const))('%s', async (_name, c) => {
-    const { good } = c.fields['length']!;
-    const row = byId.get(c.motorId)!;
+describe('a length that was wrong on thrustcurve.org, as the app flies and filters it', () => {
+  // Corrected in this app until thrustcurve.org fixed them on 30 December 2026.
+  it.each([['Contrail J234-BG', '5f4294d200023100000000f5', 922], ['AeroTech K62N', '63bb643e1d26f30004b4b077', 374.3]] as const)('%s', async (_name, id, mm) => {
+    const row = byId.get(id)!;
+    expect(row.length).toBe(mm);
     const spec = await fetchMotorSpec(row, defaultDelay(row) ?? 0);
-    expect(spec.length).toBeCloseTo(good / 1000, 9);
-    expect(spec.cgX).toBeCloseTo(good / 2000, 9);
-    expect(offered(c.motorId, good / 1000)).toBe(true);
-    expect(offered(c.motorId, (good - 1) / 1000)).toBe(false);
+    expect(spec.length).toBeCloseTo(mm / 1000, 9);
+    expect(spec.cgX).toBeCloseTo(mm / 2000, 9);
+    expect(offered(id, mm / 1000)).toBe(true);
+    expect(offered(id, (mm - 1) / 1000)).toBe(false);
   });
 });
 
-describe('the AeroTech K62N: 374.25 mm by its certification letter, 274 mm on thrustcurve.org', () => {
+describe('the AeroTech K62N: 374.25 mm by its certification letter, once 274 mm on thrustcurve.org', () => {
   const K62N = '63bb643e1d26f30004b4b077';
 
   it('flies the curve and masses it flew before: its one bundled file, the TMT certification data', async () => {
@@ -57,9 +51,9 @@ describe('the AeroTech K62N: 374.25 mm by its certification letter, 274 mm on th
     expect(spec.ejectionDelay).toBe(Infinity);
   });
 
-  it('is refused by a mount with room for the 274 mm thrustcurve.org gives it, and offered on 374.25', () => {
+  it('is refused by a mount with room for the 274 mm it was once listed with, and offered on 374.3', () => {
     expect(offered(K62N, 0.274)).toBe(false);
     expect(offered(K62N, 0.374)).toBe(false);
-    expect(offered(K62N, 0.37425)).toBe(true);
+    expect(offered(K62N, 0.3743)).toBe(true);
   });
 });

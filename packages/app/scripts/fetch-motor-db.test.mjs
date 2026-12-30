@@ -337,9 +337,10 @@ describe('main', () => {
  */
 describe('main, with the rows motor-corrections.mjs corrects', () => {
   const tmp = () => mkdtempSync(join(tmpdir(), 'motor-db-'));
-  const CONTRAIL = '5f4294d200023100000000f5';
-  /** The synthetic catalogue plus the Contrail row, as thrustcurve.org serves it but for `length`. */
-  const withContrail = (length) => [...catalogue(), ...correctedRows().map((r) => (r.motorId === CONTRAIL ? { ...r, length } : r))];
+  const [FIRST] = MOTOR_CORRECTIONS;
+  const [FIELD, { bad: BAD, good: GOOD }] = Object.entries(FIRST.fields)[0];
+  /** The synthetic catalogue plus the corrected rows, as thrustcurve.org serves them but for the first one's figure. */
+  const withFigure = (figure) => [...catalogue(), ...correctedRows().map((r) => (r.motorId === FIRST.motorId ? { ...r, [FIELD]: figure } : r))];
   async function run(motors) {
     const dir = tmp();
     const outPath = join(dir, 'motors.json');
@@ -348,7 +349,7 @@ describe('main, with the rows motor-corrections.mjs corrects', () => {
     try {
       const code = await main({ outPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet });
       const doc = existsSync(outPath) ? JSON.parse(readFileSync(outPath, 'utf8')) : null;
-      return { code, row: doc?.motors.find((m) => m.motorId === CONTRAIL) ?? null, doc, said: said.join('\n') };
+      return { code, row: doc?.motors.find((m) => m.motorId === FIRST.motorId) ?? null, doc, said: said.join('\n') };
     } finally {
       error.mockRestore();
       rmSync(dir, { recursive: true, force: true });
@@ -356,29 +357,29 @@ describe('main, with the rows motor-corrections.mjs corrects', () => {
   }
 
   it("writes the correction over thrustcurve.org's known-bad figure", async () => {
-    const { code, row } = await run(withContrail(9122));
+    const { code, row } = await run(withFigure(BAD));
     expect(code).toBe(0);
-    expect(row.length).toBe(922);
+    expect(row[FIELD]).toBe(GOOD);
   });
 
   it('refuses to write when the row holds a third figure, so neither ships unexamined', async () => {
-    const { code, doc } = await run(withContrail(914));
+    const { code, doc } = await run(withFigure(BAD + 1));
     expect(code).toBe(1);
     expect(doc).toBeNull();
   });
 
   it('writes a row thrustcurve.org has fixed as it is', async () => {
-    expect((await run(withContrail(922))).row.length).toBe(922);
+    expect((await run(withFigure(GOOD))).row[FIELD]).toBe(GOOD);
   });
 
   it('refuses to write when a motor it corrects is no longer catalogued, and names the entry to retire', async () => {
     // A withdrawal used to be logged and written, and the deploy gate then failed
     // the weekly refresh on motor-corrections.test.mjs, one step later and less
     // plainly. It is decided here, before the write, as a short page is.
-    const withdrawn = await run([...catalogue(), ...correctedRows().filter((r) => r.motorId !== CONTRAIL)]);
+    const withdrawn = await run([...catalogue(), ...correctedRows().filter((r) => r.motorId !== FIRST.motorId)]);
     expect(withdrawn.code).toBe(1);
     expect(withdrawn.doc).toBeNull();
-    expect(withdrawn.said).toMatch(/no longer in thrustcurve\.org's catalogue:\n {2}Contrail J234-BG \(5f4294d200023100000000f5\)/);
+    expect(withdrawn.said).toContain(`no longer in thrustcurve.org's catalogue:\n  ${FIRST.manufacturer} ${FIRST.designation} (${FIRST.motorId})`);
     expect(withdrawn.said).toMatch(/retire its entry from motor-corrections\.mjs/);
   });
 });

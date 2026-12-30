@@ -513,9 +513,8 @@ async function readSnapshotMotors(current: ManifestSnapshot, opts: { signal: Abo
   //
   // And CORRECTED the way the shipped catalogue is (board Tier 1 rows 6 and
   // 37): the refresh writes motor-corrections.mjs's sourced figures over rows
-  // thrustcurve.org still serves wrong (a 9,122 mm Contrail J234-BG, a Cesaroni
-  // 25E75-17A with 104 g of propellant in 52 g, a 274 mm AeroTech K62N whose
-  // case alone is 358 mm). The snapshot's rows are corrected already, and
+  // thrustcurve.org still serves wrong (until 30 December 2026 a 9,122 mm
+  // Contrail J234-BG, for example). The snapshot's rows are corrected already, and
   // correctMotorRow replaces only a known-bad figure, so a second pass is a
   // no-op there — and it keeps a snapshot published without them from reading
   // as a change on every check, or undoing a correction. Any other value the

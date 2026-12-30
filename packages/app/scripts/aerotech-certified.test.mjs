@@ -34,8 +34,8 @@ import { describe, expect, it } from 'vitest';
  *
  * A ROW THAT FAILS HERE IS A QUESTION, NOT AN ANSWER, because a letter can be
  * the one that is wrong: the F52C's and H13ST's are undated drafts from one test
- * day, and on total impulse AeroTech's own pages, the NAR's list and the
- * propellant all side with the rows. So a failing row goes in KNOWN, with the
+ * day, superseded by letters dated September 14, 2020 that the rows follow figure
+ * for figure (found 2026-12-30). So a failing row goes in KNOWN, with the
  * figures it holds, why, and every source that bears on it, for the letter or
  * against it, and waits for a ruling. A ruling for the letter makes it a sourced
  * entry in motor-corrections.mjs; one against it keeps it in KNOWN, saying so.
@@ -78,8 +78,7 @@ const FIGURES = [...CERTIFIED, ...MEASURED];
  * agree on length to 0.31 % (the F67C's 112 mm for the letter's 112.35), 39 on
  * loaded mass to 0.23 % (the H14ST's 230 g for 229.47), and 37 of the 38 whose
  * letter gives a propellant mass to 0.30 % (the G75M's 67 g for 66.8). The rest
- * are the J99N and the B6W's loaded mass, both in KNOWN, and the K62N's length,
- * which motor-corrections.mjs corrects.
+ * are the J99N and the B6W's loaded mass, both in KNOWN.
  */
 const TOLERANCE = 0.005;
 
@@ -156,16 +155,22 @@ const ABSENT = {
 const KNOWN = {
   '5f5e57811e865c0004c955d8': {
     designation: 'F52C',
-    holds: { totImpulseNs: 66.2, maxThrustN: 74.6, avgThrustN: 52.65, length: 111.4, totalWeightG: 81.4, propWeightG: 30 },
-    why: 'Eric ruled 2026-10-04: only peak corrected to 74.6 N from AeroTech; impulse and average retained. '
-      + 'Before correction every thrust figure was the letter\'s divided by 1.159 (76.73 N·s, 74.57 N, 61.04 N), the same factor as the H13ST '
+    holds: { totImpulseNs: 66.2, maxThrustN: 64.33, avgThrustN: 52.65, length: 111.4, totalWeightG: 81.4, propWeightG: 30 },
+    why: 'The row is Tripoli\'s FINAL letter, dated September 14, 2020 (ThrustCurve has it), figure for figure. The '
+      + 'letter compared here is an earlier draft. Its peak was wrongly shipped as 74.6 N from v0.159 to v0.292. Every thrust figure was the letter\'s divided by 1.159 (76.73 N·s, 74.57 N, 61.04 N), the same factor as the H13ST '
       + 'tested the same day, while its masses, length and burn time are the letter\'s, rounded. But the letter is an '
       + 'undated draft ("xxxxxxxx, 2020"), and on total impulse every other source sides with the row: AeroTech\'s own '
       + 'pages, the NAR\'s list, both bundled curves (66.31 N·s, peak 61.32 N), and the propellant. Over the mass the '
       + 'letter itself measured burning away (81.40 - 45.77 g), 76.73 N·s is 220 s of specific impulse, against 187 s '
-      + 'for the F67C, the same Classic propellant, by its 2022 letter; the row\'s 66.2 is 189 s. Only the peak has a '
-      + 'second source, AeroTech\'s 74.6 N, printed beside its 66.2 N·s and 52 N average. A ruling, not a transcription',
+      + 'for the F67C, the same Classic propellant, by its 2022 letter; the row\'s 66.2 is 189 s. AeroTech\'s page '
+      + 'prints the draft\'s 74.6 N peak beside the final 66.2 N·s and 52 N average, so it is no second source',
     sources: [
+      {
+        by: 'Tripoli Motor Testing Division, certification letter F52C-5,8,12, dated September 14, 2020, signed Alan C. Whitmore',
+        url: 'https://www.thrustcurve.org/motors/cert/6b22bb214a5c9f5ec110b810/F52C_cert_letter.pdf',
+        says: 'Total Impulse 66.20 N.s; Max Impulse 64.33 N; Average Impulse 52.65 N',
+        read: '2026-12-30',
+      },
       {
         by: 'AeroTech (RCS Rocket Motor Components), product pages "Enerjet by AeroTech F52-5C 2-Motor Pack - 65212" '
           + 'and "F52-8C 2-Motor Pack - 65214" (the second at product_7a611801-ae04-c2f5-40e3-dfbd90aaa20c)',
@@ -186,16 +191,22 @@ const KNOWN = {
   },
   '5f5e58171e865c0004c955f8': {
     designation: 'H13ST',
-    holds: { totImpulseNs: 211.19, maxThrustN: 50.4, avgThrustN: 13.89, length: 213.4, totalWeightG: 203.4, propWeightG: 116.4 },
-    why: 'Eric ruled 2026-10-04: only peak corrected to 50.4 N from AeroTech; impulse and average retained. '
-      + 'Before correction every thrust figure was the letter\'s divided by 1.159 (244.76 N·s, 50.42 N, 16.10 N), the same factor as the F52C '
+    holds: { totImpulseNs: 211.19, maxThrustN: 43.51, avgThrustN: 13.89, length: 213.4, totalWeightG: 203.4, propWeightG: 116.4 },
+    why: 'The row is Tripoli\'s FINAL letter, dated September 14, 2020 (ThrustCurve has it), figure for figure. The '
+      + 'letter compared here is an earlier draft. Its peak was wrongly shipped as 50.4 N from v0.159 to v0.292. Every thrust figure was the letter\'s divided by 1.159 (244.76 N·s, 50.42 N, 16.10 N), the same factor as the F52C '
       + 'tested the same day, while its masses, length and burn time are the letter\'s, rounded. But the letter is an '
       + 'undated draft ("xxxxxxxx, 2020"), and on total impulse every other source sides with the row: AeroTech\'s own '
       + 'page, both bundled curves (214.94 N·s, peak 44.53 N), and the propellant. Over the mass the letter itself '
       + 'measured burning away (203.38 - 70.11 g), 244.76 N·s is 187 s of specific impulse, against 160 s for the '
       + 'H14ST-P and 164 s for the G12ST-P, the same Super Thunder, by their 2023 and 2020 letters; the row\'s 211.19 is '
-      + '162 s. Only the peak has a second source, AeroTech\'s 50.4 N. A ruling, not a transcription',
+      + '162 s. AeroTech\'s page prints the draft\'s 50.4 N peak, so it is no second source',
     sources: [
+      {
+        by: 'Tripoli Motor Testing Division, certification letter H13ST-P, dated September 14, 2020, signed Alan C. Whitmore',
+        url: 'https://www.thrustcurve.org/motors/cert/6b22bb224a5c9f5ec110b816/H13ST_cert_letter.pdf',
+        says: 'Total Impulse 211.19 N.s; Max Impulse 43.51 N; Average Impulse 13.89 N',
+        read: '2026-12-30',
+      },
       {
         by: 'AeroTech (RCS Rocket Motor Components), product page "AeroTech H13ST-P 29mm x 147mm Single Use DMS '
           + '1-Motor Kit - 081300"',

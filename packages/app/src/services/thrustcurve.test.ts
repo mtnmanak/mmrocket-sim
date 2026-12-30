@@ -387,8 +387,8 @@ describe('pickSampleFile — choosing among thrustcurve.org sim files', () => {
    * the NAR's list and the propellant's specific impulse all side with the rows
    * (scripts/aerotech-certified.test.mjs, KNOWN). Taking the letters' figures put
    * "-13.6 % ... expect apogee to read low" on every F52C (-12.2 % on the H13ST),
-   * for a shortfall no other source shows. Until that is ruled the rows ship as
-   * listed, and their curves, which deliver what the rows say, load with no note.
+   * for a shortfall no other source shows. The final letters, dated September 14,
+   * 2020, agree with the rows, so they ship as listed, and their curves, which deliver what the rows say, load with no note.
    * On the shipped catalogue and bundle, as a user gets them.
    */
   describe('a certification letter the other sources contradict', () => {

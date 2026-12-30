@@ -26,6 +26,8 @@ export interface MotorCorrection {
   manufacturer: string;
   designation: string;
   fields: Readonly<Record<string, { bad: number; good: number }>>;
+  /** Only for a figure that we ourselves asked thrustcurve.org to enter by mistake: what is put back, and when to retire. */
+  restores?: string;
   why: string;
   sources: readonly MotorCorrectionSource[];
 }
