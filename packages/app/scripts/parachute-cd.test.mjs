@@ -36,6 +36,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mergeFruityChutes } from './merge-fruity-chutes.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const db = JSON.parse(readFileSync(join(here, '../src/data/presets.json'), 'utf8'));
@@ -45,6 +46,11 @@ const fruity = chutes.filter((p) => /fruity/i.test(String(p.manufacturer)));
 const byPartNo = (pn) => chutes.find((p) => String(p.partNo) === pn);
 
 describe('Fruity Chutes — the manufacturer\'s own data is canonical (ruled 2026-09-03)', () => {
+  it('S10b-b11 refuses an imperial label for a different canopy diameter', () => {
+    const data = structuredClone(models);
+    data.models.find(model => model.sku === 'CFC-12').diameterIn = 60;
+    expect(() => mergeFruityChutes(structuredClone(db), data)).toThrow(/CFC-12.*diameters disagree/);
+  });
   it('every published model is in the database, and nothing else claims to be one', () => {
     expect(models.models.length).toBe(68);
     expect(fruity.length).toBe(models.models.length);

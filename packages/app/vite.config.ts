@@ -61,17 +61,26 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
   });
   const wrongKind = (file, response) => !file.page
     && response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() === 'text/html';
+  const wrongShell = async (file, body) => {
+    if (file.url !== 'index.html') return false;
+    try {
+      const text = await body.text();
+      const module = ${SHELL_MODULE}.exec(text)?.[1];
+      return !module || new URL(module, file.address).href !== new URL(${JSON.stringify(shellModule)}, file.address).href
+        || (${SHELL_HEADERS}.exec(text)?.[1] ?? '') !== ${JSON.stringify(shellHeaders)};
+    } catch { return true; }
+  };
   const check = async () => {
     const present = await Promise.all(files.map(async file => {
       const response = await caches.match(file.key, { cacheName });
-      return !!response && !wrongKind(file, response);
+      return !!response && !wrongKind(file, response) && !await wrongShell(file, response);
     }));
     return present.every(Boolean);
   };
   const inspect = async cache => (await Promise.all(files.map(async file => {
     const response = await cache.match(file.key);
     if (!response) return file;
-    if (!wrongKind(file, response)) return null;
+    if (!wrongKind(file, response) && !await wrongShell(file, response)) return null;
     await cache.delete(file.key);
     return file;
   }))).filter(Boolean);
@@ -107,13 +116,7 @@ export function workerPrecacheCheck(manifest: ReturnType<typeof precacheManifest
       }
       if (stop.signal.aborted) return null;
       const body = new Blob(parts);
-      if (file.url === 'index.html') {
-        const text = await body.text();
-        const module = ${SHELL_MODULE}.exec(text)?.[1];
-        // A page of a newer build belongs to that build's worker.
-        if (!module || new URL(module, file.address).href !== new URL(${JSON.stringify(shellModule)}, file.address).href
-          || (${SHELL_HEADERS}.exec(text)?.[1] ?? '') !== ${JSON.stringify(shellHeaders)}) return null;
-      }
+      if (await wrongShell(file, body)) return null;
       // A fresh Response carries the bytes and headers without a redirected URL. These two describe the compressed transfer, not the bytes.
       const headers = new Headers(response.headers);
       headers.delete('Content-Encoding');

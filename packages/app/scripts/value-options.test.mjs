@@ -24,7 +24,38 @@ const load = {
   'build-nozzle-db': () => import('./build-nozzle-db.mjs'),
   'motor-diff-summary': () => import('./motor-diff-summary.mjs'),
   'matcher-sweep': () => import('./matcher-sweep.mjs'),
+  'apply-preset-corrections': () => import('./apply-preset-corrections.mjs'),
+  'merge-cw-tubes': () => import('./merge-cw-tubes.mjs'),
+  'canonicalize-manufacturers': () => import('./canonicalize-manufacturers.mjs'),
+  'dedupe-presets': () => import('./dedupe-presets.mjs'),
 };
+
+it.each(['apply-preset-corrections', 'merge-cw-tubes', 'canonicalize-manufacturers'])(
+  'S10b-g8 %s refuses a dry-run flag before accessing the catalogue', async name => {
+    const argv = ['node', fileURLToPath(new URL(`./${name}.mjs`, import.meta.url)), '--dry-run'];
+    vi.stubGlobal('process', { ...process, argv, exitCode: undefined });
+    await load[name]();
+    expect(process.exitCode).toBe(4);
+  });
+
+it('S10b-g8 dedupe refuses unknown arguments even with --write', async () => {
+  const argv = ['node', fileURLToPath(new URL('./dedupe-presets.mjs', import.meta.url)), '--write', '--dry-run'];
+  vi.stubGlobal('process', { ...process, argv, exitCode: undefined });
+  await load['dedupe-presets']();
+  expect(process.exitCode).toBe(4);
+});
+
+it('S10b-g8 guide generation refuses unknown arguments before reading the guide', async () => {
+  const argv = ['node', fileURLToPath(new URL('../../../scripts/build-user-guide.mjs', import.meta.url)), '--dry-run'];
+  vi.stubGlobal('process', { ...process, argv, exitCode: undefined });
+  await import('../../../scripts/build-user-guide.mjs');
+  expect(process.exitCode).toBe(4);
+});
+
+it('S10b-g8 nozzle generation refuses unknown arguments before resolving a source', async () => {
+  const { main } = await load['build-nozzle-db']();
+  expect(() => main({ argv: ['--dry-run'] })).toThrow("Unknown option '--dry-run'");
+});
 
 for (const [script, flags] of commands) {
   for (const flag of flags) {

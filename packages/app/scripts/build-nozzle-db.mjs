@@ -2,7 +2,7 @@
  * Regenerates src/data/nozzles.json — commercial motor NOZZLE geometry, keyed
  * to the bundled motor catalogue.
  *
- * Usage: node packages/app/scripts/build-nozzle-db.mjs [--source "<folder>"] [--loki "<folder>"] [--report]
+ * Usage: node packages/app/scripts/build-nozzle-db.mjs [--source "<folder>"] [--loki "<folder>"] [--report] [--allow-exit-changes]
  *
  * WHY THIS EXISTS (2026-09-08). v0.119 added RASAero's pressure-thrust term,
  * F(h) = F_curve(t) + A_exit x (101,325 - P(h)). A_exit is the stage's nozzle
@@ -70,9 +70,11 @@ import { referenceDir } from '../../../scripts/reference-docs.mjs';
 import { atomicWriteFileSync } from './atomic-write.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, posix } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
+import { prefixWithoutSplit } from '../src/services/designationText.ts';
 // The unit conversion, the store-page reader, the LIST OF MATERIAL row readers,
 // and the measured merge live in nozzle-db-helpers.mjs, where nozzle-db.test.mjs
 // pins them. What composes them into rows is below.
@@ -427,8 +429,8 @@ export function findMotor(aerotech, designation, diameterMm, caseFolder, preferS
       const dispD = displayDesignation(m.designation).toLowerCase();
       let rank = -1;
       if (rawD === want || dispD === want) rank = 0;
-      else if (rawD.startsWith(want) || dispD.startsWith(want)
-        || want.startsWith(dispD) || m.commonName.toLowerCase() === want) rank = 1;
+      else if (prefixWithoutSplit(want, rawD) || prefixWithoutSplit(want, dispD)
+        || prefixWithoutSplit(dispD, want) || m.commonName.toLowerCase() === want) rank = 1;
       if (rank < 0) continue;
       // A DMS drawing is of a SINGLE-USE motor, and the catalogue says which
       // motors those are (`type: 'SU'`). That matters where the catalogue
@@ -451,6 +453,7 @@ export function findMotor(aerotech, designation, diameterMm, caseFolder, preferS
     const top = scored[0];
     const tied = scored.filter((s) => s.rank === top.rank && s.typeMiss === top.typeMiss
       && s.caseMiss === top.caseMiss && s.rawMiss === top.rawMiss);
+    if (tied.some(({ m }) => m.commonName.toLowerCase() !== top.m.commonName.toLowerCase())) return null;
     return { entry: top.m, via: cand, caseAgrees: top.caseMiss === 0, ambiguous: tied.length > 1 };
   }
   return null;
@@ -728,7 +731,7 @@ export function verifySheetExits(source, entries = SHEET_DRAWN_EXITS) {
   for (const { motor, file, sha256 } of entries) {
     let bytes;
     try { bytes = readFileSync(join(source, ASSEMBLY_FOLDER.dms, file)); } catch {
-      throw new BuildRefused([`The sheet an exit was read from is missing: ${file} (${motor}). Restore it or review the entry in SHEET_DRAWN_EXITS.`]);
+      throw new BuildRefused([`The sheet an exit was read from is missing: ${file} (${motor}). RCS root: ${resolve(source)}. Check --source or RCS_SCHEMATICS, then restore the sheet or review SHEET_DRAWN_EXITS.`]);
     }
     if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
       throw new BuildRefused([`The sheet an exit was read from has changed: ${file} (${motor}). Read the exit again, then update the entry and its hash together.`]);
@@ -792,9 +795,12 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
       dashExitIn: Object.fromEntries(d.dashRows.map(([p, , v]) => [p.toUpperCase(), decimalMeasurement(v)])
         .filter(([, diameter]) => diameter !== undefined)),
     };
-    // Two of the drawings are byte-different downloads of the same sheet; keep
-    // the first and let the duplicate corroborate rather than overwrite.
-    if (!drawingByPart.has(partNo)) drawingByPart.set(partNo, rec);
+    const previous = drawingByPart.get(partNo);
+    if (!previous) drawingByPart.set(partNo, rec);
+    else if (['titleExitIn', 'titleThroatIn', 'dashThroatIn', 'dashExitIn', 'statesDashNumberRule']
+      .some(field => !isDeepStrictEqual(previous[field], rec[field]))) {
+      throw new BuildRefused([`${partNo}: ${previous.file} and ${rec.file} give different drawing geometry or dash rules. Review both drawings.`]);
+    }
   }
   const docs = { specByPart, drawingByPart };
 
@@ -1159,6 +1165,7 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
           contradictedNote ?? null,
           cutNote ?? null,
           drawnNote ?? null,
+          exitIn === undefined ? NO_EXIT_NOTES[part] : null,
         ].filter(Boolean);
         return notes.length ? { confidenceNote: notes.join(' ') } : {};
       })(),
@@ -1247,8 +1254,8 @@ export function aerotechDrawingRows(raw, aerotech, { sheetJoins = [], storePages
  * exit AREA, which is 43 % of the pressure-thrust term.
  *
  * A throat that differs while the exit agrees (G76: 0.156 in on one sheet,
- * 0.172 in on two) is recorded in `throatVariants` and nothing more — it does
- * not enter the thrust term at all.
+ * 0.172 in on two) is recorded in `throatVariants`. The selected throat sets
+ * the burnout fade for the nozzle terms. The exit area is the same.
  */
 const NEWER = /\bnew\b/i;
 const OLDER = /\b(original|older|old)\b/i;
@@ -1503,6 +1510,10 @@ export function oneRowPerMotor(rows, assemblies) {
         : ambiguityNote;
     }
     if (out.throatVariants) {
+      if (!out.alternatives && out.throatDiameterIn !== undefined) {
+        const note = `The drawings give throats of ${distinct.join(', ')} in for the same exit. The simulation uses ${out.throatDiameterIn} in to time the burnout fade.`;
+        out.confidenceNote = [out.confidenceNote, note].filter(Boolean).join(' ');
+      }
       const uncovered = new Set(distinct.filter(t => !publishedThroats.some(other => Math.abs(t - other) <= throatToleranceIn)));
       for (const row of group) {
         if (uncovered.has(row.throatDiameterIn)) dates.push(sheetDate(row), ...(drawingSourceDates.get(row)?.throat ?? []));
@@ -1969,7 +1980,7 @@ export function verifyLokiSources(source, sheets = LOKI_SHEETS, hashes = LOKI_SH
   for (const { file } of sheets) {
     let bytes;
     try { bytes = readFileSync(join(source, file)); } catch {
-      throw new BuildRefused([`Loki transcription source missing: ${file}. Restore or review the sheet before rebuilding.`]);
+      throw new BuildRefused([`Loki transcription source missing: ${file} in ${resolve(source)}. Check --loki or LOKI_DATA, then restore or review the sheet.`]);
     }
     if (!Object.hasOwn(hashes, file) || createHash('sha256').update(bytes).digest('hex') !== hashes[file]) {
       throw new BuildRefused([`Loki transcription source changed or unrecorded: ${file}. Review the sheet, transcription and hash together.`]);
@@ -2723,7 +2734,7 @@ export function buildNozzleDb({
     // "every 98 mm motor" claim went unchallenged. A motor's casing size is the
     // first thing anyone asks this list about, so it is in the heading.
     // Preserve the existing serialized headings until the snapshot can change.
-    uncovered: groupUncovered(m => m.caseInfo || singleUseLabel),
+    uncovered: uncoveredReport,
     measured,
     crossCheck: {
       note: 'Tripoli certification letters that print a measured throat and exit. All are 1997-2001 tests on 98 mm motors, predating AeroTech\'s 2003 "REDESIGNED FOR NET MOLDED EXIT/THROAT" revision, so the throats corroborate this database and the exits describe the older hardware. Comparison only — never an input.',
@@ -2909,13 +2920,26 @@ Motors with no nozzle row  ${uncoveredTotal} (${uncoveredBreakdown})`);
 
 // ------------------------------------------------------------- the command
 
-/** `--name <value>` from the command line, or undefined. */
-const flagIn = (argv, name) => {
-  const i = argv.indexOf(name);
-  return i >= 0 ? argv[i + 1] : undefined;
-};
+export function verifyPublishedExits(published, candidate, allowChanges = false) {
+  const byId = new Map(candidate.motors.filter(row => row.motorId).map(row => [row.motorId, row]));
+  const changes = [];
+  for (const row of published.motors) {
+    if (!row.motorId || row.exitDiameterIn === undefined) continue;
+    const next = byId.get(row.motorId);
+    const name = `${row.manufacturer} ${row.designation} (${row.motorId})`;
+    for (const field of ['exitDiameterIn', 'exitConfidence', 'alternatives']) {
+      if (!isDeepStrictEqual(row[field], next?.[field])) {
+        changes.push(`${name}: ${field} ${JSON.stringify(row[field]) ?? '(absent)'} -> ${JSON.stringify(next?.[field]) ?? '(absent)'}`);
+      }
+    }
+  }
+  if (!changes.length) return;
+  const lines = ['Published motor exits changed:', ...changes];
+  if (!allowChanges) throw new BuildRefused([...lines, 'Review the changes before using --allow-exit-changes.']);
+  for (const line of lines) console.warn(line);
+}
 
-function verifyPublishedAssemblyDrawings(raw, published) {
+function verifyPublishedAssemblyDrawings(raw, published, source) {
   const extracted = new Set(raw.assemblies.filter(asm => nozzleRow(asm).row)
     .map(({ docFamily, file }) => documentKey(docFamily, file)));
   const missing = new Set();
@@ -2941,7 +2965,7 @@ function verifyPublishedAssemblyDrawings(raw, published) {
   }
   if (missing.size) {
     throw new BuildRefused([...missing].sort().map(file =>
-      `${file}: a published source is missing or has no readable nozzle data. Restore a readable copy to the RCS document set before rebuilding.`));
+      `${file}: a published source is missing or has no readable nozzle data. Check ${resolve(source)} (--source or RCS_SCHEMATICS) and restore a readable copy before rebuilding.`));
   }
 }
 
@@ -2953,11 +2977,10 @@ function verifyPublishedAssemblyDrawings(raw, published) {
  */
 export function main({
   argv = process.argv.slice(2),
-  source = flagIn(argv, '--source') || process.env.RCS_SCHEMATICS
-    || referenceDir('RCS Schematics', { repoRoot: join(here, '..', '..', '..') }),
+  source,
   // Transcribed sheets must match their recorded source bytes before reuse.
-  lokiSource = flagIn(argv, '--loki') || process.env.LOKI_DATA,
-  report = argv.includes('--report'),
+  lokiSource,
+  report,
   lokiSheets = LOKI_SHEETS,
   lokiHashes = LOKI_SHEET_HASHES,
   sheetExits = SHEET_DRAWN_EXITS,
@@ -2975,8 +2998,20 @@ export function main({
     if (['--source', '--loki'].includes(flag)
       && (!argv[i + 1] || argv[i + 1].startsWith('--'))) throw new Error(`${flag} requires a value`);
   }
-  if (!source || !existsSync(source)) {
-    console.error(`No RCS document set at ${source}.`);
+  const { values } = parseArgs({ args: argv, options: {
+    source: { type: 'string' }, loki: { type: 'string' }, report: { type: 'boolean' },
+    'allow-exit-changes': { type: 'boolean' },
+  } });
+  for (const [key, value] of Object.entries(values)) {
+    if (typeof value === 'string' && !value.trim()) throw new Error(`--${key} requires a value`);
+  }
+  if (source === undefined) {
+    source = values.source || process.env.RCS_SCHEMATICS || referenceDir('RCS Schematics', { repoRoot: join(here, '..', '..', '..') });
+  }
+  if (lokiSource === undefined) lokiSource = values.loki || process.env.LOKI_DATA;
+  report ??= values.report ?? false;
+  if (!source || !statSync(source, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`No RCS document directory at ${source ? resolve(source) : 'RCS Schematics'}.`);
     console.error('It is LOCAL-ONLY (docs/ is gitignored). Pass --source "<folder>" or set RCS_SCHEMATICS.');
     return 1;
   }
@@ -2998,9 +3033,10 @@ export function main({
       const reason = err.message.replace(/[\r\n]+/g, ' ');
       throw new BuildRefused([`${publishedPath} cannot be read (${reason}): restore it from git and run again.`]);
     }
-    verifyPublishedAssemblyDrawings(raw, published);
+    verifyPublishedAssemblyDrawings(raw, published, source);
     const motorsDb = JSON.parse(readFileSync(motorsPath, 'utf8'));
     built = buildNozzleDb({ raw, motorsDb, lokiSheets, sheetExits });
+    verifyPublishedExits(published, built.db, values['allow-exit-changes']);
   } catch (err) {
     if (!(err instanceof BuildRefused)) throw err;
     for (const line of err.lines) console.error(line);

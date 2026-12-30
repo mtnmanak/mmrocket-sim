@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inToM, round6 } from './nozzle-db-helpers.mjs';
+import { projectNozzleRow } from '../src/services/nozzleProjection.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -51,6 +52,14 @@ vi.mock('node:child_process', recorded('child_process'));
 const builder = () => import('./build-nozzle-db.mjs');
 
 describe('drawing catalogue raw designation precedence', () => {
+  it('S10a-2 never splits a thrust number or chooses between tied common names', async () => {
+    const { findMotor } = await builder();
+    const g125 = { motorId: 'g125', designation: 'G125T', commonName: 'G125', diameter: 29 };
+    const g12 = { motorId: 'g12', designation: 'G12ST', commonName: 'G12', diameter: 29 };
+    expect.soft(findMotor([g125], 'G12', 29)).toBeNull();
+    expect.soft(findMotor([g125, g12], 'G12', 29)?.entry).toBe(g12);
+    expect(findMotor([g12, { ...g12, commonName: 'G12S', designation: 'G12W' }], 'G12', 29)).toBeNull();
+  });
   const raw = {
     motorId: 'plain', designation: 'I999W', commonName: 'I999', diameter: 54,
     caseInfo: 'RMS-54/852', type: 'reload', availability: 'OOP',
@@ -87,6 +96,22 @@ describe('drawing catalogue raw designation precedence', () => {
     expect(findMotor([raw, display], 'HP-I999W', 54, 'RMS-54/852'))
       .toMatchObject({ entry: { motorId: 'display' }, ambiguous: false });
   });
+});
+
+it('S10a-1 reports changed, downgraded, and missing published exits by motor ID', async () => {
+  const { verifyPublishedExits } = await builder();
+  const row = { motorId: 'id', manufacturer: 'AeroTech', designation: 'K1100', exitDiameterIn: 1.25,
+    exitConfidence: 'high', alternatives: [{ nozzlePartNo: 'alt', exitDiameterIn: 1.046 }] };
+  const published = { motors: [row] };
+  const changed = { motors: [{ ...row, exitDiameterIn: 1.1, exitConfidence: 'medium', alternatives: [] }] };
+  expect(() => verifyPublishedExits(published, published)).not.toThrow();
+  expect(() => verifyPublishedExits(published, changed)).toThrow(/\(id\).*exitDiameterIn.*1\.1[\s\S]*exitConfidence.*medium[\s\S]*alternatives.*\[\]/);
+  expect(() => verifyPublishedExits(published, { motors: [] })).toThrow(/exitDiameterIn.*\(absent\)/);
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(() => verifyPublishedExits(published, changed, true)).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('exitDiameterIn'));
+  } finally { warn.mockRestore(); }
 });
 
 describe('importing the builder', () => {
@@ -181,6 +206,32 @@ const build = async (over = {}) => (await builder()).buildNozzleDb({
 // ------------------------------------------------------------ the AeroTech rows
 
 describe('the AeroTech rows, one per drawing and then one per motor', () => {
+  it('S10a-g5 refuses duplicate nozzle drawings with different exits', async () => {
+    const raw = RAW();
+    raw.nozzleDrawings.push({ ...raw.nozzleDrawings[0], file: 'Nozzles/revision.pdf', titleExitIn: '.5' });
+    await expect(build({ raw })).rejects.toThrow(/01670.*rcs_01670_nozzle_dwg.pdf.*revision.pdf/);
+  });
+
+  it('S10a-b8 carries the known reason for a blank exit through the public projection', async () => {
+    const raw = RAW();
+    raw.assemblies = [assembly('54mm/J615ST-20A', [{ part: '01680', desc: 'NOZZLE AEROSPIKE' }], { docFamily: 'dms' })];
+    const motorsDb = { ...CATALOGUE(), motors: [{ motorId: 'j615', manufacturerAbbrev: 'AeroTech',
+      designation: 'J615ST', commonName: 'J615', diameter: 54, type: 'SU', availability: 'regular' }] };
+    const { db } = await build({ raw, motorsDb });
+    expect(projectNozzleRow(db.motors.find(row => row.motorId === 'j615'))).toMatchObject({
+      exitConfidence: 'none', confidenceNote: expect.stringMatching(/^Aerospike.*Deliberately blank\.$/),
+    });
+  });
+
+  it('S10a-b2 names both throats and the selected one when the exits agree', async () => {
+    const raw = RAW();
+    raw.assemblies[0].lomRows[1].desc = 'NOZZLE 54MM .172" DT DRILLED';
+    raw.assemblies[1].lomRows[1] = { part: '01670-3', desc: 'NOZZLE 54MM .156" DT DRILLED' };
+    const { db } = await build({ raw });
+    expect(db.motors.find(row => row.motorId === 'at-k1100')).toMatchObject({
+      throatVariants: [0.156, 0.172], confidenceNote: expect.stringMatching(/0\.156, 0\.172 in.*uses 0\.172 in/),
+    });
+  });
   it.each(['1.2.3', '0,25', '.2e-3', '1/2', '1 / 2'])('omits malformed title and dash diameters: %s', async token => {
     const raw = RAW();
     raw.nozzleDrawings.push({ ...drawing('01670-3'), titleExitIn: token, titleThroatIn: token });
@@ -1215,7 +1266,7 @@ describe('buildNozzleDb, the whole composition', () => {
       lokiRowsFromCaseTable: 1,
       catalogueLoki: 2,
     });
-    expect(db.uncovered).toEqual({ 'Loki 98 mm single-use (no reload case)': ['N5500LW'] });
+    expect(db.uncovered).toEqual({ 'Loki 98 mm reload (case unknown)': ['N5500LW'] });
     expect(db.coverage.byManufacturer.Loki.byCasingDiameterMm).toEqual({
       38: { inProduction: 1, withNozzleRow: 1, withExitDiameter: 1, missing: [] },
       98: { inProduction: 1, withNozzleRow: 0, withExitDiameter: 0, missing: ['N5500LW'] },
@@ -1844,18 +1895,21 @@ describe('main', () => {
     io.block = true;
   });
 
-  it('exits 1 without extracting or writing when the document set is missing', async () => {
+  it.each(['missing', 'file'])('S10a-b12 exits before extraction if the RCS source is a %s path', async kind => {
     const { main } = await builder();
     const outPath = join(dir, 'nozzles.json');
     const extract = vi.fn();
+    const source = join(dir, kind);
+    if (kind === 'file') writeFileSync(source, 'not a directory');
     io.calls.length = 0;
-    expect(main({ argv: [], source: join(dir, 'no-such-folder'), outPath, extract })).toBe(1);
+    expect(main({ argv: [], source, outPath, extract })).toBe(1);
     // The recorder does see the builder's own calls, so the empty record the
     // import test asserts is a measurement and not a mock that missed them.
-    expect(io.calls).toEqual([`fs.existsSync(${join(dir, 'no-such-folder')})`]);
+    expect(io.calls).toEqual([`fs.statSync(${source})`]);
     expect(extract).not.toHaveBeenCalled();
     expect(existsSync(outPath)).toBe(false);
-    expect(errors[0]).toBe(`No RCS document set at ${join(dir, 'no-such-folder')}.`);
+    expect(errors[0]).toBe(`No RCS document directory at ${source}.`);
+    expect(errors[1]).toMatch(/--source.*RCS_SCHEMATICS/);
   });
 
   it('publishes the same recorded date after changing a source document mtime', async () => {
@@ -2008,6 +2062,7 @@ describe('main', () => {
     expect(main({ argv: [], source: dir, lokiSource: dir, outPath, motorsPath,
       extract: () => RAW(), lokiSheets: [{ file, rows: [['H90', 16, 0.250]] }], lokiHashes, sheetExits: [] })).toBe(1);
     expect(errors.join('\n')).toMatch(/Loki transcription source.*(changed|missing|unrecorded)/);
+    if (change === 'missing') expect(errors[0]).toContain(`${dir}. Check --loki or LOKI_DATA`);
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(outPath, 'utf8')).toBe('previous bytes');
   });
@@ -2021,6 +2076,7 @@ describe('main', () => {
     const run = () => { errors.length = 0; return main({ argv: [], source: dir, lokiSource: dir, outPath, extract: () => RAW(), lokiSheets: [], sheetExits }); };
     expect(run()).toBe(1);
     expect(errors.join('\n')).toMatch(/is missing: 98mm\/M1000W-L.pdf \(M1000W-L\)/);
+    expect(errors[0]).toContain(`${dir}. Check --source or RCS_SCHEMATICS`);
     writeFileSync(join(folder, 'M1000W-L.pdf'), 'revision B');
     expect(run()).toBe(1);
     expect(errors.join('\n')).toMatch(/has changed: 98mm\/M1000W-L.pdf \(M1000W-L\). Read the exit again/);
@@ -2067,7 +2123,7 @@ describe('running the builder as a command', () => {
 
   it('runs main() when node is given the file', () => {
     const r = run(join(here, 'build-nozzle-db.mjs'));
-    expect(r.stderr).toContain(`No RCS document set at ${join(dir, 'no-such-folder')}.`);
+    expect(r.stderr).toContain(`No RCS document directory at ${join(dir, 'no-such-folder')}.`);
     expect(r.status).toBe(1);
   });
 
@@ -2080,6 +2136,8 @@ describe('running the builder as a command', () => {
     // treats a junction.
     const real = join(dir, 'real', 'packages', 'app', 'scripts');
     mkdirSync(real, { recursive: true });
+    mkdirSync(join(real, '../src/services'), { recursive: true });
+    copyFileSync(join(here, '../src/services/designationText.ts'), join(real, '../src/services/designationText.ts'));
     mkdirSync(join(dir, 'real', 'scripts'));
     copyFileSync(join(here, '../../../scripts/is-main.mjs'), join(dir, 'real', 'scripts', 'is-main.mjs'));
     copyFileSync(join(here, '../../../scripts/machine-profile.mjs'), join(dir, 'real', 'scripts', 'machine-profile.mjs'));
@@ -2090,7 +2148,7 @@ describe('running the builder as a command', () => {
     const link = join(dir, 'link');
     symlinkSync(real, link, 'junction'); // a junction on Windows; the type is ignored elsewhere
     const r = run(join(link, 'build-nozzle-db.mjs'));
-    expect(r.stderr).toContain(`No RCS document set at ${join(dir, 'no-such-folder')}.`);
+    expect(r.stderr).toContain(`No RCS document directory at ${join(dir, 'no-such-folder')}.`);
     expect(r.status).toBe(1);
   });
 });

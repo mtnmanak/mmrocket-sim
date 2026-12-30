@@ -630,6 +630,11 @@ it('rejects stale or unverified main commits immediately before each Cloudflare 
   }
 });
 
+it('S11-g4 disables Wrangler telemetry in the production Pages publish step', () => {
+  const publish = steps(DEPLOY, 'deploy').find(s => value(s, 'name') === 'Publish the Pages build');
+  expect(value(child(publish, 'env'), 'WRANGLER_SEND_METRICS')).toBe('"false"');
+});
+
 it('installs and executes only locked Wrangler for each Cloudflare write', () => {
   for (const [workflow, job, command] of productionWrites) {
     const list = untilWrite(workflow, job);

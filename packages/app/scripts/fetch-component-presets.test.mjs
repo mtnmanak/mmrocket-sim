@@ -201,6 +201,27 @@ describe('the converters', () => {
 });
 
 describe('parseOrc', () => {
+  it('S10b-g5 emits picker dimensions from diameter aliases and tube walls', () => {
+    const identity = '<Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber><Length>0.3</Length>';
+    const result = parseOrc(`<Components>
+      <BodyTube>${identity}<OuterDiameter>0.04</OuterDiameter><Thickness>0.002</Thickness></BodyTube>
+      <BodyTube>${identity}<OutsideDiameter>0.04</OutsideDiameter><InsideDiameter>0.04</InsideDiameter></BodyTube>
+      <Transition>${identity}<ForeOuterDiameter>0.02</ForeOuterDiameter><AftOuterDiameter>0.04</AftOuterDiameter></Transition>
+    </Components>`, 'alias.orc', new Map());
+    expect(result.skippedComponents).toBe(1);
+    expect(result.presets).toMatchObject([
+      { outsideDiameter: 0.04, insideDiameter: 0.036 }, { foreOutsideDiameter: 0.02, aftOutsideDiameter: 0.04 },
+    ]);
+  });
+
+  it('S10b-g3 warns on repeated counts and refuses negative or fractional counts', () => {
+    const part = number => `<Parachute><Manufacturer>Test</Manufacturer><PartNumber>P</PartNumber><Diameter>0.5</Diameter>${number}</Parachute>`;
+    const result = parseOrc(`<Components>${part('<LineCount>3</LineCount><LineCount>4</LineCount>')}
+      ${part('<Sides>-1</Sides>')}${part('<LineCount>2.5</LineCount>')}${part('<CD>-0.1</CD>')}</Components>`, 'counts.orc', new Map());
+    expect(result.skippedComponents).toBe(3);
+    expect(result.presets).toMatchObject([{ lineCount: 4 }]);
+    expect(result.warnings).toContain('counts.orc: Parachute "P": conflicting <LineCount> values 3 and 4; using the last');
+  });
   const ORC = `<?xml version="1.0"?>
 <OpenRocketComponent>
   <Materials>
@@ -500,6 +521,55 @@ describe('main', () => {
         expect(readFileSync(outPath)).toEqual(before);
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it.each(['{}', '[]'])('S10b-g6 refuses a prior catalogue shaped like %s', async before => {
+    const dir = mkdtempSync(join(tmpdir(), 'presets-shape-'));
+    const outPath = join(dir, 'presets.json');
+    try {
+      writeFileSync(outPath, before);
+      expect(await main({ outPath, desktopDir: '', fetchImpl: github() })).toBe(2);
+      expect(readFileSync(outPath, 'utf8')).toBe(before);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('S10b-b9 pools sorted files and warns only when a part borrows a disputed density', async () => {
+    const material = density => `<Materials><Material UnitsOfMeasure="kg/m3"><Name>Paper</Name><Type>BULK</Type><Density>${density}</Density></Material></Materials>`;
+    const doc = (id, density) => `<OpenRocketComponent>${density ? material(density) : ''}
+      <Components>${tube(id).replace('</BodyTube>', '<Material>Paper</Material></BodyTube>')}</Components></OpenRocketComponent>`;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { written } = await run({ fetchImpl: github({ files: { 'z.orc': doc('Z', 800), 'b.orc': doc('B'), 'a.orc': doc('A', 600) } }) });
+      expect(written.presets.find(p => p.partNo === 'B').material.density).toBe(600);
+      expect(log.mock.calls.flat().join('\n')).toMatch(/b\.orc.*B.*pooled.*Paper.*600.*800/);
+      expect(log.mock.calls.flat().join('\n')).not.toMatch(/[az]\.orc.*pooled/);
+    } finally { log.mockRestore(); }
+  });
+
+  it('S10b-b10 treats a failed download as source loss even with --allow-partial', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'presets-source-loss-'));
+    const outPath = join(dir, 'presets.json');
+    const files = { 'a.orc': orc('A'), 'b.orc': orc('A') };
+    const refresh = (missing, allowLoss = false) => main({ outPath, desktopDir: '', sleep: async () => {},
+      fetchImpl: github({ files, missing }), allowPartial: true, allowLoss });
+    try {
+      expect(await refresh([])).toBe(0);
+      const before = readFileSync(outPath, 'utf8');
+      expect(await refresh(['b.orc'])).toBe(2);
+      expect(readFileSync(outPath, 'utf8')).toBe(before);
+      expect(await refresh(['b.orc'], true)).toBe(0);
+      expect(JSON.parse(readFileSync(outPath, 'utf8')).sources.github.files).toEqual(['a.orc']);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('S10b-b10 leaves a refused file out of provenance and the material pool', async () => {
+    const material = '<Materials><Material UnitsOfMeasure="kg/m3"><Name>Paper</Name><Type>BULK</Type><Density>900</Density></Material></Materials>';
+    const bad = `<OpenRocketComponent>${material}<Components>${tube('BAD')}</Components><Components/></OpenRocketComponent>`;
+    const good = orc('BORROW').replace('</BodyTube>', '<Material>Paper</Material></BodyTube>');
+    const { code, written } = await run({ fetchImpl: github({ files: { 'a.orc': bad, 'b.orc': good } }), allowPartial: true });
+    expect(code).toBe(0);
+    expect(written.sources.github.files).toEqual(['b.orc']);
+    expect(written.presets[0].material).toEqual({ name: 'Paper', type: 'BULK' });
   });
 
   it('Dec21:S10b-3 refuses loss of the desktop feed when its rows were all duplicates', async () => {

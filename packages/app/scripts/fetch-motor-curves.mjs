@@ -185,6 +185,7 @@ export function addDigests(bundle, results) {
 }
 
 const usableFileId = id => typeof id === 'string' && id.trim() !== '';
+const distinctFileCount = files => new Set(files.map(file => file.simfileId).filter(usableFileId)).size;
 
 function indexSimFiles(files) {
   const byId = new Map();
@@ -293,7 +294,7 @@ export async function downloadRawFiles(ids, {
       // A file for a motor this batch did not ask for is not this batch's answer.
       const asked = new Set(batch);
       const listed = downloadResults(await res.json());
-      const results = listed.filter(f => asked.has(f.motorId) && typeof f.simfileId === 'string' && f.simfileId
+      const results = listed.filter(f => asked.has(f.motorId) && usableFileId(f.simfileId)
         && typeof f.data === 'string' && f.data);
       const owed = previous ? batch.filter((id) => hadCurves(previous, id)) : [];
       if (owed.length && !results.length) throw new Error('download.json returned no usable raw file for a batch whose motors had curves');
@@ -338,7 +339,7 @@ export async function fetchCurves(motors, {
   const failed = [];
   let indeterminate = false;
   const needsCurve = (m, own) => (previous && hadCurves(previous, m.motorId))
-    || m.dataFiles > new Set(own.map(f => f.simfileId)).size;
+    || m.dataFiles > distinctFileCount(own);
   const noUsableFile = m => previous && hadCurves(previous, m.motorId)
     ? 'download.json returned no usable file for a motor that had curves'
     : `download.json returned no usable file for a motor with ${m.dataFiles} advertised simulator files`;
@@ -351,9 +352,13 @@ export async function fetchCurves(motors, {
         rejected.add(id);
         problems.push(message);
       };
-      const usable = own.map(f => [f, checkedCompactFile(previous, f, onUnusable)]).filter(([, c]) => c);
-      const byId = indexSimFiles(usable.map(([, c]) => c));
-      if (!usable.length) {
+      const usable = own.map(f => checkedCompactFile(previous, f, onUnusable)).filter(Boolean);
+      const byId = indexSimFiles(usable);
+      // Legacy downloads without IDs are accepted only when the catalogue did
+      // not advertise a file count for this motor.
+      const unkeyed = m.dataFiles > 0 ? [] : usable.filter(file => !usableFileId(file.simfileId));
+      const files = [...byId.values(), ...unkeyed];
+      if (!files.length) {
         if (!problems.length) {
           if (needsCurve(m, downloaded)) problems.push(noUsableFile(m));
           else log(`  WARNING ${motorLabel(m)}: no usable curve; check simulator-file metadata and samples\n`);
@@ -383,11 +388,11 @@ export async function fetchCurves(motors, {
             + changedSamples.map(file => noteField(file.simfileId)).join(', '));
         }
       }
-      if (usable.length && m.dataFiles > new Set(downloaded.map(f => f.simfileId)).size) {
+      if (files.length && m.dataFiles > distinctFileCount(downloaded)) {
         log(`  WARNING ${motorLabel(m)}: download.json returned fewer simulator files than the ${m.dataFiles} listed\n`);
       }
       if (problems.length) failed.push(`${motorLabel(m)}: ${problems.join('; ')}`);
-      return usable;
+      return files.map(compact => [m.motorId, compact]);
     } catch (error) {
       indeterminate = true;
       failed.push(`${motorLabel(m)}: ${error.message}`);
@@ -481,10 +486,10 @@ export async function fetchCurves(motors, {
         failed.push(`${motorLabel(m)}: ${noUsableFile(m)}`);
       }
     }
-    for (const [f, compact] of usable) {
-      (curves[f.motorId] ??= []).push(compact);
+    for (const [motorId, compact] of usable) {
+      (curves[motorId] ??= []).push(compact);
       files++;
-      points += f.samples.length;
+      points += compact.samples.length;
     }
     log(`  ${Math.min(i + BATCH, motors.length)} / ${motors.length}\r`);
     if (stopRequests) break;

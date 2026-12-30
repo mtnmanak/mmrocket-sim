@@ -116,6 +116,30 @@ describe('main, on synthetic CSVs', () => {
   const bt205 = { kind: 'BodyTube', manufacturer: 'Estes', partNo: 'BT205', insideDiameter: 0.018034,
     outsideDiameter: 0.0186944, length: 0.4572 };
 
+  it('S10b-b1 skips couplers with bores at least as wide as their outside diameter', () => {
+    const w = world([], []);
+    try {
+      csv(w.dir, 'TubeCouplerDATA.CSV', ['Example,Equal,equal,0,2,2,4,Paper', 'Example,Wide,wide,0,3,2,4,Paper', 'Example,Good,good,0,1,2,4,Paper']);
+      expect(w.run()).toBe(0);
+      expect(w.presets().map(p => p.partNo)).toEqual(['Good']);
+      expect(w.report().badRows.filter(row => row.includes('inside diameter'))).toHaveLength(2);
+    } finally {
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['Body_tubeDATA.CSV', 'FinsDATA.CSV'])('S10b-g7 refuses a report over %s even on dry run', (file) => {
+    const w = world([], []);
+    try {
+      const jsonOut = join(w.dir, file);
+      writeFileSync(jsonOut, 'keep this source');
+      expect(main({ argv: [], csvDir: w.dir, presetsPath: join(w.dir, 'presets.json'), dryRun: true, jsonOut })).toBe(4);
+      expect(readFileSync(jsonOut, 'utf8')).toBe('keep this source');
+    } finally {
+      rmSync(w.dir, { recursive: true, force: true });
+    }
+  });
+
   it('Dec21:S10b-9 reports an invalid unit only for positive mass', () => {
     const w = world(['', 'Example,A,a,0,1,1.1,4,Paper,,grm,5', 'Example,B,b,0,1,1.1,5,Paper,,grm,0'], []);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

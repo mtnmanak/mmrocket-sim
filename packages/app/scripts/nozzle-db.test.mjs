@@ -6,8 +6,8 @@ import { findDbMotor, MOTOR_DB } from '../src/services/motorDb.ts';
 import { aerotechDrawingRows, buildNozzleDb, lokiMotorRows } from './build-nozzle-db.mjs';
 import measurementCases from './nozzle-measurement.test.json' with { type: 'json' };
 import {
-  ASSEMBLY_FOLDER, IN_PER_M as BUILD_IN_PER_M, basePartNo, equivalent, exitFromDescription, inToM,
-  medusaOpening, mergeMeasured, nozzleRow, readSpecPage, round6 as buildRound6, sourceDocuments,
+  IN_PER_M as BUILD_IN_PER_M, basePartNo, equivalent, exitFromDescription, inToM,
+  medusaOpening, mergeMeasured, nozzleRow, readSpecPage, round6 as buildRound6,
   throatFromDescription,
 } from './nozzle-db-helpers.mjs';
 
@@ -1375,30 +1375,6 @@ describe('build-nozzle-db\'s conversions and readers', () => {
     expect(page('Throat diameter: 0.13" Exit diameter: 0.25"')).toMatchObject({ throatIn: 0.13, exitIn: 0.25 });
   });
 
-  it('Dec21:S10a-g18 lists source paths under their document-family folders', () => {
-    const raw = {
-      assemblies: [{ file: 'RMS-38/H.pdf', docFamily: 'reloadable' }, { file: '29mm/D.pdf', docFamily: 'dms' },
-        // A reload kit's instruction sheet whose parts list the builder transcribes.
-        { file: '75mm Kits/L.pdf', docFamily: 'instructions' }],
-      specPages: [{ file: 'Nozzles/a.mhtml' }],
-      nozzleDrawings: [{ file: 'Nozzles/b.pdf' }],
-      certNozzles: [{ file: 'Cert Docs/c.pdf' }],
-    };
-    expect(sourceDocuments(raw, ['38mm Red.pdf'])).toEqual([
-      { root: 'rcs', file: 'Motor Assembly Drawings/RMS-38/H.pdf' },
-      { root: 'rcs', file: 'DMS Motor Designs/29mm/D.pdf' },
-      { root: 'rcs', file: 'Instructions/75mm Kits/L.pdf' },
-      { root: 'rcs', file: 'Nozzles/a.mhtml' },
-      { root: 'rcs', file: 'Nozzles/b.pdf' },
-      { root: 'rcs', file: 'Cert Docs/c.pdf' },
-      { root: 'loki', file: '38mm Red.pdf' },
-    ]);
-    // A third family must be given its folder, not joined to one it is not in.
-    expect(() => sourceDocuments({ ...raw, assemblies: [{ file: 'x.pdf', docFamily: 'hybrid' }] }))
-      .toThrow(/unknown docFamily "hybrid"/);
-    expect(Object.keys(ASSEMBLY_FOLDER).sort()).toEqual(['dms', 'instructions', 'reloadable']);
-  });
-
   /**
    * The LIST OF MATERIAL readers. Each form below is one the drawings print,
    * quoted in the reader's own comment, and three of them are bugs that
@@ -1436,6 +1412,8 @@ describe('build-nozzle-db\'s conversions and readers', () => {
     expect(medusaOpening('NOZZLE (54MM MEDUSA) 1 X .228C')).toEqual({ centerThroatIn: 0.228, outerCount: 0 });
     expect(medusaOpening('1C .359" + 3M .297" DT DRILLED')).toEqual({ centerThroatIn: 0.359, outerCount: 3, outerThroatIn: 0.297 });
     expect(medusaOpening('4M DRILLED .256"')).toEqual({ outerCount: 4, outerThroatIn: 0.256 });
+    expect(medusaOpening('4M DRILL TO .256"')).toEqual({ outerCount: 4, outerThroatIn: 0.256 });
+    expect(medusaOpening('2?4 M DRILL TO .266"')).toBeNull();
     // The one form that states no outer count: read as the moulded state,
     // centre only, and MARKED as assumed.
     expect(medusaOpening('MEDUSA NOZZLE CENTER DRILL TO .266"'))

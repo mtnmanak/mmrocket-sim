@@ -113,6 +113,18 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   expect([...entries.keys()].sort()).toEqual(manifest.map(({ url }) => key(url)).sort());
   expect(await ask()).toEqual({ ready: true, repairing: false });
 
+  const marker = /(name="mmr-headers-revision" content=")[^"]+/;
+  expect(shellHtml).toMatch(marker);
+  for (const stale of [shellHtml.replace(startup, 'assets/index-newer.js'), shellHtml.replace(marker, '$1newer'), '<html>Network filter</html>']) {
+    entries.set(key('index.html'), new Response(stale, { headers: { 'Content-Type': 'text/html' } }));
+    expect(await ask()).toEqual({ ready: false, repairing: false });
+    fetch.mockClear();
+    expect(await repair()).toEqual({ ready: true, repairing: false });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(`${scope}index.html`, { cache: 'reload', signal: expect.any(AbortSignal) });
+    expect(remove).toHaveBeenCalledExactlyOnceWith(key('index.html'));
+    remove.mockClear();
+  }
+
   for (const file of ['manifest.webmanifest', 'og-card.jpg']) {
     entries.delete(key(file));
     expect(await ask(), file).toEqual({ ready: false, repairing: false });
@@ -160,8 +172,6 @@ async function checkEmittedWorker(dist: string, source: string, shellHtml: strin
   expect(await repair()).toEqual({ ready: false, repairing: false });
   expect(entries.has(key('index.html'))).toBe(false);
   // The same module with other served headers is a newer build's page too.
-  const marker = /(name="mmr-headers-revision" content=")[^"]+/;
-  expect(shellHtml).toMatch(marker);
   fetch.mockImplementation(async request => request === `${scope}index.html`
     ? new Response(shellHtml.replace(marker, '$1newer')) : asset());
   expect(await repair()).toEqual({ ready: false, repairing: false });

@@ -74,6 +74,7 @@ describe('AeroTech published delay source watch (offline)', () => {
       expect(getBytes).toHaveBeenCalledWith(urls[1]);
       expect(output).toContain('TRA/Test/F41W.pdf: source bytes unchanged');
       expect(output).toContain('!!   NAR/Test/G35W.pdf: could not read');
+      expect(output).toContain('0 of 2 completed watched values');
       expect(status).toBe(2);
     } finally { log.mockRestore(); }
   });

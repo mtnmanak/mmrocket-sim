@@ -111,7 +111,7 @@ import { childElements, convertLength, convertMass, elementBlocks, numericToken,
 import { CORRECTIONS, UPSTREAM_WATCH } from '../packages/app/scripts/apply-preset-corrections.mjs';
 import { MOTOR_CORRECTIONS } from '../packages/app/scripts/motor-corrections.mjs';
 import { catalogueIdsMatch } from '../packages/app/scripts/fetch-motor-db.mjs';
-import { nozzleCasingDiffers } from '../packages/app/scripts/catalogue-publish.mjs';
+import { nozzleCaseDiffers, nozzleCasingDiffers } from '../packages/app/scripts/catalogue-publish.mjs';
 import { noteField } from '../packages/app/src/services/noteField.ts';
 import { manufacturerAbbreviations } from '../packages/app/scripts/thrustcurve-api-shapes.mjs';
 import { RETRYABLE_STATUSES, ThrustcurveChallengeError, ThrustcurveUnavailableError, thrustcurveFetch } from '../packages/app/scripts/thrustcurve-client.mjs';
@@ -249,8 +249,8 @@ export async function checkCorrections(getOrc = orc, corrections = CORRECTIONS) 
     // A material-density correction watches a <Material> block, not a part row.
     if (c.upstreamMaterial) {
       const um = c.upstreamMaterial;
-      checked++;
       const cur = materialIn(await getOrc(um.file), um.name);
+      checked++;
       if (cur === null) { flag(`${um.file}: material "${um.name}" is GONE from upstream. Our correction keys off it — re-check before the next regeneration.`); notes.push(`material gone: ${um.file} ${um.name}`); continue; }
       const watched = [['density', cur.density, um.bad]];
       if (um.units !== undefined) {
@@ -611,6 +611,9 @@ export async function checkMotorCorrections(getJson = json) {
     const body = await getJson(`${TC_API}/search.json?${qs}`);
     if (!body || !Array.isArray(body.results) || !body.results.every(m => m && typeof m === 'object'
       && typeof m.motorId === 'string' && m.motorId.length > 0)) throw new Error('motor search: invalid response shape');
+    if (body.matches !== body.results.length) {
+      throw new Error(`motor search: ${c.manufacturer} ${c.designation} returned ${body.results.length} of ${body.matches} matches`);
+    }
     const live = body.results.find(m => m.motorId === c.motorId);
     for (const v of motorCorrectionVerdicts(c, live)) {
       checked++;
@@ -665,8 +668,9 @@ function checkNozzles(readData = readFileSync) {
   const renamed = joined.filter((r) => byId.has(r.motorId)
     && byId.get(r.motorId).designation !== r.catalogDesignation);
   const resized = joined.filter(r => nozzleCasingDiffers(byId.get(r.motorId), r));
-  if (!gone.length && !renamed.length && !resized.length) {
-    say(`  ok   all ${joined.length} joined rows still name a motor this catalogue has, with the same name and diameter`);
+  const recased = joined.filter(r => nozzleCaseDiffers(byId.get(r.motorId), r));
+  if (!gone.length && !renamed.length && !resized.length && !recased.length) {
+    say(`  ok   all ${joined.length} joined rows agree with the catalogue on motor identity and casing evidence`);
   } else {
     for (const r of gone) flag(`nozzles.json ${r.designation}: motorId ${r.motorId} is GONE from the catalogue.`);
     for (const r of renamed) {
@@ -677,7 +681,11 @@ function checkNozzles(readData = readFileSync) {
       const motor = byId.get(r.motorId);
       flag(`nozzles.json ${noteField(String(r.designation))}: catalogue lists ${motor.diameter} mm, nozzle casing lists ${r.casingDiameterMm} mm.`);
     }
-    notes.push(`${new Set([...gone, ...renamed, ...resized]).size} nozzle row(s) drifted against the catalogue — regenerate `
+    for (const r of recased) {
+      const motor = byId.get(r.motorId);
+      flag(`nozzles.json ${noteField(String(r.designation))}: catalogue lists case ${noteField(motor.caseInfo || '(unknown)')}, nozzle case table used ${noteField(r.caseFamily || '(unknown)')}.`);
+    }
+    notes.push(`${new Set([...gone, ...renamed, ...resized, ...recased]).size} nozzle row(s) drifted against the catalogue — regenerate `
       + 'with `node packages/app/scripts/build-nozzle-db.mjs` on the machine holding docs/RCS Schematics');
   }
 
@@ -756,7 +764,6 @@ export async function checkNozzleSource(getJson = json, readData = readFileSync)
     if (body.matches !== body.results.length) throw new Error(`nozzle search: ${maker} returned ${body.results.length} of ${body.matches} matches`);
     const rows = new Map(ours.filter(r => r.manufacturer === maker).map(r => [r.motorId, r]));
     for (const [what, theirKey, ourKey] of [['exit', 'nozzleExitDiameter', 'exitDiameterM'], ['throat', 'nozzleThroatDiameter', 'throatDiameterM']]) {
-      checked++;
       let same = 0, different = 0;
       const other = [];
       const oneSide = { 'only thrustcurve.org': [], 'only this app': [] };
@@ -781,6 +788,7 @@ export async function checkNozzleSource(getJson = json, readData = readFileSync)
       for (const [id, row] of rows) if (row[ourKey] !== undefined && !listed.has(id)) oneSide['only this app'].push(noteField(String(row.designation)));
       const compared = same + different + other.length, expected = [...rows.values()].filter(row => row[ourKey] !== undefined).length;
       if (!compared || compared < expected / 2) throw new Error(`only ${compared} of ${expected} ${maker} nozzle ${what}s could be compared: thrustcurve.org may have renamed the field or its motor ids`);
+      checked++;
       if (other.length) say(`  note ${maker}: thrustcurve.org gives the ${what} of the motor's other published nozzle: ${other.join(', ')}`);
       if (different) notes.push(`${different} ${maker} nozzle ${what}(s) differ from thrustcurve.org — check the maker's drawing, then correct the side that is wrong`);
       else if (same) say(`  ok   ${maker}: all ${same} nozzle ${what}s that both publish are the same`);
@@ -910,7 +918,6 @@ export async function checkAerotechDelays(getText = text, getBytes = pdfBytes,
     // A removed link was already reported; do not keep downloading its stale URL.
     const url = hostMoves.get(doc.url) ?? doc.url;
     if (!current.has(url)) continue;
-    checked++;
     let bytes;
     try {
       bytes = Buffer.from(await getBytes(url));
@@ -920,6 +927,7 @@ export async function checkAerotechDelays(getText = text, getBytes = pdfBytes,
       unreadable.push(`${doc.document} (${err.message})`);
       continue;
     }
+    checked++;
     if (createHash('sha256').update(bytes).digest('hex') === doc.sha256) say(`  ok   ${doc.document}: source bytes unchanged`);
     else {
       flag(`${doc.document}: source bytes changed at ${url} — re-render/re-read and cross-check before regenerating delays`);
@@ -993,6 +1001,7 @@ const OPEN_METEO_POINT = { latitude: '40.879', longitude: '-119.061', elevation:
 
 /** What the parser would refuse in one forecast or archive answer; [] when it would read it. */
 export function openMeteoHourlyProblems(body, elevationM) {
+  if (Array.isArray(body) && body.length !== 1) return [`expected 1 site, received ${body.length}`];
   const item = Array.isArray(body) ? body[0] : body;
   if (!item || typeof item !== 'object' || !item.hourly_units || !item.hourly) return ['no hourly / hourly_units'];
   const out = [];
@@ -1035,11 +1044,12 @@ export async function checkOpenMeteoShape(getJson = json, today = new Date()) {
       (b) => (Array.isArray(b?.elevation) && Number.isFinite(b.elevation[0]) ? [] : ['no elevation[0]'])],
     ['place search', 'https://geocoding-api.open-meteo.com/v1/search?name=Gerlach&count=10&language=en&format=json',
       (b) => (Array.isArray(b?.results) && b.results.some((r) => Number.isFinite(r?.latitude)
-        && Number.isFinite(r?.longitude) && typeof r?.name === 'string') ? [] : ['no result with latitude, longitude and name'])],
+        && Math.abs(r.latitude) <= 90 && Number.isFinite(r?.longitude) && Math.abs(r.longitude) <= 180
+        && typeof r?.name === 'string' && r.name.trim()) ? [] : ['no result with valid latitude, longitude and name'])],
   ];
   for (const [what, url, problems] of answers) {
-    checked++;
     const found = problems(await getJson(url));
+    checked++;
     if (found.length === 0) say(`  ok   ${what}: the parser would read it`);
     else {
       flag(`${what}: ${found.join('; ')} — the weather dialog would refuse this answer (${url})`);

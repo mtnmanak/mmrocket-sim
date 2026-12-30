@@ -733,6 +733,18 @@ describe('a nozzle-database rebuild the guide has not caught up with', () => {
     expect(() => compileGuide({ dataDir: altered })).toThrow(/K1100T.*56 %/);
   });
 
+  it('S5b-b6 checks a second nozzle claim on the same line or a later one', () => {
+    const source = readFileSync(SRC, 'utf8');
+    const claim = /K1100T's two options differ by \d+ % in area/;
+    for (const separator of ['. ', '\n\n']) {
+      const markdown = source.replace(claim, `$&${separator}K1100T's two options differ by 1 % in area`);
+      expect(() => compileGuide({ markdown })).toThrow(/K1100T.*1 % in area/);
+    }
+    const markdown = source.replace(claim, "$&\n\nK1100T's two options differ by 1 % in area.\n\nK1100T's two options differ by 2 % in area.");
+    const [, one, two] = markdown.split('\n').flatMap((line, i) => claim.test(line) ? [i + 1] : []);
+    expect(() => compileGuide({ markdown })).toThrow(new RegExp(`1 % in area[^\n]*\n  at packages/app/user-guide.md:${one}\n.*2 % in area[^\n]*\n  at packages/app/user-guide.md:${two}`));
+  });
+
   it("refuses to compile when Loki's 76 mm bands or their machined-out exit move", () => {
     const loki76 = (db) => db.motors.filter((m) => m.manufacturer === 'Loki' && m.casingDiameterMm === 76);
     // A rebuild that reads the 76/3600 band as 1.550 in: the guide's 1.500 and its 78 % go stale together.

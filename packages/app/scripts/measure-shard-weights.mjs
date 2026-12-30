@@ -20,6 +20,7 @@ const APP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = fileURLToPath(new URL('./shard-weights.mjs', import.meta.url));
 const USAGE = 'usage: node packages/app/scripts/measure-shard-weights.mjs <runId> [<runId> ...] [--min 10] [--dry-run]';
 const FILE_LINE = /Z\s+[\u2713\u276f\u00d7\u2193]\s+(app|jsxml)\s+(\S+\.(?:ts|tsx|mjs|mts|js))\s+\(.*?\)\s+(\d+)ms/;
+const SHARD_NAME = /^(?:gate \/ )?test \/ app (\d+)\/(\d+)$/;
 
 function gh(args, context) {
   try {
@@ -65,8 +66,18 @@ export function main(args = process.argv.slice(2)) {
   const totals = new Map();
   for (const run of runs) {
     const jobs = JSON.parse(gh(['run', 'view', run, '--json', 'jobs'], `run ${run}`))
-      .jobs.filter(job => /^(?:gate \/ )?test \/ app \d+\/\d+$/.test(job.name));
+      .jobs.filter(job => SHARD_NAME.test(job.name));
     if (!jobs.length) throw new Error(`run ${run} has no app shard jobs`);
+    const shards = new Set();
+    for (const job of jobs) {
+      const [, indexText, totalText] = SHARD_NAME.exec(job.name);
+      const index = Number(indexText);
+      if (Number(totalText) !== jobs.length || index < 1 || index > jobs.length || shards.has(index)
+        || job.conclusion !== 'success') {
+        throw new Error(`run ${run} needs a complete set of successful app shard jobs; found ${job.name} (${job.conclusion}) among ${jobs.length} jobs`);
+      }
+      shards.add(index);
+    }
     let files = 0;
     for (const job of jobs) {
       const log = gh(['api', '--allow-escape-sequences', `repos/{owner}/{repo}/actions/jobs/${job.databaseId}/logs`],

@@ -322,14 +322,24 @@ function* xmlEvents(text) {
   const body = pieces.join('');
   const TAG = /<(\/?)([A-Za-z_][\w.:-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g;
   const ATTR = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let position = 0;
+  const names = [];
   for (const m of body.matchAll(TAG)) {
+    if (body.slice(position, m.index).includes('<')) throw new Error('RSE: malformed XML tag');
+    position = m.index + m[0].length;
     const [, closing, name, attrText, selfClosing] = m;
-    if (closing) { yield { close: name }; continue; }
+    if (closing) {
+      if (attrText || selfClosing || names.pop() !== name) throw new Error('RSE: mismatched XML close');
+      yield { close: name };
+      continue;
+    }
+    if (!selfClosing) names.push(name);
     const attrs = new Map();
     for (const a of attrText.matchAll(ATTR)) attrs.set(a[1], unescapeXml(a[2] ?? a[3]));
     yield { open: name, attrs };
     if (selfClosing) yield { close: name };
   }
+  if (body.slice(position).includes('<') || names.length) throw new Error('RSE: unclosed XML tag');
 }
 
 function* rseMotorHeaders(text) {
@@ -368,7 +378,7 @@ function singleMotorHeader(text) {
 
 /** A download's samples can be associated with a raw file only when it has one motor header. */
 export function hasSingleMotorHeader(text) {
-  return singleMotorHeader(text) !== null;
+  try { return singleMotorHeader(text) !== null; } catch { return false; }
 }
 
 /** A single engine's header masses in grams, shared by downloads and the bundle builder. */
