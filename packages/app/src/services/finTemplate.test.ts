@@ -418,3 +418,13 @@ describe('finTemplateSvg — white or transparent page', () => {
     expect(() => finTemplatePixelSize('<g/>')).toThrow('Not a fin template.');
   });
 });
+
+it.each([0.055, 0.0549997])('S7c-9 emits no zero-length edges for tab length %s m, including closure', tabLength => {
+  const fin: ComponentNode = { type: 'trapezoidfinset', rootChord: 0.055, tipChord: 0.025, height: 0.035,
+    sweep: 0.015, tabLength, tabHeight: 0.012 };
+  const svg = finTemplateSvg(fin, 'Rocket');
+  const path = svg.match(/<path d="([^"]+)"/)![1]!;
+  const vertices = [...path.matchAll(/[ML] (\S+ \S+)/g)].map(match => match[1]);
+  expect(vertices).toHaveLength(6);
+  expect(new Set(vertices).size).toBe(vertices.length);
+});

@@ -33,6 +33,7 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
     const receiveFallback = captureExportDownloadFallback();
     setBusy(true);
     const publish = beginExport({ status: 'Preparing fin alignment jig…' });
+    let rasterizing = false;
     try {
       const svg = finAlignmentJigSvg(tube, fin, clearance, rocketDisplayName(tree.name), prefs.units,
         format === 'svg-transparent' ? 'transparent' : 'white');
@@ -40,17 +41,19 @@ export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tub
       let blob = new Blob([svg], { type: 'image/svg+xml' });
       if (raster) {
         const { width, height } = finTemplatePixelSize(svg);
+        rasterizing = true;
         assertRasterizable(width, height);
         const image = await svgToImage(svg, width, format, height);
         const bytes = withDpi(new Uint8Array(await image.arrayBuffer()), format, FIN_TEMPLATE_DPI);
         blob = new Blob([bytes as BlobPart], { type: `image/${format}` });
+        rasterizing = false;
       }
       const stem = `${safeName(fin.name ?? 'fins', 'fins')}-alignment-jig${format === 'svg-transparent' ? '-transparent' : ''}${raster ? `-${FIN_TEMPLATE_DPI}dpi` : ''}`;
       await downloadBlob(blob, `${stem}.${raster ? format === 'png' ? 'png' : 'jpg' : 'svg'}`, 'Fin alignment jig', receiveFallback);
       publish({ status: 'Fin alignment jig prepared.' });
     } catch (e) {
       publish({ error: `Could not export the fin alignment jig: ${noteText(e instanceof Error ? e.message : String(e))}`
-        + (format === 'png' || format === 'jpeg' ? ' — try an SVG option.' : '') });
+        + (rasterizing ? ' — try an SVG option.' : '') });
     } finally { setBusy(false); }
   };
 

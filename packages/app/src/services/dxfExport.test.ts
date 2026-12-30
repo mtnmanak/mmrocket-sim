@@ -446,12 +446,12 @@ describe('fin cut profiles', () => {
     noDegenerateEdges(verts);
   });
 
-  it('a full-root tab closes without a zero-length wrap segment', () => {
+  it.each([0.1, 0.09999998])('a nearly full-root tab (%s m) closes without a zero-length wrap segment', tabLength => {
     // tabLength === rootChord: the raw merge duplicated the trailing corner
     // AND closed back onto the leading one, so the degenerate edge straddled
     // the wrap where a naive consecutive-pairs check would never look.
     const verts = finVerts(node('trapezoidfinset', {
-      ...FIN, tabHeight: 0.012, tabLength: 0.1, tabOffsetMethod: 'top', tabOffset: 0,
+      ...FIN, tabHeight: 0.012, tabLength, tabOffsetMethod: 'top', tabOffset: 0,
     }));
     expect(verts).toEqual([[0, 0], [30, 50], [80, 50], [100, 0], [100, -12], [0, -12]]);
     noDegenerateEdges(verts);
@@ -661,7 +661,7 @@ describe('disc cut profiles', () => {
     // it. ringSolid() degrades the printed twin to a solid rod for the same
     // input, so the solid-disc reading is also the one that agrees with STL.
     for (const t of ['tubecoupler', 'engineblock']) {
-      for (const thickness of [0.05, 0.0245, 0]) {
+      for (const thickness of [0.05, 0.0245]) {
         const ents = entities(parse(dxf(node(t, { thickness, length: 0.05 }), RING_CTX)));
         const circles = ents.filter((e) => e.type === 'CIRCLE');
         expect(circles.length, `${t} @ ${thickness}`).toBe(1);
@@ -735,4 +735,9 @@ describe('DXF_CUTTABLE', () => {
 
 it('retains the default engine-block wall of 0.95 mm in its DXF label', () => {
   expect(componentDxf(node('engineblock'), {}, 'Default wall')!.text).toContain('wall 0.95 mm');
+});
+
+it.each(['tubecoupler', 'engineblock'])('Dec26 S7c-b4 refuses zero wall on a %s', type => {
+  expect(() => componentDxf(node(type, { thickness: 0, length: 0.05 }), RING_CTX, 'Rocket'))
+    .toThrow(/wall thickness/i);
 });

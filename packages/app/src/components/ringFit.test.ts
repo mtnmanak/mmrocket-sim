@@ -137,3 +137,23 @@ describe('Round 5 certain-or-silent catalogue fit', () => {
     expect(ringFitFor(tree, ring, { outside: true, inside: true }).notes).toEqual([]);
   });
 });
+
+it('S3d-g2 cleans the compared tube name', () => {
+  const ring: ComponentNode = { id: 'ring', type: 'bulkhead', outerRadius: 0.028, length: 0.003 };
+  const tree: RocketTree = { components: [{ id: 'tube', type: 'bodytube', length: 0.3,
+    outerRadius: 0.027, thickness: 0.002, name: 'Host\u202e tube', children: [ring] }] };
+  expect(ringFitFor(tree, ring, { outside: true, inside: false }).notes[0]).toContain('Host[U+202E] tube');
+});
+
+it('S3d-b3 only compares the bore of a ring the tube passes through', () => {
+  const ring: ComponentNode = { id: 'ring', type: 'centeringring', outerRadius: 0.030, innerRadius: 0.008,
+    length: 0.003, position: { method: 'top', offset: 0.125 } };
+  const tube: ComponentNode = { id: 'mount', type: 'innertube', outerRadius: 0.01, length: 0.125,
+    position: { method: 'top', offset: 0 } };
+  const tree: RocketTree = { components: [{ id: 'body', type: 'bodytube', length: 0.3,
+    outerRadius: 0.032, thickness: 0.002, children: [tube, ring] }] };
+  const fit = () => ringFitFor(tree, ring, { outside: false, inside: true }).comparisons;
+  expect(fit()).toEqual([]);
+  tube['length'] = 0.126;
+  expect(fit()).toHaveLength(1);
+});

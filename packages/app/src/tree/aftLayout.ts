@@ -43,7 +43,7 @@ export type Shape = (
    * because a cylinder's generatrix is straight.
    */
   | { kind: 'shroud'; y: number; z: number; angle: number; baseR: number; height: number;
-      width: number; conformal: boolean; fill: string; stroke: string; title?: string }
+      halfWidth: number; conformal: boolean; fill: string; stroke: string; title?: string }
 ) & {
   /** React key, from the part's IDENTITY — see aftLayout's keyFor. */
   key: string;
@@ -189,7 +189,7 @@ export function aftLayout(
         if (!(halfWidth > 0)) continue;
         outer.push({
           key: keyFor(child), kind: 'shroud', y: cy, z: cz, angle: num(child, 'angleOffset', 0) + frameRoll,
-          baseR: pRadius, height: hgt, width: wid, conformal,
+          baseR: pRadius, height: hgt, halfWidth, conformal,
           fill: colorOf(child, '#c8c5be'), stroke: '#7a786f',
           title: nameOr(child, 'Camera shroud'),
         });
@@ -209,11 +209,11 @@ export function aftLayout(
         const count = Math.max(1, Math.round(num(child, 'count', 1)));
         outer.push({
           key: keyFor(child), kind: 'shroud', y: cy, z: cz, angle: num(child, 'angleOffset', 0) + frameRoll,
-          baseR: pRadius, height: hgt, width: wid, conformal: false,
+          baseR: pRadius, height: hgt, halfWidth: wid / 2, conformal: false,
           fill: colorOf(child, '#c8c5be'), stroke: '#7a786f',
           title: `${nameOr(child, 'Protuberance')}${count > 1 ? ` ×${count}` : ''}`,
         });
-        reach(cy, cz, Math.hypot(pRadius + hgt, shroudHalfWidth(pRadius, wid, false)));
+        reach(cy, cz, Math.hypot(pRadius + hgt, wid / 2));
       } else if (t === 'launchlug' || t === 'railbutton') {
         // Angle 0 is the top of the side view, and the aft frame's +y is up,
         // so a lug at 0 draws at 12 o'clock here too — the two views agree.
@@ -236,12 +236,12 @@ export function aftLayout(
           outer.push({
             key: keyFor(child), kind: 'shroud', y: cy, z: cz, angle: a, baseR: pRadius,
             height: num(child, 'totalHeight', 0.0097),
-            width: num(child, 'outerDiameter', 0.0097),
+            halfWidth: num(child, 'outerDiameter', 0.0097) / 2,
             conformal: false,
             fill: colorOf(child, '#c8c5be'), stroke: '#7a786f', title: stackTitle,
           });
           reach(cy, cz, Math.hypot(pRadius + num(child, 'totalHeight', 0.0097),
-            shroudHalfWidth(pRadius, num(child, 'outerDiameter', 0.0097), false)));
+            num(child, 'outerDiameter', 0.0097) / 2));
         } else {
           // A lug is a tube lying ON the surface: round end-on, and it stands
           // off by its own diameter.

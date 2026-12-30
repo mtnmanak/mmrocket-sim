@@ -283,6 +283,14 @@ it.each(['fairing', 'protuberance', 'railbutton'])('B6 fits the outer corners of
     children: [{ type, width: 0.2, height: 0.01, outerDiameter: 0.2, totalHeight: 0.01, conformal: false }],
   }] }] } as unknown as RocketTree;
   for (const roll of [0, Math.PI / 4, Math.PI / 2]) {
-    expect(aftLayout(tree, roll).extent).toBeCloseTo(Math.hypot(0.027 + 0.01, 0.054), 12);
+    expect(aftLayout(tree, roll).extent).toBeCloseTo(Math.hypot(0.027 + 0.01, type === 'fairing' ? 0.054 : 0.1), 12);
   }
+});
+
+it('Dec26 S4b-b6 fits the full width of a drag bump on a narrow tube', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.012, length: 0.2,
+    children: [{ type: 'protuberance' as ComponentNode['type'], width: 0.06, height: 0.01, length: 0.025 }] }] };
+  const layout = aftLayout(tree, 0);
+  const shape = layout.outer.find(shape => shape.kind === 'shroud');
+  expect(shape).toMatchObject({ halfWidth: 0.03 });
 });

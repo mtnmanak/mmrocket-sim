@@ -339,3 +339,20 @@ describe('the drag frame agrees with the drawing', () => {
     expect(rect.getAttribute('style')).toContain('grab');
   });
 });
+
+it('Dec26 S3a-10 exposes externally selected and keyboard-selected parts', () => {
+  const tree = withChildren([]);
+  const render = (selectedId: string) => show(<TreeSchematic tree={tree} info={null} selectedId={selectedId}
+    onSelect={render} />);
+  const part = (name: string) => svg().querySelector(`[aria-label="Select ${name}"]`)!;
+  render('n1');
+  expect.soft(part('Nose cone').getAttribute('aria-pressed')).toBe('true');
+  expect.soft(part('Body tube').getAttribute('aria-pressed')).toBe('false');
+  act(() => { part('Body tube').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  expect(part('Body tube').getAttribute('aria-pressed')).toBe('true');
+});
+
+it.each([false, true])('Dec26 S3a-b12 names only rendered markers (vertical=%s)', vertical => {
+  show(<TreeSchematic tree={withChildren([])} info={null} vertical={vertical} />);
+  expect(svg().getAttribute('aria-label')).not.toMatch(/CG|CP/);
+});

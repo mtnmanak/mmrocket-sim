@@ -48,6 +48,44 @@ const mount = (info: Props['info'], extra: Partial<Props> = {}) => act(() => roo
   <TreeSchematic tree={tree} info={info} {...extra} />,
 ));
 
+it('S3a-10 removes selection state from static SVG shapes', () => {
+  mount(null, { selectedId: 'b1', onSelect: vi.fn() });
+  const svg = host.querySelector('svg[tabindex]')! as unknown as SVGSVGElement;
+  expect(svg.querySelector('[role="button"][aria-pressed="true"]')).not.toBeNull();
+  expect(schematicSvg(svg, 1000, 600, 200, { name: 'Rocket', info: null, units: INITIAL_UNITS,
+    withMotors: false, appVersion: 'test' })).not.toContain('aria-pressed=');
+});
+
+it('S3a-g4 starts a new caliper after a keyboard nudge unless Move point was chosen', async () => {
+  mount(null);
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label^="Caliper:"]')!.click());
+  const svg = host.querySelector<SVGSVGElement>('svg[tabindex]')!;
+  const box = svg.getAttribute('viewBox')!.split(/\s+/).map(Number);
+  const rect = vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, box[2], box[3]));
+  try {
+    const press = (key: string) => act(() => svg.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+    const click = (x: number) => act(() => svg.dispatchEvent(new PointerEvent('pointerdown', {
+      button: 0, buttons: 1, isPrimary: true, clientX: x, clientY: box[3]! / 2, bubbles: true,
+    })));
+    const readout = () => host.querySelector('[data-caliper-readout]')!.textContent;
+    await press('Enter');
+    await press('ArrowRight');
+    await press('Enter');
+    expect(readout()).not.toBe('');
+    await press('ArrowRight');
+    await press('Enter');
+    expect(readout()).not.toBe('');
+    await press('ArrowRight');
+    await click(box[2]! * 0.4);
+    expect(readout()).toBe('');
+    await click(box[2]! * 0.6);
+    expect(readout()).not.toBe('');
+    act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Move point 1')!.click());
+    await click(box[2]! * 0.5);
+    expect(readout()).not.toBe('');
+  } finally { rect.mockRestore(); }
+});
+
 it('Dec21:FLY-LABEL-CUT-1 keeps the vertical stability label inside the cross axis', () => {
   const label = '✓ 1.57 cal — ok';
   const width = 160;
@@ -280,6 +318,7 @@ describe('TreeSchematic — CG/CP callouts', () => {
   it('S8-b1 keeps the CP callout alone at zero mass', () => {
     mount({ ...infoOf(1.52), mass: 0 });
     expect(texts().map(t => t.textContent)).toEqual(['CP']);
+    expect(host.querySelector('svg')?.getAttribute('aria-label')).toMatch(/with a CP marker/);
   });
 
   it('stable rocket: dashed leaders, dots, labels and a green margin text', () => {
@@ -288,6 +327,7 @@ describe('TreeSchematic — CG/CP callouts', () => {
     expect(g).not.toBeNull();
     expect(g.querySelectorAll('line[stroke-dasharray="4 3"]')).toHaveLength(2);
     expect(g.querySelectorAll('circle[r="4"]')).toHaveLength(2);
+    expect(host.querySelector('svg')?.getAttribute('aria-label')).toMatch(/with CG and CP markers/);
     const cg = texts().find((t) => t.textContent === 'CG')!;
     const cp = texts().find((t) => t.textContent === 'CP')!;
     expect(cg.getAttribute('fill')).toBe('var(--text-primary)');
@@ -814,4 +854,37 @@ it('overlays the oversized-fin note inside the drawing, where a full-height view
   expect(note?.textContent).toMatch(/fin/i);
   expect(note!.style.position).toBe('absolute');
   expect(note!.parentElement!.classList.contains('tree-schematic')).toBe(true);
+  act(() => root.render(<TreeSchematic tree={tree} info={null} hiddenIds={new Set(['b'])} fillHeight />));
+  expect(host.querySelector('.schematic-omission-note')).toBeNull();
+});
+
+it('Dec26 S7c-b8 adds the scope of figures to both side image headers', async () => {
+  const body: ComponentNode = { id: 'body', type: 'bodytube', length: 0.3, outerRadius: 0.02, children: [
+    { type: 'trapezoidfinset', id: 'fins', height: 0.03, rootChord: 0.05 },
+    { type: 'innertube', id: 'offset', length: 0.1, outerRadius: 0.01, radialPosition: 0.05 },
+  ] };
+  const info = infoOf(1.5);
+  const exportData = { name: 'Hidden fins', info, withMotors: false, appVersion: 'test', units: INITIAL_UNITS };
+  const download = vi.spyOn(schematicExport, 'downloadImage').mockResolvedValue(undefined);
+  const raster = vi.spyOn(schematicExport, 'svgToImage').mockResolvedValue(new Blob([], { type: 'image/png' }));
+  try {
+    mount(info, { tree: { components: [body] }, hiddenIds: new Set(['fins']), exportData });
+    const click = (match: (button: HTMLButtonElement) => boolean) => act(async () => {
+      [...host.querySelectorAll('button')].find(match)!.click();
+    });
+    await click(b => !!b.textContent?.includes('⬇ SVG'));
+    await click(b => !!b.textContent?.includes('⬇ Image'));
+    await click(b => /px wide$/.test(b.title));
+    const scope = '1 part is hidden. Exterior span covers the parts shown. Other design figures cover the whole rocket.';
+    const headerText = (xml: string) => [...new DOMParser().parseFromString(xml, 'image/svg+xml')
+      .querySelectorAll('svg > g:first-of-type > text')].map(label => label.textContent).join(' ');
+    for (const xml of [String(download.mock.calls[0]![0]), raster.mock.calls[0]![0]]) {
+      const header = headerText(xml);
+      expect(header).toContain(scope);
+      expect(header).toContain('span 40 mm');
+    }
+  } finally {
+    raster.mockRestore();
+    download.mockRestore();
+  }
 });

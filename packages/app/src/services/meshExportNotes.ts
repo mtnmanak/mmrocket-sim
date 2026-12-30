@@ -5,7 +5,7 @@ import { drawnRadius } from '../tree/schematicLayout.js';
 import { resolveTransitionRadii } from '../tree/transitionRadii.js';
 import { isConformal, shroudHalfWidth } from '../tree/shroud.js';
 import { kernelNum } from '../tree/kernelDefaults.js';
-import { oversizedFinOutline } from '../tree/finOutline.js';
+import { finOutlineProblem, oversizedFinOutline } from '../tree/finOutline.js';
 import { axialLength } from '../tree/position.js';
 import { finSeatCrosses, hasSurfaceSize, isFinSet } from '../tree/mountAngle.js';
 import { num } from '../tree/nodeNum.js';
@@ -95,10 +95,21 @@ function omissionDetail(node: ComponentNode, reason: string): string {
 export function surfaceOmissionNotice(node: ComponentNode, parent?: ComponentNode): string | null {
   const reason = omissionReason(node, parent);
   if (reason) return omissionDetail(node, reason.detail);
-  return finSeatCrosses(node, parent) ? seatedOmissionDetail(node) : null;
+  return meshOnlyOmission(node, parent)?.detail ?? null;
 }
 
-/** Only the 3D view and the meshes leave this one out. */
+/** Omissions specific to the 3D view and mesh exports. */
+function meshOnlyOmission(node: ComponentNode, parent?: ComponentNode): { detail: string; summary: string } | null {
+  const points = node['points'];
+  if (node.type === 'freeformfinset' && Array.isArray(points) && !oversizedFinOutline(node)
+    && points.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) {
+    const problem = finOutlineProblem(points);
+    if (problem) return { summary: problem.startsWith('The outline crosses') ? 'outline crosses itself' : 'invalid outline',
+      detail: `“${noteField(surfaceName(node))}”: ${problem} The 3D view and whole-rocket mesh exports leave these fins out.` };
+  }
+  return finSeatCrosses(node, parent)
+    ? { detail: seatedOmissionDetail(node), summary: 'an edge runs through the body' } : null;
+}
 function seatedOmissionDetail(node: ComponentNode): string {
   return `“${noteField(surfaceName(node))}”: where it sits on the body, an edge of this fin runs through the body. `
     + 'The 3D view and whole-rocket mesh exports leave these fins out. The simulation includes them. Move that edge clear of the body.';
@@ -117,11 +128,11 @@ export function surfaceOmissionNotes(tree: RocketTree, hiddenIds?: ReadonlySet<s
       const unseated = !reason && node.type === 'fairing' && parent
         && !(shroudHalfWidth(drawnRadius(parent), kernelNum(node, 'width'), isConformal(node)) > 0)
         ? shroudWidthNotice(node, drawnRadius(parent)) : null;
-      const seated = view3d && !reason && finSeatCrosses(node, parent);
-      if (reason || unseated || seated) {
-        details.push(reason ? omissionDetail(node, reason.detail) : unseated ?? seatedOmissionDetail(node));
+      const mesh = view3d && !reason ? meshOnlyOmission(node, parent) : null;
+      if (reason || unseated || mesh) {
+        details.push(reason ? omissionDetail(node, reason.detail) : unseated ?? mesh!.detail);
         if (names.length < 3) {
-          names.push(`"${noteField(surfaceName(node), 32)}" (${reason?.summary ?? (unseated ? 'mounting radius 0' : 'an edge runs through the body')})`);
+          names.push(`"${noteField(surfaceName(node), 32)}" (${reason?.summary ?? (mesh?.summary ?? 'mounting radius 0')})`);
         }
       }
       visit(node.children ?? [], node);

@@ -132,3 +132,14 @@ it('S4a-b2 discloses the capped width, including shrouds on pods', () => {
   expect.soft(close).toMatch(/use a width just below the specified 23\.52 mm/);
   expect(close?.match(/23\.52 mm/g)).toHaveLength(1);
 });
+
+it('Dec26 S4b-8 discloses crossed fins omitted only by the 3D view and shell exports', () => {
+  const tree: RocketTree = { components: [{ type: 'bodytube', outerRadius: 0.027, children: [
+    { type: 'freeformfinset', id: 'fin', name: 'Crossed fins', thickness: 0.002,
+      points: [[0, 0], [0.05, 0.04], [0.02, 0.035], [0.06, 0.01], [0.08, 0]] },
+  ] }] };
+  expect(buildPieces(tree).pieces.some(piece => piece.key.startsWith('fin'))).toBe(false);
+  expect(surfaceOmissionNotes(tree).summary).toBeNull();
+  expect(surfaceOmissionNotes(tree, undefined, true).summary).toMatch(/Crossed fins.*crosses/);
+  expect(meshExportNotes(tree).join(' ')).toMatch(/Crossed fins.*crosses.*mesh exports/);
+});

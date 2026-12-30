@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { ComponentNode, RocketTree, StaticInfo } from '@online-openrocket/engine';
-import type { UnitSelection } from '../prefs/units.js';
+import { INITIAL_UNITS, type UnitSelection } from '../prefs/units.js';
 import { dataHeaderLines, downloadImage, EXPORT_VARS, IMAGE_FORMAT_EXT, IMAGE_WIDTHS } from './schematicExport.js';
 import * as saveFile from './saveFile.js';
 import { layoutSchematic } from '../tree/schematicLayout.js';
@@ -210,4 +210,10 @@ describe('dataHeaderLines — CP and margin, real kernel', () => {
     // It used to print "CP 0 mm from nose tip, margin -6.25 cal · -50.0%".
     expect(header(info)).toBe('CG 150 mm from nose tip, no CP or margin — no lift yet');
   }, 30000);
+});
+
+it('Dec26 S7c-b8 identifies the scope of figures on a drawing with hidden parts', () => {
+  const lines = dataHeaderLines({ name: 'Filtered rocket', info: null, spanM: 0.1, hiddenParts: 2,
+    units: INITIAL_UNITS, withMotors: false, appVersion: 'x' });
+  expect(lines).toContain('2 parts are hidden. Exterior span covers the parts shown. Other design figures cover the whole rocket.');
 });

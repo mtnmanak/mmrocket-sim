@@ -69,8 +69,9 @@ export function oversizedFinOutline(node: ComponentNode): boolean {
 export const FIN_DRAWING_OMISSION_NOTE = 'Fin outlines over the point limit are left out of this drawing. '
   + 'Simplify a copy of the outline to see the fins.';
 
-export function hasOversizedFinOutline(nodes: ComponentNode[]): boolean {
-  return nodes.some(node => oversizedFinOutline(node) || hasOversizedFinOutline(node.children ?? []));
+export function hasOversizedFinOutline(nodes: ComponentNode[], hidden?: ReadonlySet<string>): boolean {
+  return nodes.some(node => (!node.id || !hidden?.has(node.id))
+    && (oversizedFinOutline(node) || hasOversizedFinOutline(node.children ?? [], hidden)));
 }
 
 /**
