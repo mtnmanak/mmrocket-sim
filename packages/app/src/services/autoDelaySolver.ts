@@ -75,7 +75,10 @@ export function mountedDelaySelection(mm: MountMotor, context?: MountDelayContex
     context !== undefined && !hasIgnitionSourceStage(context.tree, context.mountId));
   const auto = autoSelected && autoEligible;
   const selected = mm.spec?.ejectionDelay ?? Infinity;
-  const delay = pluggedAuto ? Infinity
+  // A motor sold only plugged has no charge, also while the stage below cannot light it.
+  const listed = mm.meta?.availableDelays;
+  const unlitPlugged = autoSelected && !!context?.missingCharge && !!listed?.length && listed.every(d => !Number.isFinite(d));
+  const delay = pluggedAuto || unlitPlugged ? Infinity
     : auto && constraint?.kind === 'adjustable' && Number.isFinite(selected)
       ? recommendedMotorDelay(selected, constraint) : selected;
   return { entry, policy, constraint, legacyAuto: pluggedAuto && autoEligible, autoSelected, auto, delay };

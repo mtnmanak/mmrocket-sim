@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
-import { canReplayDelays, delayMountsOf, LATE_BURNOUT_CAUTION, resolutionMatches, resolutionMatchesPolicy, solveAutoDelays, validDelayResolution } from './autoDelaySolver.js';
+import { canReplayDelays, delayMountsOf, mountDelayContexts, LATE_BURNOUT_CAUTION, resolutionMatches, resolutionMatchesPolicy, solveAutoDelays, validDelayResolution } from './autoDelaySolver.js';
+import { orkMotorDelay } from './orkExportMotors.js';
 import { probeFlight, testMotor, testResolution } from './autoDelay.testSupport.js';
 import { labelMotor } from './motorLabels.testSupport.js';
 import { mountMotorFromDb } from './motorMatch.js';
@@ -26,6 +27,12 @@ it.each(['automatic', 'ejectioncharge'] as const)('S13a-12-1 keeps a provisional
   ] };
   expect(delayMountsOf([['a', upper], ['b', booster]], undefined, tree)[0]).toMatchObject({ mode: 'manual', delay: 5 });
   expect(delayMountsOf([['a', upper], ['b', testMotor(false, 3)]], undefined, tree)[0]?.mode).toBe('auto');
+  // Sold only plugged: no charge, although its record came with a delay of 0.
+  const plugged = testMotor(true, 0);
+  plugged.meta.availableDelays = [Infinity];
+  const alone = delayMountsOf([['a', plugged], ['b', booster]], undefined, tree)[0];
+  expect(alone).toMatchObject({ mode: 'plugged', delay: Infinity });
+  expect(orkMotorDelay(plugged, undefined, mountDelayContexts(tree, [['a', plugged], ['b', booster]])('a', plugged)).delay).toBe(Infinity);
 });
 const solve = (probe = () => probeFlight()) => solveAutoDelays({ mounts: mounts(), probe, budget: { probes: 0 }, yieldToUi: async () => {} });
 
