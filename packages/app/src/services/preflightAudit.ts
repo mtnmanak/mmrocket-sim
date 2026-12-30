@@ -70,7 +70,7 @@ function weighedWithCone(tree: RocketTree, node: ComponentNode): boolean {
   const chain = parent && parent !== 'stage' ? parent.children ?? [] : tree.components;
   const cone = chain[chain.findIndex(n => n.id === node.id) - 1];
   return cone?.type === 'nosecone' && numOpt(cone, 'overrideMass') !== undefined
-    && (node['rktBaseExtension'] === true || node.name === `${nameOr(cone, 'Nose cone')} base extension`);
+    && (node['rktBaseExtension'] === true || node.name?.endsWith(' base extension') === true);
 }
 function comparableMass(tree: RocketTree, node: ComponentNode): boolean {
   return !!node.id && numOpt(node, 'overrideMass') !== undefined && !weighedWithCone(tree, node)

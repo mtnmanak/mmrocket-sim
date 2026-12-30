@@ -393,6 +393,21 @@ describe('RES-1c imported configuration identity', () => {
   const sim = (name: string, status?: string) => ({ name, configId: 'c1', data: { maxAltitude: 123 },
     ...(status ? { status } : {}) });
 
+  it.each([false, true])('S1a-3 and S1a-b4 use the flown designation with a substituted motor (existing row %s)', existing => {
+    const reopened = importOrk(exportOrk({ name: 'Imported', activeConfigId: 'c1', launch: DEFAULT_CONDITIONS,
+      tree: { components: [{ type: 'stage', children: [{ type: 'bodytube', id: 'm1', motorMount: true }] }] },
+      motors: { m1: ref('C6') },
+      configs: [{ ...unnamed({ m1: ref('C6') }), motors: { m1: ref('C6') } }],
+      flightData: { c1: { ...sim('Flight').data, aeroModel: 'classic' } },
+    }));
+    const mount = Object.keys(reopened.configs[0]!.motors)[0]!;
+    const [old] = importedSummaryRuns({ ...reopened, configs: [] }, []);
+    const plan = planSummaryImport(reopened, existing ? [old!] : [], [{
+      ...CONFIG, name: null, motors: { [mount]: { ...MOTOR, meta: { ...MOTOR.meta, manufacturer: 'AeroTech' } } },
+    }]);
+    expect((existing ? plan.updatedRuns : plan.runs)[0]).toMatchObject({ flightConfig: '[C6]', importedConfigVerified: true });
+  });
+
   it('records an unnamed matched configuration under its motor-derived label, never the simulation name', () => {
     localStorage.clear();
     try {

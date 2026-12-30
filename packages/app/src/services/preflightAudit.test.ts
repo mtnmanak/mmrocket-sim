@@ -449,6 +449,7 @@ it('Dec21:BX-6 exempts only the zero override on a RockSim base extension behind
   expect(ratio(extension)).toBe(0);
   // A .ork round trip keeps the name and the zero, not the mark.
   expect(ratio(behind({ overrideMass: 0.9 }, { name: 'Nose base extension' }))).toBe(0);
+  expect(ratio(behind({ overrideMass: 0.9, name: 'Renamed cone' }, { name: 'Nose base extension' }))).toBe(0);
   expect(ratio(behind({ overrideMass: 0.9 }, { name: 'Payload bay' }))).toBe(1);
   // With the cone back on its computed weight, the extension's weight is missing.
   expect(ratio(behind({}, { rktBaseExtension: true }))).toBe(1);

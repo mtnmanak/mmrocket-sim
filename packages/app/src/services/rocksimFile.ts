@@ -756,7 +756,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   /** Nodes that kept a measured mass or CG desktop OpenRocket would discard. */
   const keptWithoutCGFlag = new Set<ComponentNode>();
   /** Mass objects pinned onto the point the file states, rather than spread over <Len>. */
-  let pinnedMassObjects = 0;
+  const pinnedMassObjects = new Set<ComponentNode>();
   /** Airfoil fin sets pinned to RockSim's own CalcMass/CalcCG (desktop parity). */
   const airfoilPinned = new Set<ComponentNode>();
   /** Bulkheads the file gives a hole, imported as centering rings with that bore (the file's ID, mm). */
@@ -1481,6 +1481,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           // planform as an explicit outline so nothing about the shape changes.
           const rootChord = num(el, 'RootChord', 50) / LEN;
           const height = num(el, 'SemiSpan', 30) / LEN;
+          let usablePlanform = height > 0;
+          if (height <= 0) cautionNote(notes, 'I04.limits',
+            `“${noteField(nameOr(n, 'Fins'))}”: SemiSpan is ${noticeQuantity('length', height, units)}, which gives no usable fin. Check the fin shape before flying.`);
           if (shapeCode === 1) {
             // Quarter-ellipse sampled as a polyline, matching the desktop's
             // conversion of an elliptical set.
@@ -1499,6 +1502,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
           } else {
             const tipChord = num(el, 'TipChord', 30) / LEN;
             const sweep = num(el, 'SweepDistance', 0) / LEN;
+            if (tipChord < 0) {
+              usablePlanform = false;
+              cautionNote(notes, 'I04.limits',
+                `“${noteField(nameOr(n, 'Fins'))}”: TipChord is ${noticeQuantity('length', tipChord, units)}. The fin opens as a triangle. Check fin geometry before flying.`);
+            }
             // A zero tip chord (a triangular fin) must collapse to ONE tip
             // point: repeating it makes a zero-length edge that the kernel
             // refuses as a self-intersection,
@@ -1513,7 +1521,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
               + 'freeform fins on a nose cone.'
             : 'Fins on a transition were converted to a freeform outline (same '
               + 'planform) — desktop OR only allows freeform fins on a transition.';
-          if (!problem && !notes.includes(note)) notes.push(note);
+          if (usablePlanform && !problem && !notes.includes(note)) notes.push(note);
         } else {
           // The same test the fin editor applies before it commits an outline:
           // at least three points, none repeated, no edge crossing another. A
@@ -1661,10 +1669,9 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // Zero explicitly means no lines, not the kernel's six-line default
         // (audit 2026-10-11, S1b-5); absent/unreadable counts keep that default.
         const lines = integer(el, 'ShroudLineCount', NaN, nameOr(n, 'Parachute'));
-        if (lines >= 0) {
-          n['lineCount'] = lines;
-          n['lineLength'] = num(el, 'ShroudLineLen', 300) / LEN;
-        }
+        if (lines >= 0) n['lineCount'] = lines;
+        const lineLength = num(el, 'ShroudLineLen', lines >= 0 ? 300 : NaN);
+        if (Number.isFinite(lineLength)) n['lineLength'] = lineLength / LEN;
         readRecoveryMaterial(el, n, 'surface');
         // SHROUD LINES — their own material, in their own pair of tags, and
         // separate from the canopy's <Density>/<DensityType> that
@@ -1770,7 +1777,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // copy that. Measured on Mach 3.rkt, this reproduces all four of its
         // <Station> values (225.425 / 422.275 / 665.48 / 814.705 mm) to 0.01 mm.
         n['overrideCGX'] = n.position?.method === 'bottom' ? (n['length'] as number) : 0;
-        pinnedMassObjects += 1;
+        pinnedMassObjects.add(n);
         keptWithoutCGFlag.delete(n);
         return n;
       }
@@ -2615,6 +2622,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   collectLive(components);
   for (let i = pendingLinks.length - 1; i >= 0; i--) if (!liveNodes.has(pendingLinks[i]!.node)) pendingLinks.splice(i, 1);
   for (const node of keptWithoutCGFlag) if (!liveNodes.has(node)) keptWithoutCGFlag.delete(node);
+  for (const node of pinnedMassObjects) if (!liveNodes.has(node)) pinnedMassObjects.delete(node);
   for (let i = holedBulkheads.length - 1; i >= 0; i--) if (!liveNodes.has(holedBulkheads[i]!.node)) holedBulkheads.splice(i, 1);
   // A TUBE ON ITS OWN OFF THE AXIS STAYS THERE (seam review of audit
   // 2026-09-22). The schema has carried an inner tube's radialPosition and
@@ -3033,8 +3041,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const note = `Fin set “${noteField(nameOr(n, 'fins'))}”: RockSim recorded ${noticeQuantity('mass', pinned, units, { against: 0.1 * est })} for it, less than a tenth of the ${noticeQuantity('mass', est, units)} the app estimates from its outline, thickness and ${noteField(material.name)} density, tabs left out. That may be a RockSim weighing error. The app still uses the file's number, as desktop OR does. A fin mass that far off puts the CG in the wrong place, so the stability margin the app shows can be wrong. In Overrides (blank = calculated), enter the measured Mass (all fins combined) or clear ${overrides} to use the app's calculation. Check mass, CG and stability before flying.`;
     if (!notes.includes(note)) cautionNote(notes, 'I18.airfoil-mass-implausible', note);
   }
-  if (pinnedMassObjects) {
-    const n = pinnedMassObjects;
+  if (pinnedMassObjects.size) {
+    const n = pinnedMassObjects.size;
     notes.push(`${n} mass object${n === 1 ? '' : 's'} placed at the exact point the file states. `
       + 'RockSim stores a length for a mass object but treats it as a point, so '
       + `${n === 1 ? 'its balance point is' : 'their balance points are'} pinned there and shown `
@@ -5196,7 +5204,9 @@ export function exportRkt(input: RktExportInput): string {
           : boreForWall(od, kernelNum(node, 'thickness'));
         if (node.type === 'centeringring' && usage === 0 && numOpt(node, 'innerRadius') === 0) {
           notes?.push(`“${noteField(nameOr(node, 'Centering ring'))}”: a solid centering ring is saved with inside diameter 0, `
-            + 'which RockSim files use for an automatic hole; it reopens with a hole sized to the motor tube. '
+            + 'which RockSim files use for an automatic hole. '
+            + (ctx.mountOuterRadius === undefined ? 'It stays solid until a tube passes through it. '
+              : 'It reopens with a hole sized to the motor tube. ')
             + 'Save as .ork to keep it solid.');
         }
         emit(`<ID>${idMm}</ID>`);

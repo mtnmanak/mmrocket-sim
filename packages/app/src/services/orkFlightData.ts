@@ -15,6 +15,8 @@ import { lookupTable } from './xmlUtil.js';
 import { createWarningMergeBudget, mergeImportedWarnings, summaryOf, summaryFingerprint, upgradedLastBurnoutDelay, upgradedOpeningSpeed, verifiesStoredRow, type WarningMergeBudget } from './storedRunIdentity.js';
 export { summaryOf } from './storedRunIdentity.js';
 import { MAX_RUNS } from './simStore.js';
+import { stripDelay } from './designationText.js';
+import { sameMotorManufacturer } from './motorDb.js';
 
 /** File-owned evidence, independent of the global history's dedup/cap/Undo.
  * Array position and name identify the source simulation within this document.
@@ -89,7 +91,16 @@ function verifiedConfigLabel(configId: string | null | undefined, status: string
   if (!config) return undefined;
   const saved = savedConfigs.find((c) => c.id === configId);
   if (!(saved ? saved.name : config.name) && status !== 'uptodate') return undefined;
-  return saved ? savedConfigLabel(saved, tree) : savedConfigLabel({ id: config.id, name: config.name,
+  const substituted = saved && !saved.name && Object.entries(config.motors).some(([id, ref]) => {
+    const loaded = ownEntry(saved.motors, id);
+    if (!loaded?.spec?.designation) return false;
+    if (loaded.meta?.orkMotorId && loaded.meta.motorId) return loaded.meta.orkMotorId !== loaded.meta.motorId;
+    const designation = loaded.spec.designation.trim().toLowerCase();
+    return (ref.designation.trim().toLowerCase() !== designation && stripDelay(ref.designation).toLowerCase() !== designation)
+      || (loaded.meta?.manufacturer && ref.manufacturer !== 'unknown'
+        && loaded.meta.manufacturer !== 'EX' && !sameMotorManufacturer(ref.manufacturer, loaded.meta.manufacturer, ref.designation));
+  });
+  return saved && !substituted ? savedConfigLabel(saved, tree) : savedConfigLabel({ id: config.id, name: config.name,
     isDefault: config.isDefault, motors: {}, unmatchedRefs: config.motors,
     unmatched: Object.values(config.motors).map((ref) => ref.designation) }, tree);
 }

@@ -183,7 +183,7 @@ export function createSwUpdateStore() {
     let readyVersion: string | undefined;
     let controllerSwitched = !!deps.initialController && deps.container.controller !== deps.initialController;
     const publishUpdate = (kind: SwUpdateState['kind']) => {
-      publish(kind, applying || checking, readyVersion, controllerSwitched || reloadInterrupted, checking);
+      publish(kind, applying || checking, readyVersion, controllerSwitched || (reloadInterrupted && kind !== 'downloading'), checking);
     };
     let fallback: ReturnType<typeof setTimeout> | undefined;
     let recovery: ReturnType<typeof setTimeout> | undefined;
@@ -265,6 +265,14 @@ export function createSwUpdateStore() {
       publishUpdate('ready');
       const takeOver = () => {
         if (stopped || applyingWorker !== worker) return;
+        const allowed = authorize ? authorize() : fresh() && deps.isUntouched() && !isReloadHeld();
+        if (!allowed) {
+          applying = false;
+          applyingWorker = undefined;
+          reloadAuthorization = undefined;
+          publishUpdate('ready');
+          return;
+        }
         fallback = setTimeout(() => {
           if (worker.state === 'redundant') inspect(worker);
           else reloadOnce();
@@ -321,6 +329,7 @@ export function createSwUpdateStore() {
       // A click that ran out of time during a first install shows its download. When that install fails, nothing follows it.
       if (!older && !applying && !checking && state.kind === 'downloading' && worker.state === 'redundant'
         && (!reg.installing || reg.installing === worker)) {
+        if (!controllerSwitched) reloadInterrupted = false;
         publishUpdate('failed');
         return;
       }

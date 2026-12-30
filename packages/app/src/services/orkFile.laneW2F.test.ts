@@ -157,6 +157,70 @@ it('S1a-6 distinguishes identical wind levels with different unresolved altitude
   }
 });
 
+it('S1a-5 warns on save when a second simulation states different humidity', () => {
+  const atmosphere = (humidity: number) => `<atmosphere model="extendedisa"><baserelativehumidity>${humidity}</baserelativehumidity></atmosphere>`;
+  const opened = importOrk(fixture(tube(''), configuration('a') + configuration('b'),
+    simulation('a', atmosphere(0.2)) + simulation('b', atmosphere(0.8))));
+  const notes: string[] = [];
+  save(opened, { notes });
+  expect(notes.join('\n')).toContain('different launch settings');
+});
+
+it('S1a-5 compares unsupported table attributes before deciding that launch settings agree', () => {
+  const table = (cd: number) => `<draglookup><row mach="1" cd="${cd}"/></draglookup>`;
+  const opened = importOrk(fixture(tube(''), configuration('a') + configuration('b'),
+    simulation('a', table(0.2)) + simulation('b', table(0.8))));
+  const notes: string[] = [];
+  save(opened, { notes });
+  expect(notes.join('\n')).toContain('different launch settings');
+});
+
+const averageWind = '<wind model="average"><speed>2</speed></wind>';
+const levelWind = '<wind model="multilevel" altituderef="agl"><windlevel altitude="0" speed="12" direction="0"/></wind>';
+it.each([
+  [levelWind + averageWind, 2],
+  [averageWind + levelWind, 12],
+  ['<windmodeltype>MultiLevel</windmodeltype>' + levelWind + averageWind, 2],
+  ['<windmodeltype>Average</windmodeltype>' + averageWind + levelWind, 12],
+])('S1a-b3 uses the last wind selector in %s', (conditions, speed) => {
+  const opened = importOrk(fixture(tube(''), configuration('a'), simulation('a', conditions)));
+  expect(opened.launch?.windAverage).toBe(speed);
+  expect(!!opened.launch?.windLevels).toBe(speed === 12);
+});
+
+it('S1a-1 projects wind provenance before saving it again', () => {
+  const source = escapeXmlAttr(`{"kind":"ork","large":"${'x'.repeat(20000)}","nested":${'['.repeat(2000)}0${']'.repeat(2000)}}`);
+  const opened = importOrk(fixture(tube(''), configuration('a'),
+    simulation('a', levelWind.replace('altituderef="agl"', `altituderef="agl" mmrsource="${source}"`))));
+  expect(opened.launch?.windProfileSource).toEqual({ kind: 'ork' });
+  expect(save(opened)).not.toContain('large');
+});
+
+const warningBlock = (json: string) => `<simwarnings version="1">${json}</simwarnings>`;
+const warningsIn = (blocks: string) => '<aeromodel>classic</aeromodel><flightdata maxaltitude="123"/>' + blocks;
+it('S1a-b9 keeps a readable stop warning when the next setter is a JSON object', () => {
+  const good = warningBlock('[{"key":"SIM_ABORT","message":"Stopped early"}]');
+  const opened = importOrk(fixture(tube(''), configuration('a'), simulation('a', '', warningsIn(good + warningBlock('{}')))));
+  expect(opened.storedSimulations?.[0]?.data.simWarnings).toEqual([{ key: 'SIM_ABORT', message: 'Stopped early' }]);
+  expect(opened.notes.join('\n')).toContain('The previous readable warnings were kept.');
+});
+
+it('S1a-g4 bounds oversized warning messages and the total of individually readable warning blocks', () => {
+  const huge = warningBlock(JSON.stringify([{ key: 'SIM_ABORT', message: 'x'.repeat(50000) }]));
+  const small = warningBlock(JSON.stringify([{ key: 'SIM_ABORT', message: 'y'.repeat(12000) }]));
+  const sims = simulation('a', '', warningsIn(huge)) + Array.from({ length: 100 }, () => simulation('a', '', warningsIn(small))).join('');
+  const opened = importOrk(fixture(tube(''), configuration('a'), sims));
+  const warnings = opened.storedSimulations!.map(sim => sim.data.simWarnings!);
+  expect(warnings[0]!.map(w => w.key)).toEqual(['SIM_ABORT', 'StoredWarningsUnavailable']);
+  expect(warnings.at(-1)!.map(w => w.key)).toEqual(['SIM_ABORT', 'StoredWarningsUnavailable']);
+  expect(JSON.stringify(warnings).length).toBeLessThan(1100000);
+});
+
+it('S1a-b12 names degrees when keeping the previous cant', () => {
+  const opened = importOrk(fixture(tube('<subcomponents><trapezoidfinset><cant>2</cant><cant>bad</cant></trapezoidfinset></subcomponents>')));
+  expect(opened.notes.join('\n')).toMatch(/keeping the previous value \(2°\)/);
+});
+
 it.each([false, true])('S1a-8 replays conflicting average wind setters (modern last = %s)', modernLast => {
   const modern = '<wind model="average"><speed>4</speed><direction>1.5707963267948966</direction><standarddeviation>0.5</standarddeviation></wind>';
   const legacy = '<windaverage>-8</windaverage>';

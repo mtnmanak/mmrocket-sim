@@ -87,6 +87,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
     if (visibleQuestion) visibleQuestion.current = activeQuestion.current;
   }, [question, visibleQuestion]);
   const rocketName = noteField(rocketDisplayName(tree.name));
+  const shareName = shareOffer ? noteField(shareOffer.name) : '';
   return <div ref={queueRef} style={{ display: 'contents' }}>
       {lateOpen && question === 'late-open' && (
         <Modal label="Replace the current design" onClose={() => lateOpen(false)}>
@@ -152,7 +153,8 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
             >
               Discard &amp; start new
             </button>
-            <button className="file-btn" onClick={() => setConfirmNew(false)}>Cancel</button>
+            <button className="file-btn" data-dialog-initial-focus={nozzleSaveTitle ? '' : undefined}
+              onClick={() => setConfirmNew(false)}>Cancel</button>
           </div>
         </Modal>
       )}
@@ -205,7 +207,8 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
             >
               Open without saving
             </button>
-            <button className="file-btn" onClick={dismissOpen}>Cancel</button>
+            <button className="file-btn" data-dialog-initial-focus={nozzleSaveTitle ? '' : undefined}
+              onClick={dismissOpen}>Cancel</button>
           </div>
         </Modal>
       )}
@@ -214,7 +217,7 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
           <h2>Open design from this link?</h2>
           <Note tier={unprotected || replaceLoss ? 'danger' : 'information'}>
             <p className="note-para">
-              This link opens “{shareOffer.name}”. Your current design
+              This link opens “{shareName}”. Your current design
               “{rocketName}” will be replaced. If you want to keep
               it, save it as an .ork file first — declining simply drops the
               link. Ctrl+Z will not put it back: the undo history starts over
@@ -234,9 +237,10 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
                 setShareOffer(null);
               }}
             >
-              Open “{shareOffer.name}”
+              Open “{shareName}”
             </button>
-            <button className="file-btn" onClick={cancelShareOffer ?? (() => setShareOffer(null))}>Keep my design</button>
+            <button className="file-btn" data-dialog-initial-focus={nozzleSaveTitle ? '' : undefined}
+              onClick={cancelShareOffer ?? (() => setShareOffer(null))}>Keep my design</button>
           </div>
         </Modal>
       )}
@@ -245,8 +249,8 @@ export function DesignConfirms({ tree, unprotected = false, lossDialog, setLossD
           <h2>Camera shroud detected</h2>
           <p>
             It looks like this file has {shroudPrompt.length === 1
-              ? <>a camera shroud modeled as a one-fin freeform set (<strong>{shroudPrompt[0]!.name}</strong>)</>
-              : <>{shroudPrompt.length} camera shrouds modeled as one-fin freeform sets ({shroudPrompt.map((s) => `“${s.name}”`).join(', ')})</>}.
+              ? <>a camera shroud modeled as a one-fin freeform set (<strong>{noteField(shroudPrompt[0]!.name)}</strong>)</>
+              : <>{shroudPrompt.length} camera shrouds modeled as one-fin freeform sets ({shroudPrompt.map((s) => `“${noteField(s.name)}”`).join(', ')})</>}.
             Convert {shroudPrompt.length === 1 ? 'it' : 'them'} to this app&apos;s native
             camera-shroud component? The native component charges the shroud&apos;s
             frontal-area drag and takes its as-built mass in place of the fin set&apos;s

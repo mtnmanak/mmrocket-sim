@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { designFingerprint, isDirty, stableJson, type DesignSnapshot } from './dirtyState.js';
@@ -34,6 +34,18 @@ it('keeps the legacy canonical encoding for sparse arrays, missing keys and non-
 });
 
 describe('designFingerprint', () => {
+  it('CR-3 serializes a shared numeric curve once within each mark and preserves the bytes', () => {
+    const curve = [1.25, 17, -0];
+    const stringify = vi.spyOn(JSON, 'stringify');
+    try {
+      expect(stableJson([curve, curve])).toBe('[[1.25,17,0],[1.25,17,0]]');
+      expect(stringify.mock.calls.filter(([value]) => value === 1.25)).toHaveLength(1);
+      curve[0] = 0.5;
+      expect(stableJson([curve, curve])).toBe('[[0.5,17,0],[0.5,17,0]]');
+    } finally {
+      stringify.mockRestore();
+    }
+  });
   it('CFG-1b ignores empty detached override maps but detects entries in every family', () => {
     const snapshot = base();
     const saved = designFingerprint(snapshot);

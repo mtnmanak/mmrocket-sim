@@ -6,12 +6,14 @@ export const MAX_STORED_WARNINGS = Math.max(4096, MAX_DESIGN_PARTS * 2);
 export const MAX_WARNING_EVIDENCE_DEPTH = 16;
 export const MAX_WARNING_EVIDENCE_VALUES = MAX_STORED_WARNINGS * 4;
 export const MAX_WARNING_FIELDS = 32;
+const MAX_WARNING_STRING = 16 * 1024;
+const MAX_WARNING_CHARACTERS = 256 * 1024;
 export const storedWarningLimitNote = `The saved summary has more than ${MAX_STORED_WARNINGS.toLocaleString('en-US')} warnings, more than ${MAX_WARNING_FIELDS} fields in one warning, or warning details nested too deeply or too large to read safely.`;
 
 /** Payloads are immutable during one synchronous import. Cache nested walks,
  * including normalization of source snapshots, across duplicate summaries. */
 export interface StoredWarningCache {
-  sizes: WeakMap<object, number>;
+  sizes: WeakMap<object, { values: number; characters: number }>;
   normalized: WeakMap<EngineWarning, EngineWarning>;
 }
 
@@ -25,26 +27,36 @@ export function createStoredWarningCache(): StoredWarningCache {
 export function boundedWarningEvidence(warnings: unknown[], cache?: StoredWarningCache): boolean {
   if (warnings.length > MAX_STORED_WARNINGS) return false;
   let total = 0;
+  let characters = 0;
   for (const warning of warnings) {
     const object = warning !== null && typeof warning === 'object' ? warning : undefined;
-    let count = object ? cache?.sizes.get(object) : undefined;
-    if (count === undefined) {
-      count = 0;
+    let size = object ? cache?.sizes.get(object) : undefined;
+    if (size === undefined) {
+      let count = 0;
+      let chars = 0;
       const pending = [{ value: warning, depth: 0 }];
       while (pending.length) {
         const { value, depth } = pending.pop()!;
         if (++count > MAX_WARNING_EVIDENCE_VALUES || depth > MAX_WARNING_EVIDENCE_DEPTH) { count = Infinity; break; }
+        if (typeof value === 'string') {
+          chars += value.length;
+          if (value.length > MAX_WARNING_STRING || chars > MAX_WARNING_CHARACTERS) { count = Infinity; break; }
+        }
         if (value === null || typeof value !== 'object') continue;
         const keys = Reflect.ownKeys(value);
         if (depth === 0 && keys.length > MAX_WARNING_FIELDS) { count = Infinity; break; }
+        for (const key of keys) if (typeof key === 'string') chars += key.length;
+        if (chars > MAX_WARNING_CHARACTERS) { count = Infinity; break; }
         const children = Array.isArray(value) ? Object.values(value) : keys.map(key => Reflect.get(value, key));
         if (count + pending.length + children.length > MAX_WARNING_EVIDENCE_VALUES) { count = Infinity; break; }
         for (const child of children) pending.push({ value: child, depth: depth + 1 });
       }
-      if (object) cache?.sizes.set(object, count);
+      size = { values: count, characters: chars };
+      if (object) cache?.sizes.set(object, size);
     }
-    total += count;
-    if (total > MAX_WARNING_EVIDENCE_VALUES) return false;
+    total += size.values;
+    characters += size.characters;
+    if (total > MAX_WARNING_EVIDENCE_VALUES || characters > MAX_WARNING_CHARACTERS) return false;
   }
   return true;
 }
@@ -71,9 +83,10 @@ export const stopWithoutDetails = (warning: EngineWarning): boolean => hasStopKe
  * oversized details. Live results use storedWarnings directly; saved copies
  * use this bounded representation on both write and read.
  */
-export function restoredWarnings(warnings: EngineWarning[] | undefined, cache?: StoredWarningCache): EngineWarning[] | undefined {
-  if (!Array.isArray(warnings) || boundedWarningEvidence(warnings, cache)) return storedWarnings(warnings, cache);
+export function restoredWarnings(warnings: EngineWarning[] | undefined, cache?: StoredWarningCache, compact = false): EngineWarning[] | undefined {
+  if (!Array.isArray(warnings) || (!compact && boundedWarningEvidence(warnings, cache))) return storedWarnings(warnings, cache);
   const critical: EngineWarning[] = [];
+  let remaining = MAX_WARNING_CHARACTERS;
   // Stop signals take precedence if even the critical list exceeds the cap.
   for (const aborts of [true, false]) {
     for (const warning of warnings) {
@@ -81,9 +94,16 @@ export function restoredWarnings(warnings: EngineWarning[] | undefined, cache?: 
       const readable = readableWarning(warning);
       const stop = hasStopKey(warning);
       if (aborts ? !stop : stop || !readable || warning.priority !== 'HIGH') continue;
-      critical.push({ key: warning.key, message: readable ? warning.message ?? '' : missingStopMessage,
+      const key = stop || (!compact && warning.key.length <= 128) ? warning.key : 'StoredHighPriorityWarning';
+      const original = readable ? warning.message ?? '' : missingStopMessage;
+      const message = !compact && original.length <= MAX_WARNING_STRING && original.length <= remaining
+        ? original : stop ? missingStopMessage : 'A saved high-priority warning has no readable details.';
+      if (!compact && critical.length && remaining < key.length + message.length) break;
+      critical.push({ key, message,
         ...(['LOW', 'NORMAL', 'HIGH'].includes(warning.priority ?? '') ? { priority: warning.priority } : {}),
       });
+      remaining -= key.length + message.length;
+      if (compact) break;
     }
   }
   return [...critical, { key: 'StoredWarningsUnavailable',

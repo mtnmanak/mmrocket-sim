@@ -93,6 +93,20 @@ function render(opts: { launch?: LaunchConditions; route?: Route; geolocation?: 
 const settle = async () => {
   for (let i = 0; i < 8; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 };
+it.each(['40.6524, -119.3551', 'Gerlach'])('BL-2 announces a single place selected from %s', async query => {
+  const { results } = fixture('geocode-gerlach.json') as { results: unknown[] };
+  render({ route: () => ({ body: { results: results.slice(0, 1) } }) });
+  const regions = new Set(host.querySelectorAll('[role="status"]'));
+  typeInto(q('input[aria-label="Place"]'), query);
+  act(() => button('Search')!.click());
+  if (query.startsWith('40')) {
+    expect(host.textContent).not.toContain('Asking Open-Meteo');
+    expect(urls).toEqual([]);
+  }
+  await settle();
+  const note = [...regions].find(region => region.textContent?.includes('Selected'));
+  expect(note?.textContent).toMatch(query.startsWith('40') ? /40\.652° N.*119\.355° W/ : /Gerlach/);
+});
 it('keeps the location outcome in an established status region', async () => {
   render({ geolocation: null });
   const regions = new Set(host.querySelectorAll('[role="status"]'));

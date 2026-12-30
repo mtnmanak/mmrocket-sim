@@ -13,20 +13,26 @@ beforeEach(() => { host = document.createElement('div'); document.body.append(ho
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 it.each([
-  ['late open', ['Keep my design', 'Continue opening']],
-  ['New', ['Save .ork first', 'Discard & start new', 'Cancel']],
-  ['Open', ['Save .ork, then open', 'Open without saving', 'Cancel']],
-  ['link', ['Save mine first', 'Open “Linked”', 'Keep my design']],
-] as const)('Dec21:S3c-b1 uses the expected action order and initial focus for %s', (kind, actions) => {
+  ['late open', false, ['Keep my design', 'Continue opening']],
+  ['New', false, ['Save .ork first', 'Discard & start new', 'Cancel']],
+  ['Open', false, ['Save .ork, then open', 'Open without saving', 'Cancel']],
+  ['link', false, ['Save mine first', 'Open “Linked”', 'Keep my design']],
+  ['New', true, ['Save .ork first', 'Discard & start new', 'Cancel']],
+  ['Open', true, ['Save .ork, then open', 'Open without saving', 'Cancel']],
+  ['link', true, ['Save mine first', 'Open “Linked”', 'Keep my design']],
+  ['named link', false, ['Save mine first', 'Open “Linked[U+201D][U+202E]”', 'Keep my design']],
+] as const)('S3c-b1 uses safe focus for %s (Save blocked: %s)', (kind, blocked, actions) => {
   const lateOpen = vi.fn();
   const show = (ready: boolean) => <><input aria-label="Rocket name" />
     <DesignConfirms lateOpen={ready && kind === 'late open' ? lateOpen : null} tree={{ name: 'Current', components: [] }}
       lossDialog={null} setLossDialog={() => {}} saveLossy={() => {}}
       confirmNew={ready && kind === 'New'} setConfirmNew={() => {}} replaceLoss={null} startNewDesign={() => {}}
-      onSaveOrk={async () => ({ kind: 'cancelled' })}
+      onSaveOrk={async () => ({ kind: 'cancelled' })} nozzleSaveTitle={blocked ? 'Motor is loading' : undefined}
       pendingOpen={ready && kind === 'Open' ? new File([], 'Next.ork') : null}
       setPendingOpen={() => {}} prepareOpenOrk={() => async () => {}}
-      shareOffer={ready && kind === 'link' ? { name: 'Linked', tree: { components: [] }, motors: {}, notes: [] } : null}
+      shareOffer={ready && (kind === 'link' || kind === 'named link') ? {
+        name: kind === 'link' ? 'Linked' : 'Linked\u201d\u202e', tree: { components: [] }, motors: {}, notes: [],
+      } : null}
       setShareOffer={() => {}} applyImported={async () => {}}
       shroudPrompt={null} setShroudPrompt={() => {}} hasOpenMotorQuestion={false} onConvertShrouds={() => {}} />
   </>;
@@ -35,7 +41,8 @@ it.each([
   act(() => root.render(show(true)));
   const buttons = [...host.querySelectorAll('[role="dialog"] .modal-actions button')];
   expect(buttons.map(button => button.textContent?.trim())).toEqual(actions);
-  expect(document.activeElement).toBe(buttons[0]);
+  expect(document.activeElement).toBe(blocked ? buttons.at(-1) : buttons[0]);
+  if (kind === 'named link') expect(host.textContent).toContain('This link opens “Linked[U+201D][U+202E]”.');
 });
 
 it.each(['New', 'Open', 'link', 'Examples', 'Recent', 'Scale', 'bundle', 'unlisted dialog'].flatMap(door => ['motor', 'shroud', 'replacement'].map(kind => ({ door, kind }))))(

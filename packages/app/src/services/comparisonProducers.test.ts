@@ -1471,7 +1471,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // at and after separation, separation before, at and after the charge, and a flight of each.
     // CDX1-NAMES-1: the unchecked-name notice compares with the motor list.
     // App.save covers it. The case fit moved with the shared CDX1 name matcher.
-    'services/rasaeroFile.ts': 309,
+    // Lane B covers negative and zero transition fin dimensions, omitted negative drag
+    // area, and the reported capped stage mass in the RASAero import tests.
+    'services/rasaeroFile.ts': 313,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,
@@ -1521,7 +1523,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // RECOVERY-CHARGES-1 counts the component-id filter for charge marks. It does not compare physical quantities.
     // OR-EXPR-1: + 8, the markup of the <datatypes> block that carries desktop's custom expressions. No figure compared.
     // Row 227 reads the per-motor choice on the delay leaf. digestPick.test covers its round trip.
-    'services/orkFile.ts': 580,
+    // Lane B coalesces wind selector replay and distinguishes readable nozzle exits.
+    // The XML shape, wind-order and nozzle fallback cases are covered by the ORK tests.
+    'services/orkFile.ts': 579,
     // OR-EXPR-1: the entry limit and the text lengths of desktop's custom expressions. documentExpressions.test
     // covers each length and the 100-entry limit. No measured pair.
     'services/documentExpressions.ts': 3,
@@ -1618,7 +1622,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rocksimFile.m3c.test covers the cut records, conversions and staging. No new flight threshold.
     // S1b-b4 / Claude D5 and D8 use mount occupancy and receipt sample counts.
     // rocksimFile.m3c and orkFile.closure cover these display and identity checks.
-    'services/rocksimFile.ts': 355,
+    // Lane B covers zero and negative transition fin dimensions and the two automatic
+    // ring-bore cases in rocksimFile.audit.test and formatLoss.test.
+    'services/rocksimFile.ts': 359,
     'services/runConfiguration.ts': reviewedCensus.app['services/runConfiguration.ts'] + 1,
     'services/statedGuides.ts': 3,
     'services/rocksimMotorEvidence.ts': 3,

@@ -803,7 +803,7 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
     expect(opened.configs[0]?.nozzles).toBeUndefined();
     expect(opened.tree.components[0]!['nozzleExitDiameter']).toBeUndefined();
     expect(noteFlags(opened.notes).filter(n => n.kind === 'I11.motor-nozzle-exits'))
-      .toEqual([expect.objectContaining({ tier: 'information', text: expect.stringMatching(/3 of 4.*No exit stated for Test.*no automatic exit for that stage until you enter one/) })]);
+      .toEqual([expect.objectContaining({ tier: 'information', text: expect.stringMatching(/3 of 4.*No readable exit for Test.*no automatic exit for that stage until you enter one/) })]);
 
     const saved = exportOrk({ name: opened.name, tree: opened.tree, configs: opened.configs,
       activeConfigId: opened.chosenConfigId, motors: opened.motors });
@@ -831,9 +831,9 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
       <subcomponents><stage><subcomponents><bodytube><length>0.4</length><radius>0.1</radius><subcomponents>
       ${Array.from({ length: stated }, (_, i) => mount(`S${i}`, '<nozzleexitdiameter>0.01</nozzleexitdiameter>')).join('')}
       ${Array.from({ length: without }, (_, i) => mount(`N${i + 1}`)).join('')}
-      </subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`).notes.find(n => n.includes('states a nozzle exit for'));
+      </subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`).notes.find(n => n.includes('can read a nozzle exit for'));
     if (!stated) expect(line).toBeUndefined();
-    else expect(line).toContain(without === 3 ? 'No exit stated for N1, N2, N3.' : 'No exit stated for N1, N2, N3, N4, N5 and 3 other motors.');
+    else expect(line).toContain(without === 3 ? 'No readable exit for N1, N2, N3.' : 'No readable exit for N1, N2, N3, N4, N5 and 3 other motors.');
   });
 
   it('ignores an exit wider than its motor case and keeps the stage equivalent', () => {
@@ -854,7 +854,40 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
     expect(reopened.notes.join(' ')).toMatch(/Wide E20.*31\.5 mm.*24 mm.*ignored/);
   });
 
-  it('names a too wide exit once and does not call it unstated', () => {
+  it.each(['', '<nozzleexitdiameter>bad</nozzleexitdiameter>'])('CR-2 and CR-11 summarize unusable exits (%s)', other => {
+    const mount = (name: string, value: string) => `<innertube><motormount><motor><designation>${name}</designation>
+      <diameter>0.018</diameter><delay>none</delay>${value}</motor></motormount></innertube>`;
+    const { notes } = importOrk(`<openrocket version="1.11"><rocket><subcomponents><stage><subcomponents><bodytube><subcomponents>
+      ${mount('Wide', '<nozzleexitdiameter>0.03</nozzleexitdiameter>')}${mount('Other', other)}
+      </subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
+    expect(notes.join(' ')).toMatch(/can read a nozzle exit for 1 of 2.*No readable exit for Other/);
+  });
+
+  it.each([
+    ['unique mount', '0.01<x>2</x>', false, /invalid <mmrmotornozzles>/i],
+    ['duplicate mounts', '0.012', true, /shared mount ID/i],
+  ] as const)('S1a-b5 and S1a-4 ignore an unusable rocket-level exit (%s)', (_name, value, duplicate, warning) => {
+    const mount = (name: string) => `<innertube><id>shared</id><motormount><motor configid="a"><designation>${name}</designation>
+      <diameter>0.018</diameter><delay>none</delay></motor></motormount></innertube>`;
+    const opened = importOrk(`<openrocket version="1.11"><rocket><motorconfiguration configid="a" default="true"/>
+      <mmrmotornozzles><exit mountid="shared" configid="a">${value}</exit></mmrmotornozzles>
+      <subcomponents><stage><subcomponents><bodytube><subcomponents>${mount('A')}${duplicate ? mount('B') : ''}
+      </subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
+    expect(Object.values(opened.motors).map(m => m.statedNozzleExitM)).toEqual(duplicate ? [undefined, undefined] : [undefined]);
+    expect(opened.notes.filter(note => warning.test(note))).toHaveLength(1);
+  });
+
+  it('S1a-g5 keeps the stage exit when the configuration setting contains nested markup', () => {
+    const opened = importOrk(`<openrocket version="1.11"><rocket><motorconfiguration configid="a" default="true"/>
+      <subcomponents><stage><nozzleexitdiameter>0.03</nozzleexitdiameter>
+      <nozzleconfiguration configid="a">0.02<x>5</x></nozzleconfiguration>
+      <subcomponents><bodytube/></subcomponents>
+      </stage></subcomponents></rocket></openrocket>`);
+    expect(opened.tree.components[0]!['nozzleExitDiameter']).toBe(0.03);
+    expect(opened.notes.join(' ')).toContain('keeping the stage nozzle setting');
+  });
+
+  it('names a too wide exit only once', () => {
     const motor = (id: string, name: string, exit: string) => `<motor configid="${id}"><designation>${name}</designation><manufacturer>Test</manufacturer>
       <diameter>0.024</diameter><length>0.07</length><delay>none</delay><nozzleexitdiameter>${exit}</nozzleexitdiameter></motor>`;
     const { notes } = importOrk(`<openrocket version="1.11"><rocket>${['a', 'b', 'c'].map(id => `<motorconfiguration configid="${id}"/>`).join('')}
@@ -862,7 +895,7 @@ describe('.ork nozzle exit diameter round-trip (RASAero power-on drag, #2)', () 
       ${motor('a', 'Wide', '0.0315')}${motor('b', 'Wide', '0.0315')}${motor('c', 'Good', '0.01')}</motormount></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>`);
     expect(notes.filter(n => n.includes('Motor “Wide”: the file states a 31.5 mm nozzle exit'))).toHaveLength(1);
     expect(notes.filter(n => n.includes('states a nozzle exit for 3 of 3'))).toHaveLength(1);
-    expect(notes.join(' ')).not.toContain('No exit stated for Wide');
+    expect(notes.join(' ')).not.toContain('No readable exit for Wide');
   });
 
   it.each(['0.01', '0', '-0.01', 'unreadable', '1000.01', '1e200'])('ORK111-EXIT reads a working motor without configurations with exit %s', raw => {

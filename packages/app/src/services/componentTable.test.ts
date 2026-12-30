@@ -34,6 +34,16 @@ const infoFor = (id: string): ComponentInfo | null => (id === 'n' ? {
 const prefs = { units: INITIAL_UNITS, radiusMode: 'diameter' as const };
 
 describe('componentTable', () => {
+  it.each(['stage', 'parallelstage', 'podset'] as const)('S7c-b3 leaves the placeholder CG blank for a %s', type => {
+    const assembly: ComponentNode = { type, id: 'a', name: 'Assembly', overrideMass: 0.2 };
+    const design = { components: type === 'stage' ? [assembly] : [{ type: 'stage', children: [assembly] } as ComponentNode] };
+    const read = () => ({ ...infoFor('n')!, cgX: 0 });
+    const table = componentTable(design, prefs, read);
+    const cg = table.headers.indexOf('CG (mm from component front)');
+    expect(table.rows.find(row => row[0] === 'Assembly')?.[cg]).toBe('');
+    assembly['overrideCGX'] = 0;
+    expect(componentTable(design, prefs, read).rows.find(row => row[0] === 'Assembly')?.[cg]).toBe(0);
+  });
   it('Dec21:S7c-b2 identifies additive stage overrides in the existing stage row in CSV and XLSX', () => {
     const stage = { ...tree.components[0]!, overrideMass: 0.2 };
     const table = componentTable({ ...tree, components: [stage] }, prefs, id =>

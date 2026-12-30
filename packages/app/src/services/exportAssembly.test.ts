@@ -83,11 +83,14 @@ describe('Dec21:BX-1 ORK export after reopening', () => {
   const classic = { aeroMode: 'classic' as const, effectiveKbf: false, autoSupersonic: false };
   const assemble = (opened = importOrk(file).tree, loaded = testMotor(true, 9), active = 'A',
     slot = 0, launch = DEFAULT_CONDITIONS, aero: { aeroMode: 'classic'; effectiveKbf: boolean; autoSupersonic: boolean } = classic,
-    refusedMotor?: ReturnType<typeof testMotor>) => {
+    refusedMotor?: ReturnType<typeof testMotor>, otherNozzle?: number) => {
     const mounts = motorMounts(opened);
     const id = mounts[slot]!.id!;
     const owner = config({ motors: { [id]: loaded, ...(refusedMotor ? { [mounts[1]!.id!]: refusedMotor } : {}) } });
-    const other = config({ id: 'B', motors: { [id]: testMotor(false, 3) } });
+    const alternative = testMotor(false, 3);
+    if (otherNozzle !== undefined) alternative.spec.designation = 'Different motor';
+    const other = config({ id: 'B', motors: { [id]: alternative },
+      ...(otherNozzle === undefined ? {} : { nozzles: { [opened.components[0]!.id!]: otherNozzle } }) });
     const mountMotors = active === 'A' ? owner.motors : other.motors;
     const assigned = Object.entries(mountMotors);
     const refusedMountIds = active === 'A' && refusedMotor ? [mounts[1]!.id!] : undefined;
@@ -130,6 +133,19 @@ describe('Dec21:BX-1 ORK export after reopening', () => {
     expect(motor?.delay).toBe(delay);
     expect(Object.values(reopened.configs.find(cfg => cfg.id === 'A')!.motors).map(ref => ref.statedDelay)).toEqual([delay]);
     expect(reopened.storedSimulations?.find(sim => sim.configId === 'A')?.data.maxAltitude).toBe(123);
+  });
+
+  it('S7c-b2 exports an inactive flight with its automatic exit and flown Auto delay', () => {
+    const loaded = testMotor(true, 9);
+    const original = assemble(undefined, loaded);
+    const opened = importOrk(file).tree;
+    const stage = opened.components[0]!;
+    stage['nozzleExitDiameter'] = 0.02;
+    const current = assemble(opened, loaded, 'B', 0, DEFAULT_CONDITIONS, classic, undefined, 0.02);
+    const result = write(current, record(original, loaded, 6));
+    expect(result.reopened.configs.find(cfg => cfg.id === 'A')?.nozzles?.[result.reopened.tree.components[0]!.id!]).toBeNull();
+    expect(result.flown).toEqual({ A: { [current.id]: 6 } });
+    expect(result.reopened.storedSimulations?.find(sim => sim.configId === 'A')?.data.maxAltitude).toBe(123);
   });
 
   it('Dec26:BX26-1 keeps the result and the flown Auto delay when the saved file states what the design had left open', () => {

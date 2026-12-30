@@ -206,6 +206,7 @@ export function WeatherDialog({
   const [country, setCountry] = useState(memory.country ?? browserCountry());
   const [places, setPlaces] = useState<GeoPlace[] | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [placeAnnouncement, setPlaceAnnouncement] = useState('');
   const [locateNote, setLocateNote] = useState<string | null>(null);
   const [locatedHere, setLocatedHere] = useState(false);
   const [place, setPlace] = useState<WeatherPlace | null>(initialPlace ? { ...initialPlace } : null);
@@ -247,7 +248,7 @@ export function WeatherDialog({
     abort.current?.abort();
   }, []);
 
-  const begin = (what: 'search' | 'fetch' | 'locate') => {
+  const begin = (what: 'fetch' | 'locate' | null) => {
     abort.current?.abort();
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     abort.current = ctrl;
@@ -283,6 +284,7 @@ export function WeatherDialog({
     setPlaces(null);
     setAnswer(null);
     setNote(null);
+    setPlaceAnnouncement('');
     setDateNote(null);
     // "Today" follows the site unless a chosen or reviewed date is preserved.
     // A chosen one is left alone rather than written back: `date` here may be
@@ -295,17 +297,19 @@ export function WeatherDialog({
   };
 
   const runSearch = async () => {
-    const { id, signal } = begin('search');
+    const { id, signal } = begin(null);
     setNote(null);
+    setPlaceAnnouncement('');
     setPlaces(null);
     try {
-      const out = await searchPlace(query, country || undefined, { signal, fetchImpl });
+      const out = await searchPlace(query, country || undefined, { signal, fetchImpl, onRequest: () => setBusy('search') });
       if (!seq.current.isCurrent(id)) return;
-      if (out.kind === 'place') choosePlace(out.place);
-      else if (out.kind === 'none') setNote(out.message);
+      if (out.kind === 'none') setNote(out.message);
+      else if (out.kind === 'places' && out.places.length !== 1) setPlaces(out.places);
       else {
-        if (out.places.length === 1) choosePlace(placeFromGeo(out.places[0]!));
-        else setPlaces(out.places);
+        const selected = out.kind === 'place' ? out.place : placeFromGeo(out.places[0]!);
+        choosePlace(selected);
+        setPlaceAnnouncement(`Selected ${selected.label}.`);
       }
     } catch (err) {
       if (seq.current.isCurrent(id) && !isCancel(err)) setError(weatherErrorText(err));
@@ -492,7 +496,7 @@ export function WeatherDialog({
           </div>
         )}</div>
         <p className={note ? 'weather-note' : 'sr-only'} role="status">
-          {places ? `${places.length} places found. Choose a place.` : note}
+          {places ? `${places.length} places found. Choose a place.` : note ?? placeAnnouncement}
         </p>
 
         {places && (

@@ -475,6 +475,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     'podset', 'parallelstage', 'boosterset']);
   let partCount = 0;
   const configurationMounts: XmlElement[] = [];
+  const mountIdCounts = new Map<string, number>();
   const refusePartCount = () => {
     if (partCount <= MAX_DESIGN_PARTS) return;
     const error = new Error(`This design has more than ${MAX_DESIGN_PARTS.toLocaleString('en-US')} parts, `
@@ -487,7 +488,11 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     refusePartCount();
     if (el.tagName === 'bodytube' || el.tagName === 'innertube') {
       const mount = el.querySelector(':scope > motormount');
-      if (mount) configurationMounts.push(mount);
+      if (mount) {
+        configurationMounts.push(mount);
+        const id = scalarText(el, ':scope > id');
+        if (id) mountIdCounts.set(id, (mountIdCounts.get(id) ?? 0) + 1);
+      }
     }
     if (el.tagName === 'bodytube') {
       for (const child of el.children) {
@@ -857,7 +862,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
    */
   const noteLowerStageDeployment = (node: ComponentNode, event: string): void => {
     if (!ownFile && event.toLowerCase() === 'lowerstageseparation') {
-      outsideTreeEnums.set(`${String(node.id)}\u0000deployment\u0000${event}`,
+      outsideTreeEnums.set(`${String(node.id)}\u0000deployment\u0000lowerstageseparation`,
         `“${noteField(nameOr(node, 'Recovery device'))}”: deployment event lowerstageseparation is not supported; the app uses the motor ejection charge instead of lower-stage separation. Recovery can open at a different time from desktop OR. Check deployment before flying.`);
     }
   };
@@ -949,18 +954,25 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const recordedDelayMounts = new Map<PluggedMotorEvidence, Set<string>>();
   const unreadDimensions = new Set<string>();
   const nozzleExitsByMount = new Map<string, number>();
+  const statedExitKeys = new Set<string>();
+  const ambiguousExitMounts = new Set<string>();
   const invalidExitAction = 'the exit is left out and the published one is used when available';
   for (const entry of Array.from(rocketEl.querySelectorAll(':scope > mmrmotornozzles > exit'))) {
     const mount = entry.getAttribute('mountid');
     const config = entry.getAttribute('configid');
-    const diameter = parseDecimal(entry.textContent);
+    const diameter = entry.children.length ? NaN : parseDecimal(entry.textContent);
+    const key = JSON.stringify([mount, config]);
+    if (mount && config) statedExitKeys.add(key);
     if (mount && config && Number.isFinite(diameter) && diameter > 0 && diameter <= MAX_DIMENSION_M) {
-      nozzleExitsByMount.set(JSON.stringify([mount, config]), diameter);
+      if ((mountIdCounts.get(mount) ?? 0) > 1) ambiguousExitMounts.add(mount);
+      else nozzleExitsByMount.set(key, diameter);
     } else {
       invalidNumberNote(rocketEl, 'mmrmotornozzles', notes, invalidExitAction);
     }
   }
-  const motorExitEvidence = new Map<XmlElement, { designation: string; exit?: number; tooWide?: boolean }>();
+  for (const id of ambiguousExitMounts) cautionNote(notes, 'I04.nozzle-dimension',
+    `Stored motor nozzle exits for shared mount ID “${noteField(id)}” were ignored. Check the nozzle exits before flying.`);
+  const motorExitEvidence = new Map<XmlElement, { designation: string; exit?: number; stated: boolean; readable: boolean }>();
   const tooWideNoted = new Set<string>();
   /** Each plugged motor's note: where it sits in `notes`, and how many mounts carry it. */
   const pluggedNotes = new Map<string, { at: number; evidence: PluggedMotorEvidence }>();
@@ -1116,12 +1128,14 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         }
       }
       const caseDiameter = num(motorEl, 'diameter', 0, notes, MOTOR_DIMENSIONS, { valid: positive });
-      if (!motorExitEvidence.has(motorEl) && (fileVersion >= 111 || nozzleExitsByMount.size)) {
+      if (!motorExitEvidence.has(motorEl) && (fileVersion >= 111 || statedExitKeys.size)) {
         const config = motorEl.getAttribute('configid');
         const mount = text(el, ':scope > id');
-        const storedExit = nozzleExitsByMount.get(JSON.stringify([mount, config]));
+        const key = JSON.stringify([mount, config]);
+        const storedExit = nozzleExitsByMount.get(key);
+        const nativeFields = fileVersion >= 111 ? Array.from(motorEl.querySelectorAll(':scope > nozzleexitdiameter')) : [];
         const nativeExit = fileVersion < 111 ? undefined : replayXml<number | undefined>(
-          motorEl, ':scope > nozzleexitdiameter', undefined, raw => {
+          motorEl, nativeFields, undefined, raw => {
             const diameter = parseDecimal(raw);
             return Number.isFinite(diameter) && diameter >= 0 && diameter <= MAX_DIMENSION_M ? diameter : undefined;
           }, () => invalidNumberNote(motorEl, 'nozzleexitdiameter', notes, invalidExitAction),
@@ -1134,7 +1148,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
           tooWideNoted.add(wide);
           exit = undefined;
         }
-        motorExitEvidence.set(motorEl, { designation, exit, tooWide: !!wide });
+        const readable = storedExit !== undefined || !!nativeExit;
+        const stated = statedExitKeys.has(key) || (nativeFields.length > 0 && nativeExit !== 0);
+        motorExitEvidence.set(motorEl, { designation, exit, stated, readable });
       }
       const statedNozzleExitM = motorExitEvidence.get(motorEl)?.exit;
       return {
@@ -2040,7 +2056,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   for (const [el, stageId] of stageIds) for (const c of configs) {
     const block = configBlocks(el, 'nozzleconfiguration', c.id).at(-1);
     if (!block) continue;
-    const raw = block.textContent?.trim();
+    const raw = block.children.length ? undefined : block.textContent?.trim();
     const value = raw === 'auto' || raw === 'automatic' ? null : boundedNozzleDiameter(parseDecimal(raw));
     if (raw !== 'auto' && raw !== 'automatic' && value === null) {
       invalidNumberNote(el, 'nozzleconfiguration', notes, 'keeping the stage nozzle setting');
@@ -2139,8 +2155,8 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   );
   const chosenLaunch = readLaunch(simEl, notes);
   const launch = chosenLaunch?.launch;
-  const chosenLaunchKey = launchKey(chosenLaunch, ownFile);
-  const distinctOrkLaunch = simEls.some(sim => sim !== simEl && launchKey(readLaunch(sim, []), ownFile) !== chosenLaunchKey);
+  const chosenLaunchKey = launchKey(chosenLaunch, ownFile, simEl);
+  const distinctOrkLaunch = simEls.some(sim => sim !== simEl && launchKey(readLaunch(sim, []), ownFile, sim) !== chosenLaunchKey);
   const launchForSite = chosenLaunch?.launchForSite;
   const siteOf = (sim: XmlElement) => {
     const conditions = sim.querySelector(':scope > conditions');
@@ -2177,16 +2193,15 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     cautionNote(notes, 'I11.rasaero-staging', old);
   }
   const motorsInFile = [...motorExitEvidence.values()];
-  const missing = motorsInFile.filter(m => m.exit === undefined && !m.tooWide);
-  const stated = motorsInFile.filter(m => m.exit !== undefined).length;
+  const missing = motorsInFile.filter(m => !m.readable);
   // A file that states none needs no line: its motors fly with their published exits, as always.
-  if (stated > 0) {
-    const statedInFile = motorsInFile.length - missing.length;
+  if (motorsInFile.some(m => m.stated)) {
+    const readable = motorsInFile.length - missing.length;
     const all = [...new Set(missing.map(m => noteField(m.designation)))];
     const names = all.length > 6 ? `${all.slice(0, 5).join(', ')} and ${all.length - 5} other motors` : all.join(', ');
     flagNote(notes, { kind: 'I11.motor-nozzle-exits', tier: 'information',
-      text: `The design file states a nozzle exit for ${statedInFile} of ${motorsInFile.length} motor entries across flight configurations.`
-        + (names ? ` No exit stated for ${names}. The app tries their published exits. A firing motor without either exit leaves the stage total unknown, so the app uses no automatic exit for that stage until you enter one.` : '') });
+      text: `${missing.length ? 'The app can read' : 'The design file states'} a nozzle exit for ${readable} of ${motorsInFile.length} motor entries across flight configurations.`
+        + (names ? ` No readable exit for ${names}. The app tries their published exits. A firing motor without either exit leaves the stage total unknown, so the app uses no automatic exit for that stage until you enter one.` : '') });
   }
   if (chosen?.nozzles) importedTree = applyStageNozzles(importedTree, chosen.nozzles);
   // Desktop/current imports retain their placement origin through autosave.
@@ -2467,13 +2482,23 @@ function readWindProfile(cond: XmlElement, launch: Partial<LaunchConditions>, no
   launch.windStdDev = windStdDev;
   launch.windProfileSource = { kind: 'ork' };
   try {
-    const source: unknown = JSON.parse(block?.getAttribute('mmrsource') ?? 'null');
-    if (validWindProfileSource(source)) launch.windProfileSource = source;
+    launch.windProfileSource = boundedWindProfileSource(JSON.parse(block?.getAttribute('mmrsource') ?? 'null')) ?? { kind: 'ork' };
   } catch { /* Desktop files have no app provenance. */ }
   // The rod and every level must use the same rotation, even at a calm pad.
   // NaN is reserved for an unusable profile; the inactive average block cannot
   // supply a bearing for a profile rotated in a different frame.
   return referenceFrom;
+}
+
+/** Keep only the provenance fields used by the app and bounded captions. */
+export function boundedWindProfileSource(source: unknown): LaunchConditions['windProfileSource'] {
+  if (!validWindProfileSource(source)) return undefined;
+  if (source.kind === 'ork') return { kind: 'ork' };
+  const { place, validUnix, surfaceFromDeg, method, retrievedAt, latitudeDeg, longitudeDeg } = source;
+  return { kind: 'open-meteo', place: place.slice(0, 512), validUnix, surfaceFromDeg,
+    ...(method === undefined ? {} : { method }),
+    ...(retrievedAt === undefined ? {} : { retrievedAt: retrievedAt.slice(0, 64) }),
+    ...(latitudeDeg === undefined ? {} : { latitudeDeg, longitudeDeg }) };
 }
 
 function simulationForConfig(doc: XmlDocument, chosenConfigId?: string | null, notes?: string[]) {
@@ -2497,7 +2522,24 @@ function simulationForConfig(doc: XmlDocument, chosenConfigId?: string | null, n
 
 type SiteWind = Pick<Partial<LaunchConditions>, 'windLevels' | 'windAverage' | 'windStdDev' | 'launchRodAimDeg'>;
 
-function launchKey(conditions: ReturnType<typeof readLaunchConditions>, ownFile: boolean): string {
+function unsupportedLaunchValue(root: XmlElement | null | undefined): string | undefined {
+  if (!root) return undefined;
+  const rows = [];
+  const pending = [root];
+  while (pending.length) {
+    const field = pending.pop()!;
+    const attributes = (field as XmlElement & { attributes?: ArrayLike<{ name: string; value: string }> }).attributes;
+    const pairs = Array.from(attributes ?? [], attr => [attr.name, attr.value] as const).sort(([a], [b]) => a.localeCompare(b));
+    const text = field.childNodes ? Array.from(field.childNodes).flatMap(child =>
+      child.nodeType === 3 || child.nodeType === 4 ? [child.nodeValue?.trim() ?? ''] : []).filter(Boolean)
+      : field.children.length ? [] : [field.textContent?.trim() ?? ''].filter(Boolean);
+    rows.push([field.tagName, pairs, text, field.children.length]);
+    for (let i = field.children.length - 1; i >= 0; i--) pending.push(field.children[i]!);
+  }
+  return JSON.stringify(rows);
+}
+
+function launchKey(conditions: ReturnType<typeof readLaunchConditions>, ownFile: boolean, sim?: XmlElement): string {
   const source = conditions?.source;
   return JSON.stringify({
     ...DEFAULT_CONDITIONS,
@@ -2512,6 +2554,8 @@ function launchKey(conditions: ReturnType<typeof readLaunchConditions>, ownFile:
     windAltitudeRef: conditions?.launchForSite ? 'msl' : undefined,
     windFrom: conditions?.windFrom ?? Math.PI / 2,
     rodDirection: conditions?.rodDirection,
+    unsupported: conditions?.unsupported,
+    landingDispersion: unsupportedLaunchValue(sim?.querySelector(':scope > landingdispersion')),
   });
 }
 
@@ -2557,17 +2601,14 @@ function readLaunchConditions(
       { what: 'launch rod angle', field: 'Rod angle', show: deg }, notes);
   }
 
-  const windEls = Array.from(condEl.querySelectorAll(':scope > wind'));
-  const windModelType = text(condEl, ':scope > windmodeltype', notes);
-  // <windmodeltype> names the model the simulation ACTUALLY used. OpenRocket
-  // 24.12 writes a <wind model="multilevel"> block whenever any level exists,
-  // active or not, so scanning the blocks cried wolf on ordinary files: both
-  // designs posted to the beta thread declare "Average" and still tripped it,
-  // telling a first-time user his simulation inputs had silently changed when
-  // nothing had. Only fall back to scanning when the file states no type.
-  const multilevel = windModelType
-    ? windModelType.toLowerCase() === 'multilevel'
-    : windEls.some((w) => (w.getAttribute('model') ?? '').toLowerCase() === 'multilevel');
+  let windModel = 'average';
+  for (const field of condEl.children) {
+    const model = field.tagName === 'wind' ? field.getAttribute('model')
+      : field.tagName === 'windmodeltype' ? scalarText(condEl, [field], notes, windModel) : null;
+    const normalized = model?.trim().toLowerCase();
+    if (normalized === 'average' || normalized === 'multilevel') windModel = normalized;
+  }
+  const multilevel = windModel === 'multilevel';
   const clampGusts = (sd: number) => importLaunchValue(sd, WIND_MS_RANGE,
     { what: 'wind gust standard deviation', field: 'Wind gusts σ', show: ms }, notes);
   const { speed, sd, signedSpeed, from: averageFrom } = readAverageWind(condEl, notes, clampGusts);
@@ -2743,14 +2784,30 @@ function readLaunchConditions(
     if (Number.isNaN(pPa)) pPa = isaPressurePa(standardSite);
   }
   const unsupported: string[] = [];
-  if (wasExtended && humidity > 0) unsupported.push('relative humidity (the app uses dry air, which can give a slightly lower apogee)');
-  if (Array.from(condEl.querySelectorAll(':scope > gravity')).at(-1)?.getAttribute('model') === 'constant') {
+  const unsupportedValues: Record<string, number | string | undefined> = {};
+  if (wasExtended && humidity > 0) {
+    unsupportedValues['humidity'] = humidity;
+    unsupported.push('relative humidity (the app uses dry air, which can give a slightly lower apogee)');
+  }
+  const gravity = Array.from(condEl.querySelectorAll(':scope > gravity')).at(-1);
+  if (gravity?.getAttribute('model') === 'constant') {
+    unsupportedValues['gravity'] = unsupportedLaunchValue(gravity);
     unsupported.push('constant gravity (the app varies gravity with altitude and latitude)');
   }
   const stepper = text(condEl, ':scope > simulationsteppermethod', notes);
-  if (stepper && stepper.toLowerCase() !== 'rk4') unsupported.push(`the “${noteField(stepper)}” stepper (the app uses RK4, which can give a different trajectory)`);
-  if (condEl.querySelector(':scope > draglookup')) unsupported.push('the drag table (the app calculates drag from the design)');
-  if (condEl.querySelector(':scope > stabilitylookup')) unsupported.push('the stability table (the app calculates stability from the design)');
+  if (stepper && stepper.toLowerCase() !== 'rk4') {
+    unsupportedValues['stepper'] = stepper.toLowerCase();
+    unsupported.push(`the “${noteField(stepper)}” stepper (the app uses RK4, which can give a different trajectory)`);
+  }
+  for (const [owner, tag, description] of [
+    [condEl, 'draglookup', 'the drag table (the app calculates drag from the design)'],
+    [condEl, 'stabilitylookup', 'the stability table (the app calculates stability from the design)'],
+  ] as const) {
+    const field = owner?.querySelector(`:scope > ${tag}`);
+    if (!field) continue;
+    unsupportedValues[tag] = unsupportedLaunchValue(field);
+    unsupported.push(description);
+  }
   if (simEl?.querySelector(':scope > landingdispersion')) unsupported.push('landing dispersion (the app does not calculate the spread of possible landing points)');
   if (unsupported.length) cautionNote(notes, 'I25.newer-launch-models',
     `The app did not use these settings from the file: ${unsupported.join('; ')}. Check the launch settings and flight results before flying.`);
@@ -2957,7 +3014,8 @@ function readLaunchConditions(
 
   source.launchGuideAllowance = launch.launchGuideAllowance;
   source.geodeticMethod = launch.geodeticMethod;
-  return { launch, source, windFrom: relativeWindDirection(Number.isNaN(sourceProfileFrom) ? averageFrom : sourceProfileFrom),
+  return { launch, source, unsupported: unsupported.length ? unsupportedValues : undefined,
+    windFrom: relativeWindDirection(Number.isNaN(sourceProfileFrom) ? averageFrom : sourceProfileFrom),
     rodDirection: rodDeg === undefined ? undefined : canonicalRodAimDeg(rodDeg), launchForSite };
 }
 
@@ -3269,6 +3327,7 @@ export interface OrkStoredSimulation {
 function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: boolean): OrkStoredSimulation[] {
   const stored: OrkStoredSimulation[] = [];
   let repairedRunId = false;
+  let warningCharactersLeft = 1024 * 1024;
   for (const sim of simEls) {
     const model = replayXml<{ field: XmlElement; value: OrkExportFlightData['aeroModel'] } | null>(sim, ':scope > aeromodel', null,
       (raw, field) => isAeroModel(raw.trim()) ? { field, value: raw.trim() as OrkExportFlightData['aeroModel'] } : undefined,
@@ -3318,8 +3377,11 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: b
     let unreadableWarnings = false;
     // Future extension versions are opaque, as before; only v1 is our setter.
     const warningFields = Array.from(sim.querySelectorAll(':scope > simwarnings')).filter(field => field.getAttribute('version') === '1');
-    const warnings = replayXml<{ parsed: unknown } | null>(sim, warningFields, null, raw => {
-      try { return { parsed: JSON.parse(raw) as unknown }; } catch { return undefined; }
+    const warnings = replayXml<{ parsed: unknown[]; characters: number } | null>(sim, warningFields, null, raw => {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        return Array.isArray(parsed) ? { parsed, characters: raw.length } : undefined;
+      } catch { return undefined; }
     }, (_field, previous) => {
       unreadableWarnings = true;
       cautionNote(notes, 'I28.stored-warnings', `${unreadable} ${previous ? 'The previous readable warnings were kept.' : 'No warnings could be read.'} ${missingEvidence}`);
@@ -3330,15 +3392,16 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: b
         const parsed = warnings.parsed;
         // Keep readable evidence with an unavailable marker for damaged entries.
         // Optional new fields survive; the display validates them before use.
-        if (validStoredWarnings(parsed)) {
+        const documentLimit = warnings.characters > warningCharactersLeft;
+        if (!documentLimit && validStoredWarnings(parsed)) {
           data.simWarnings = storedWarnings(parsed);
         } else {
           // A too-wide warning never reaches matching. Keep a bounded, explicit
           // unavailable record, including readable stop/HIGH evidence.
-          data.simWarnings = restoredWarnings(parsed as EngineWarning[]);
+          data.simWarnings = restoredWarnings(parsed as EngineWarning[], undefined, documentLimit);
           const kept = data.simWarnings?.filter(w => w.key !== 'StoredWarningsUnavailable') ?? [];
-          const oversized = Array.isArray(parsed) && !boundedWarningEvidence(parsed);
-          const readable = Array.isArray(parsed) && parsed.some(w => readableWarning(w) && w.key !== 'StoredWarningsUnavailable');
+          const oversized = documentLimit || !boundedWarningEvidence(parsed);
+          const readable = parsed.some(w => readableWarning(w) && w.key !== 'StoredWarningsUnavailable');
           const stopLeft = kept.some(stopWithoutDetails) ? 'The stop signal was kept without its original details.' : '';
           const retained = [
             !kept.length && !readable ? 'No warnings could be read.'
@@ -3348,6 +3411,9 @@ function readStoredSimulations(simEls: XmlElement[], notes: string[], appFile: b
           cautionNote(notes, 'I28.stored-warnings',
             `${unreadable} ${retained} ${oversized ? storedWarningLimitNote + ' ' : ''}${missingEvidence}`);
         }
+        const retainedCharacters = !documentLimit && data.simWarnings === parsed ? warnings.characters
+          : JSON.stringify(data.simWarnings ?? []).length;
+        warningCharactersLeft = Math.max(0, warningCharactersLeft - retainedCharacters);
       } catch {
         data.simWarnings = storedWarnings([null] as unknown as EngineWarning[]);
         cautionNote(notes, 'I28.stored-warnings', `${unreadable} No warnings could be read. ${missingEvidence}`);
@@ -3385,6 +3451,26 @@ export function flightDataAttrs(fd: OrkExportFlightData | undefined): string | n
 const hasSummaryData = (fd: OrkExportFlightData | undefined): boolean =>
   Boolean(flightDataAttrs(fd)) || Number.isFinite(fd?.storedDeploymentSpeed)
   || Number.isFinite(fd?.firstOpeningAirspeed) || Number.isFinite(fd?.primaryMountOptimumDelay);
+
+/** Match written motors within this stage before inheriting the on-screen nozzle. */
+export function orkNozzleInheritance(node: ComponentNode, nozzle: number | null, live: Readonly<Record<string, OrkExportMotor>>) {
+  if (!nozzle) return () => nozzle;
+  const mounts: string[] = [];
+  const collect = (nodes: readonly ComponentNode[]) => {
+    for (const child of nodes) {
+      if (child.type === 'parallelstage') continue;
+      if (child.id) mounts.push(child.id);
+      collect(child.children ?? []);
+    }
+  };
+  collect(node.children ?? []);
+  const motorKey = (motors: Readonly<Record<string, OrkExportMotor>>) => JSON.stringify(mounts.flatMap(id => {
+    const motor = Object.hasOwn(motors, id) ? motors[id] : undefined;
+    return motor ? [[id, motor.designation, motor.manufacturer ?? '', motor.exMotorId ?? '']] : [];
+  }));
+  const liveKey = motorKey(live);
+  return (motors: Readonly<Record<string, OrkExportMotor>>) => liveKey !== '[]' && motorKey(motors) === liveKey ? nozzle : null;
+}
 
 export function exportOrk({
   name, tree, motors, launch, configs, activeConfigId, measured, flightData,
@@ -3958,28 +4044,13 @@ export function exportOrk({
       if (nozzle !== null) emit(depth, `<nozzleexitdiameter>${nozzle}</nozzleexitdiameter>`);
     }
     if (!forFingerprint && !writeConfigs.some(c => node.id && Object.hasOwn(c.nozzles ?? {}, node.id))) return;
-    // Without a value of its own a configuration gets what switching to it gives (reconcileConfigTree): the exit on screen
-    // while the same motors are in this stage, automatic with others or none. Off stays off with any motor.
-    const mounts: string[] = [];
-    const collect = (nodes: readonly ComponentNode[]) => {
-      for (const kid of nodes) {
-        if (kid.type === 'parallelstage') continue; // a stage with an exit of its own
-        if (kid.id) mounts.push(kid.id);
-        collect(kid.children ?? []);
-      }
-    };
-    collect(node.children ?? []);
-    const motorKey = (motors: Readonly<Record<string, OrkExportMotor>>) => JSON.stringify(mounts.flatMap(id => {
-      const motor = Object.hasOwn(motors, id) ? motors[id] : undefined;
-      return motor ? [[id, motor.designation, motor.manufacturer ?? '', motor.exMotorId ?? '']] : [];
-    }));
-    const live = motorKey(motorMap);
+    const inherited = orkNozzleInheritance(node, nozzle, motorMap);
     const exits = writeConfigs.map((c): number | null => {
       const owns = node.id && c.nozzles && Object.hasOwn(c.nozzles, node.id);
       return forFingerprint
         ? owns ? boundedNozzleDiameter(c.nozzles![node.id!]) : nozzle
         : c.id === active?.id ? nozzle : owns ? boundedNozzleDiameter(c.nozzles![node.id!])
-          : nozzle === 0 || (live !== '[]' && motorKey(c.motors) === live) ? nozzle : null;
+          : inherited(c.motors);
     });
     // Automatic everywhere needs no entry, and desktop OpenRocket warns about an element it does not know.
     if (!forFingerprint && exits.every(exit => exit === null)) return;
@@ -5490,9 +5561,9 @@ const EXACT_SCALAR_ENUMS = new Set(['clusterconfiguration', 'fairingshape', 'fai
   'dragclass', 'rasaerohardware', 'rasaeropart', 'referencetype', 'type']);
 
 /** All importer text reads use the same replay as numeric and atomic setters. */
-function scalarText(el: XmlElement, selector: string, notes?: string[], fallback: string | null = null,
+function scalarText(el: XmlElement, selector: string | readonly [XmlElement], notes?: string[], fallback: string | null = null,
   onValid?: (field: XmlElement) => void, hasNote?: (note: string) => boolean): string | null {
-  const tag = selector.split('>').at(-1)!.trim();
+  const tag = typeof selector === 'string' ? selector.split('>').at(-1)!.trim() : selector[0].tagName;
   const key = SCALAR_ENUM_KEYS[tag];
   const values = SCALAR_ENUMS[tag] ?? (key ? ENUM_LIMITS[el.tagName]?.[key]?.values
     ?? FIELDS[el.tagName as ComponentType]?.find(f => f.key === key)?.options?.map(([v]) => v) : undefined);
@@ -5725,7 +5796,7 @@ function readAngularSetters(el: XmlElement, node: ComponentNode, notes: string[]
     previousDegrees = degrees;
     return angularRadians(degrees, field);
   }, setter => invalidNumberNote(el, setter.tagName, notes, numericDefault
-    ? fallbackAction(previousDegrees ?? 0, key === 'cant' ? undefined : 'degrees', previousDegrees !== undefined)
+    ? fallbackAction(previousDegrees ?? 0, key === 'cant' && previousDegrees === undefined ? undefined : 'degrees', previousDegrees !== undefined)
     : 'keeping the previous or default angle'));
   if (value !== null) {
     if (value === 0 && (key === 'rotation' || key === 'cant' || key === 'radialDirection')) delete node[key];

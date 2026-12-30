@@ -46,11 +46,18 @@ it.each([
   '<LaunchSite><Altitude>9999</Altitude></LaunchSite>',
   '<Recovery><Event1>True</Event1><EventType1>Apogee</EventType1><Size1>36</Size1><CD1>0.8</CD1></Recovery>',
   '<MachAlt><Item>0.1,1000</Item></MachAlt>',
-  '<SimulationList><Simulation><SustainerEngine>H128W  (AT)</SustainerEngine><SustainerNozzleDiameter>1</SustainerNozzleDiameter></Simulation></SimulationList>',
 ])('retains document-wide RASAero auxiliary selection: %s', payload => {
   const xml = '<RASAeroDocument><RocketDesign><BodyTube><Length>20</Length><Diameter>4</Diameter></BodyTube></RocketDesign></RASAeroDocument>';
   const result = importCdx1(xml.replace('<RocketDesign>', `<Unknown><RASAeroDocument>${payload}</RASAeroDocument></Unknown><RocketDesign>`));
   expect(withoutIds(result)).toEqual(withoutIds(importCdx1(xml.replace('<RocketDesign>', `${payload}<RocketDesign>`))));
+});
+
+it('S1c-b1 ignores simulations from an unrelated RASAero document', () => {
+  const xml = '<RASAeroDocument><RocketDesign><BodyTube><Length>20</Length><Diameter>4</Diameter></BodyTube></RocketDesign></RASAeroDocument>';
+  const payload = '<SimulationList><Simulation><SustainerEngine>H128W  (AT)</SustainerEngine><SustainerNozzleDiameter>1</SustainerNozzleDiameter></Simulation></SimulationList>';
+  const result = importCdx1(xml.replace('<RocketDesign>', `<Unknown><RASAeroDocument>${payload}</RASAeroDocument></Unknown><RocketDesign>`));
+  expect(withoutIds(result)).toEqual(withoutIds(importCdx1(xml)));
+  expect(importCdx1(xml.replace('<RocketDesign>', `${payload}<RocketDesign>`)).configs).toHaveLength(1);
 });
 
 it.each(['simulation', 'loadout'])('ignores RockSim %s inside an unknown accepted-container child', kind => {

@@ -182,6 +182,18 @@ it('S3c-g1 does not report an update after another tab deleted the edited materi
   expect(loadUserMaterials()).toEqual([]);
   expect(host.textContent).toContain('no longer in My materials');
 });
+it('S3c-6 announces an edit removed by a storage event and restores focus', () => {
+  saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 900 }]); mount();
+  click(button('Edit bulk material Mix'));
+  const density = input('Density (kg/m³)');
+  type(density, '1234');
+  act(() => density.focus());
+  localStorage.setItem(USER_MATERIALS_KEY, '[]');
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: USER_MATERIALS_KEY })); });
+  expect(host.querySelector('form')).toBeNull();
+  expect(host.querySelector('[role="status"]')?.textContent).toMatch(/Mix.*another tab.*1234 kg\/m³/);
+  expect(document.activeElement).toBe(host.querySelector('h2'));
+});
 it('refuses to save an edit over a newer density from another tab', () => {
   saveUserMaterials([{ kind: 'bulk', name: 'Mix', density: 900 }]); mount();
   click(button('Edit bulk material Mix'));
@@ -216,6 +228,7 @@ it('renames an unchanged app-seeded density in a decimal-comma locale without ac
   act(() => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(host.querySelector('form')).not.toBeNull();
   expect(loadUserMaterials()[0]?.density).toBe(900.125);
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Write the decimal with a comma, such as 1,235');
   type(input('Density (kg/m³)'), '800,125');
   act(() => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
   expect(loadUserMaterials()[0]?.density).toBe(800.125);

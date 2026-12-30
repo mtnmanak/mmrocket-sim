@@ -1,6 +1,7 @@
 import { MAX_MACH_ALT_ROWS } from './machAltLimits.js';
 import { captureStageMass } from './stageMassOverrides.js';
 import { importedEjectionDelay } from './ejectionDelay.js';
+import { tooWideExitNote } from './exitWidth.js';
 import { noteField } from './noteField.js';
 import { carryFlags, cautionNote, isStringNoteArray, noteFlags } from './importNotes.js';
 import { validStatedGuides } from './statedGuides.js';
@@ -17,10 +18,10 @@ import type { FlightTree, FlightOverrides, MountMotor, SavedConfig } from '../mo
 import { savedConfigLabel } from '../model/design.js';
 import { shortHash, type MotorMeta } from './simReport.js';
 import { APP_VERSION } from '../version.js';
-import { fmtStepS, MIN_IMPORTED_TIME_STEP_S, oversizedTimeStepText, validCdx1SourceEngine, validDesktopPrediction, type MeasuredFigures, type OrkMotorRef } from './orkFile.js';
+import { boundedWindProfileSource, fmtStepS, MIN_IMPORTED_TIME_STEP_S, oversizedTimeStepText, validCdx1SourceEngine, validDesktopPrediction, type MeasuredFigures, type OrkMotorRef } from './orkFile.js';
 import { noticeEqual } from '../prefs/units.js';
 import { validWeatherSnapshot, type WeatherSnapshot } from './weatherSnapshot.js';
-import { validWindLevels, validWindProfileSource } from './windProfile.js';
+import { validWindLevels } from './windProfile.js';
 import { lookupTable } from './xmlUtil.js';
 import type { ImportedSummaryDocument } from './orkFlightData.js';
 import { validDesignFileRef, type DesignFileRef } from './designFileName.js';
@@ -786,17 +787,22 @@ function readSession(restoreRoot: boolean): SessionState | null {
         }
       }
     };
-    const validateStatedExit = (motor: { statedNozzleExitM?: number }) => {
+    const validateStatedExit = (motor: { statedNozzleExitM?: number }, designation: string, diameter: number) => {
       const exit = motor.statedNozzleExitM;
-      if (exit === undefined || finiteNumber(exit) && exit > 0 && exit <= MAX_DIMENSION_M) return;
+      if (exit === undefined) return;
+      const valid = finiteNumber(exit) && exit > 0 && exit <= MAX_DIMENSION_M;
+      const wide = valid ? tooWideExitNote(designation, exit, diameter) : undefined;
+      if (valid && !wide) return;
       delete motor.statedNozzleExitM;
-      const note = 'An invalid motor nozzle exit diameter was left out. The app uses the published exit when available.';
-      if (!(s.treeRestoreNotes ??= []).includes(note)) cautionNote(s.treeRestoreNotes, 'G04.nozzle-repaired', note);
+      const note = wide ?? 'An invalid motor nozzle exit diameter was left out. The app uses the published exit when available.';
+      if (!(s.treeRestoreNotes ??= []).includes(note)) {
+        cautionNote(s.treeRestoreNotes, wide ? 'I11.motor-nozzle-exit-too-wide' : 'G04.nozzle-repaired', note);
+      }
     };
     for (const set of [s.mountMotors ?? {}, ...(s.savedConfigs ?? []).map(c => c.motors)]) {
       for (const mm of Object.values(set)) {
         boundPadMass(mm);
-        validateStatedExit(mm.meta);
+        validateStatedExit(mm.meta, mm.spec.designation, mm.spec.diameter);
       }
     }
     // An EX motor's captured library definition (exMotors.exToMotorSpec), which
@@ -918,7 +924,7 @@ function readSession(restoreRoot: boolean): SessionState | null {
     for (const refs of [s.unmatchedRefs, ...(s.savedConfigs ?? []).map(c => c.unmatchedRefs)]) {
       for (const ref of Object.values(refs ?? {})) {
         boundPadMass(ref);
-        validateStatedExit(ref);
+        validateStatedExit(ref, ref.designation, ref.diameter);
         if (!validCdx1SourceEngine(ref.cdx1SourceEngine)) delete ref.cdx1SourceEngine;
       }
     }
@@ -999,10 +1005,13 @@ function readSession(restoreRoot: boolean): SessionState | null {
         delete s.launch.windLevels;
         delete s.launch.windProfileSource;
         cautionNote(s.treeRestoreNotes ??= [], 'G04.wind-profile-removed', 'Unreadable winds aloft were removed.');
-      } else if (s.launch.windProfileSource !== undefined
-          && (!s.launch.windLevels?.length || !validWindProfileSource(s.launch.windProfileSource))) {
-        delete s.launch.windProfileSource;
-        cautionNote(s.treeRestoreNotes ??= [], 'G04.wind-source-removed', 'Unreadable winds aloft source was removed.');
+      } else if (s.launch.windProfileSource !== undefined) {
+        const source = s.launch.windLevels?.length ? boundedWindProfileSource(s.launch.windProfileSource) : undefined;
+        if (source) s.launch.windProfileSource = source;
+        else {
+          delete s.launch.windProfileSource;
+          cautionNote(s.treeRestoreNotes ??= [], 'G04.wind-source-removed', 'Unreadable winds aloft source was removed.');
+        }
       }
     }
     // Time-step migration (v0.071). Before this release the app took a design

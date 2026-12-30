@@ -107,6 +107,16 @@ describe('the date window', () => {
 });
 
 describe('parseForecast', () => {
+  it('S7d-g2 drops a ragged aloft series while keeping surface weather', () => {
+    const body = fixture('forecast-blackrock-1190m.json') as { hourly: Record<string, unknown[]>; hourly_units: Record<string, string> };
+    body.hourly_units.wind_speed_80m = 'm/s';
+    body.hourly_units.wind_direction_80m = '°';
+    body.hourly.wind_speed_80m = body.hourly.time!.slice(1).map(() => 12);
+    body.hourly.wind_direction_80m = body.hourly.time!.map(() => 90);
+    const sample = parseForecast(body, [1190])[0]!.samples[0]!;
+    expect(sample.windsAloft).toEqual([]);
+    expect(sample.windSpeedMs).not.toBeNull();
+  });
   const skyFields = [
     ['cloud_cover', '%', 65, 'cloudCoverPct'], ['cloud_cover_low', '%', 20, 'cloudCoverLowPct'],
     ['visibility', 'm', 8000, 'visibilityM'], ['dew_point_2m', '°C', 12, 'dewPointC'],
@@ -353,6 +363,12 @@ describe('the hours of the site’s day', () => {
 });
 
 describe('parseCoordinates', () => {
+  it('S7d-b1 associates a hemisphere letter with the number it touches', () => {
+    expect(parseCoordinates('42.50 W71.10')).toMatchObject({ ok: true, latitudeDeg: 42.5, longitudeDeg: -71.1 });
+    expect(parseCoordinates('42.50W 71.10')).toMatchObject({ ok: true, latitudeDeg: 71.1, longitudeDeg: -42.5 });
+    expect(parseCoordinates('42.50 N 71.10 W')).toMatchObject({ ok: true, latitudeDeg: 42.5, longitudeDeg: -71.1 });
+    expect(parseCoordinates('42.50 W 71.10')).toBeNull();
+  });
   it.each(['40.87N119.06W', '+40.87N119.06W', '40.87N119.06W−pin'])(
   'Dec21:S7d-g2 does not resolve a URL embedded in a Google Maps place label (%s)', prefix => {
     const label = `${prefix}.example.com%2Fmaps%3Fq%3D1%2C2`;

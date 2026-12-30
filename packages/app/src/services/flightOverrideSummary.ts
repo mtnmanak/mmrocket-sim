@@ -14,7 +14,7 @@ export type OverrideFamily = 'recovery' | 'separation' | 'ignition';
 export type RecordedFlightOverride = { partName: string } & (
   | { family: 'recovery'; kind: 'parachute' | 'streamer'; flies: DeploymentTuple; own: DeploymentTuple }
   | { family: 'separation'; kind: 'stage'; flies: SeparationTuple; own: SeparationTuple }
-  | { family: 'ignition'; kind: 'motor mount'; flies: IgnitionTuple; own: IgnitionTuple; unlit?: MissingCharge }
+  | { family: 'ignition'; kind: 'motor mount'; flies: IgnitionTuple; own: IgnitionTuple; unlit?: MissingCharge | 'no-source' }
 );
 export interface FlightOverrideSummary {
   records: RecordedFlightOverride[];
@@ -183,11 +183,19 @@ export function describeFlightOverrides(
         const own = overrideFor(tree.ignitionDefaults, id) ?? motor?.ignition ?? { event: 'automatic' as const, delay: 0 };
         const withoutSourceStage = !!tuple && !hasIgnitionSourceStage(tree, id);
         if (tuple && ignitionOverrideFliesDifferently(own, tuple, withoutSourceStage, automaticIgnitionAtLaunch(tree, id))) {
-          const unlit = missingIgnitionCharge(tree, id, tuple.event, sourceMotors, overrides, charges ??= ignitionChargeContext(tree, sourceMotors, overrides));
-          records.push({ family: 'ignition', kind: 'motor mount', partName: nameOr(node, 'motor mount'),
-            flies: { ...tuple }, own: { ...own }, ...(unlit ? { unlit } : {}) });
-          add(node, 'ignition', 'motor mount', describeFlownIgnition(tuple), describeFlownIgnition(own),
-            unlitIgnitionReason(tuple.event, withoutSourceStage) ?? unlit);
+          // Both events use the same upstream motors, ignitions and separations.
+          const unlitReason = (setting: IgnitionTuple) => {
+            const certain = unlitIgnitionReason(setting.event, withoutSourceStage);
+            if (certain) return certain;
+            charges ??= ignitionChargeContext(tree, sourceMotors, overrides);
+            return missingIgnitionCharge(tree, id, setting.event, sourceMotors, overrides, charges);
+          };
+          const unlit = unlitReason(tuple);
+          if (!unlit || !unlitReason(own)) {
+            records.push({ family: 'ignition', kind: 'motor mount', partName: nameOr(node, 'motor mount'),
+              flies: { ...tuple }, own: { ...own }, ...(unlit && unlit !== 'never' ? { unlit } : {}) });
+            add(node, 'ignition', 'motor mount', describeFlownIgnition(tuple), describeFlownIgnition(own), unlit);
+          }
         }
       }
       if (node.children) visit(node.children);
@@ -220,7 +228,8 @@ export function describeFlightOverrides(
 
 /** "not ignite because …" for a recorded ignition override that has no charge to wait for. */
 export function recordedUnlitText(record: RecordedFlightOverride): string | undefined {
-  return record.family === 'ignition' && record.unlit && Object.hasOwn(CHARGE_REASON, record.unlit)
+  return record.family === 'ignition' && record.unlit
+    && (record.unlit === 'no-source' || Object.hasOwn(CHARGE_REASON, record.unlit))
     ? unlitIgnitionText(record.unlit) : undefined;
 }
 

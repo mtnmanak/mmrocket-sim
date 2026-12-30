@@ -174,9 +174,10 @@ export async function guardPrecache(
   } catch {
     alreadyTried = true; // no flag, so "once" could not be promised
   }
+  const replaced = () => reg.active && reg.active !== worker;
   const readReady = async (): Promise<boolean> => {
     const { ready } = await countPrecache(reg.scope, env.caches);
-    if (reg.active && worker !== reg.active) throw new Error('Active worker changed during precache check.');
+    if (replaced()) throw new Error('Active worker changed during precache check.');
     return ready;
   };
   let precacheReady: boolean;
@@ -196,13 +197,14 @@ export async function guardPrecache(
     const wasUnregistered = unregistered;
     if (blocked()) return 'held';
     // Another tab may have installed a healthy worker while this repair waited.
+    if (replaced()) return 'precache-ok';
     try { if (!unregistered && await readReady()) return 'precache-ok'; }
-    catch { return 'unknown'; }
+    catch { return replaced() ? 'precache-ok' : 'unknown'; }
     if (!unregistered) {
       if (!env.online() || (!serverChecked && !(await env.serverAnswers()))) return 'server-silent';
       // The server query may overlap another tab activating a healthy worker.
       try { if (await readReady()) return 'precache-ok'; }
-      catch { return 'unknown'; }
+      catch { return replaced() ? 'precache-ok' : 'unknown'; }
       if (blocked()) return 'held';
       // An answer to another question can have arrived during the server check: this worker repairs its own copy.
       // Or an update takes over: its worker belongs to the same registration. (A click that resumes this repair shows as applying too.)
@@ -239,7 +241,7 @@ export async function guardPrecache(
     let cacheRefilled = false;
     if (wasUnregistered) {
       try { cacheRefilled = await readReady(); }
-      catch { return 'unknown'; }
+      catch { return replaced() ? 'precache-ok' : 'unknown'; }
     }
     // Check the origin after unregistering, including on retries after a
     // cancelled leave prompt. The browser can still report that it is online.

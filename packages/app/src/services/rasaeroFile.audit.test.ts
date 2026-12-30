@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it } from 'vitest';
 import type { ComponentNode } from '@online-openrocket/engine';
-import { importCdx1 } from './rasaeroFile.js';
+import { cdx1SurfaceFinish, exportCdx1, importCdx1 } from './rasaeroFile.js';
 import { attachedOf, planConfigSwitch, planImport, resolveImportMotors } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { addExMotors, exToDbEntry, exToMotorSpec, parseEng } from './exMotors.js';
@@ -25,6 +25,79 @@ const motor = (designation: string, launchMassKg: number) => ({
   designation, launchMassKg, lengthM: 0.4, cgXFromFrontM: 0.2,
 });
 beforeEach(() => localStorage.clear());
+
+it('S1c-b1 reads simulations only from the selected design document', () => {
+  const design = file(simulation('Real  (AT)')).replace('<RocketDesign>',
+    `<Other><SimulationList>${simulation('Stray  (AT)')}</SimulationList></Other><RocketDesign>`);
+  const opened = importCdx1(design);
+  expect(opened.configs).toHaveLength(1);
+  expect(Object.values(opened.motors).map(ref => ref.designation)).toEqual(['Real']);
+});
+
+it('S1c-b6 describes the Modified Barrowman flag after saving and opening', () => {
+  const { tree } = importCdx1(file());
+  const opened = importCdx1(exportCdx1({ name: 'Saved', tree, motors: {} }), { aeroChoice: 'kbf' });
+  expect(opened.notes.find(note => note.includes('Modified Barrowman'))).toMatch(/^Modified Barrowman is off in this file/);
+});
+
+it('S1c-8 describes the stated launch figures on a reopened calculation', () => {
+  const { tree } = importCdx1(file());
+  const opened = importCdx1(exportCdx1({ name: 'Saved', tree, motors: {}, launchMassKg: 2, launchCgM: 0.7 }));
+  expect(opened.notes.join('\n')).toContain('launch weight and CG stated in the simulation');
+});
+
+it.each([-1, 0])('S1c-b8 reports a negative transition tip chord and keeps a deliberate zero quiet (%s)', tip => {
+  const design = file().replace('</RocketDesign>', `<Transition><Length>5</Length><FrontDiameter>4</FrontDiameter>
+    <RearDiameter>3</RearDiameter><Fin><Chord>3</Chord><TipChord>${tip}</TipChord><Span>2</Span></Fin></Transition></RocketDesign>`);
+  const opened = importCdx1(design);
+  expect(opened.notes.some(note => /TipChord.*triangle/.test(note))).toBe(tip < 0);
+});
+
+it.each([0, -1])('A1025:52 sibling warns about a RASAero transition fin with span %s', span => {
+  const design = file().replace('</RocketDesign>', `<Transition><Length>5</Length><FrontDiameter>4</FrontDiameter>
+    <RearDiameter>3</RearDiameter><Fin><Chord>3</Chord><TipChord>2</TipChord><Span>${span}</Span></Fin></Transition></RocketDesign>`);
+  expect(importCdx1(design).noteTiers?.some(note => note.tier === 'caution' && /Span.*no usable fin/.test(note.text))).toBe(true);
+});
+
+it.each([-3, 0])('S1c-b9 reports an omitted negative protuberance area and keeps zero quiet (%s)', area => {
+  const design = file().replace('</BodyTube>',
+    `<Protuberance><StreamlinedWithBaseDrag>${area}</StreamlinedWithBaseDrag></Protuberance></BodyTube>`);
+  expect(importCdx1(design).notes.some(note => /StreamlinedWithBaseDrag.*drag was omitted/.test(note))).toBe(area < 0);
+});
+
+it('S1c-b10 distinguishes the stored exit of an excluded booster from the flown exit', () => {
+  const sim = simulation('M787  (KIP)').replace('</Simulation>', '<IncludeBooster1>False</IncludeBooster1>'
+    + '<SustainerNozzleDiameter>2</SustainerNozzleDiameter><Booster1NozzleDiameter>3</Booster1NozzleDiameter></Simulation>');
+  const design = file(sim).replace('</RocketDesign>', '<Booster><Length>30</Length><Diameter>4</Diameter></Booster></RocketDesign>');
+  const note = importCdx1(design).notes.find(n => n.startsWith('Nozzle exit diameter:'));
+  expect(note).toMatch(/Sustainer .*the value RASAero flies with.*Booster .*stored.*RASAero does not fly this stage/);
+});
+
+it('S1c-b11 adds the wetted areas of both finishes written as Polished', () => {
+  const children: ComponentNode[] = [
+    { type: 'bodytube', finish: 'finishpolished', length: 0.33, outerRadius: 0.05 },
+    { type: 'bodytube', finish: 'polished', length: 0.32, outerRadius: 0.05 },
+    { type: 'bodytube', finish: 'normal', length: 0.35, outerRadius: 0.05 },
+  ];
+  expect(cdx1SurfaceFinish({ components: [{ type: 'stage', children }] }).surface).toBe('Polished');
+});
+
+it('S1d-b5 previews loss of the booster’s own separation when exporting the override', () => {
+  const { tree } = importCdx1(file().replace('</RocketDesign>', '<Booster><Length>30</Length><Diameter>4</Diameter></Booster></RocketDesign>'));
+  const stage = tree.components[1]!;
+  stage['separationEvent'] = 'burnout';
+  stage['separationDelay'] = 5;
+  const mount = stage.children!.find(part => part.type === 'bodytube')!;
+  mount['motorMount'] = true;
+  const notes: string[] = [];
+  const saved = exportCdx1({ name: 'Saved', tree, motors: {
+    [mount.id!]: { designation: 'M787', manufacturer: 'KIP', cdx1SourceEngine: 'M787  (KIP)' },
+  }, notes, overrides: {
+    separations: { [stage.id!]: { separationEvent: 'burnout', separationDelay: 2, separationAltitude: 200 } },
+  } });
+  expect(notes.join('\n')).toMatch(/Booster.*own separation setting/);
+  expect(saved).toContain('<Booster1SeparationDelay>2</Booster1SeparationDelay>');
+});
 
 it('Dec21:BX-23 keeps rejected launch figures without claiming overrides were cleared', () => {
   const imported = importCdx1(file(simulation('M787  (KIP)')));

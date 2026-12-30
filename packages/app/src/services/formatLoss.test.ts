@@ -410,7 +410,7 @@ describe('lossy fix regressions', () => {
     const report = checkFormatLoss('rkt', d);
     expect(report.refused).toBeNull();
     expect(report.losses.join('\n')).toMatch(/Solid ring.*solid centering ring.*inside diameter 0.*automatic hole/);
-    expect(report.losses.join('\n')).toContain('reopens with a hole sized to the motor tube. Save as .ork to keep it solid.');
+    expect(report.losses.join('\n')).toContain('It stays solid until a tube passes through it. Save as .ork to keep it solid.');
     for (const radius of [undefined, 0.015]) {
       ring['innerRadius'] = radius;
       expect(line('rkt', d, 'solid centering ring')).toBe(false);

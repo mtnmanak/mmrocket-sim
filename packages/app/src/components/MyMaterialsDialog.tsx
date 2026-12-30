@@ -14,6 +14,7 @@ import {
 } from '../services/userMaterials.js';
 import { captureExportDownloadFallback, downloadBlob } from '../services/saveFile.js';
 import { handoffFocus } from './useFocusHandoff.js';
+import { noteField } from '../services/noteField.js';
 
 export const MATERIAL_STORAGE_FAILURE = 'My materials could not be saved in this browser. Storage may be full or blocked.';
 export const MATERIAL_EXPORT_ADVICE = 'Export CSV to keep a copy before trying again.';
@@ -42,6 +43,15 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusAfterEdit = useRef<string | null>(null);
   const focusEditName = useRef(false);
+  useEffect(() => {
+    if (!available || !editing || materials.some(m => userMaterialKey(m) === editing.key)) return;
+    const typed = editing.density.text.trim();
+    const density = typed ? `The unsaved density was “${noteField(typed, 80)} ${editing.density.unit}”.` : 'The density field was blank.';
+    setMessageText(`“${noteField(editing.original.name)}” was deleted in another tab. ${density}`);
+    setMessageTier('caution');
+    setEditing(null);
+    if (document.activeElement === document.body || !document.activeElement?.isConnected) heading.current?.focus();
+  }, [available, editing, materials]);
   useEffect(() => {
     if (focusEditName.current) {
       document.getElementById(`${uid}-name`)?.focus();
@@ -138,10 +148,12 @@ export function MyMaterialsDialog({ onClose }: { onClose: () => void }) {
                 e.preventDefault();
                 const draft = { ...edit.draft, density: densitySi ?? NaN };
                 const fieldUnits = kind === 'bulk' ? prefs.units : { ...prefs.units, density: 'kg/m³' };
-                const problem = materialProblem(draft, fieldUnits);
+                const separatorProblem = densitySi === null && readDecimal(edit.density.text, false) !== null
+                  ? 'Write the decimal with a comma, such as 1,235.' : undefined;
+                const problem = separatorProblem ?? materialProblem(draft, fieldUnits);
                 if (problem) {
                   setMessage(problem);
-                  const densityProblem = materialProblem({ ...m, density: draft.density }, fieldUnits);
+                  const densityProblem = separatorProblem ?? materialProblem({ ...m, density: draft.density }, fieldUnits);
                   flushSync(() => setDensityError(densityProblem ?? ''));
                   if (densityProblem) densityField.current?.focus();
                   return;
