@@ -139,6 +139,7 @@ import { adjustableDelayRange, delayConstraint, delayPolicy, fixedPluggedOnly, i
 import { FixedMotorDelayPicker } from './components/FixedMotorDelayPicker.js';
 import { autoDelayCardText } from './components/MountDelayReport.js';
 import { installedMounts, reflyRun } from './services/flightRunner.js';
+import { prepareSharedFlight } from './services/sharedFlight.js';
 import { flyBuiltDesign } from './services/simulateDesign.js';
 import { flyImpulseBand, type ImpulseBand } from './services/impulseBand.js';
 import type { FinishComparison } from './services/finishComparison.js';
@@ -3204,6 +3205,29 @@ export function App() {
   const launchInProgress = simulating || reflying !== null;
   const launchReady = canLaunch && !launchInProgress;
   const launchMotorRefusal = loadoutRefusalMessage(savedConfigs.find(c => c.id === activeConfigId), tree);
+  const launchInputs = (flightBuild: NonNullable<typeof built>, primaryMountId: string) => ({
+    measuredDryMassKg: measured.massKg,
+    publishedExit: (id: string) => !id.startsWith('ex:') && nozzleDbFailed() ? undefined : publishedExit(id),
+    weatherSnapshot: weather,
+    units: prefs.units,
+    advisoryLimits: prefs.flightAdvisories,
+    safetyLimits: prefs.safetyLimits,
+    built: flightBuild,
+    tree: flownTree,
+    mountPaths,
+    nozzleCaution: nozzleLoadCaution(flightTree, stageMotorLoadout, publishedExit, { aeroMode, effectiveKbf }, nozzleDbFailed()),
+    flightOverrides: launchOverrideSummary?.records ?? [],
+    derived: { mounts, stageList, assigned, effectiveSupersonic, primaryMountId },
+    launch,
+    aero: { aeroMode, effectiveKbf },
+    activeConfigId,
+    savedConfigs,
+    // The working set, so an unnamed configuration's label names the motors that fly.
+    working: { motors: mountMotors, unmatchedRefs },
+    // Stamped from the SAME key every comparison uses (`provenanceKey`,
+    // below), so the two cannot be assembled apart.
+    provenance: provenanceKey,
+  });
   const onLaunch = (options?: unknown) => {
     if (motorChoicePending()) return;
     const link = options && typeof options === 'object' && 'fromLink' in options && options.fromLink === true
@@ -3273,27 +3297,7 @@ export function App() {
         const { flight, run: report, compareFinishes, scanWindReserve } = await flyBuiltDesign({
           deferWindReserve: true,
           compareFinishes: prefs.compareFinishes,
-          measuredDryMassKg: measured.massKg,
-          publishedExit: id => !id.startsWith('ex:') && nozzleDbFailed() ? undefined : publishedExit(id),
-          weatherSnapshot: weather,
-          units: prefs.units,
-          advisoryLimits: prefs.flightAdvisories,
-          safetyLimits: prefs.safetyLimits,
-          built,
-          tree: flownTree,
-          mountPaths,
-          nozzleCaution: nozzleLoadCaution(flightTree, stageMotorLoadout, publishedExit, { aeroMode, effectiveKbf }, nozzleDbFailed()),
-          flightOverrides: launchOverrideSummary?.records ?? [],
-          derived: { mounts, stageList, assigned, effectiveSupersonic, primaryMountId },
-          launch,
-          aero: { aeroMode, effectiveKbf },
-          activeConfigId,
-          savedConfigs,
-          // The working set, so an unnamed configuration's label names the motors that fly.
-          working: { motors: mountMotors, unmatchedRefs },
-          // Stamped from the SAME key every comparison uses (`provenanceKey`,
-          // below), so the two cannot be assembled apart.
-          provenance: provenanceKey,
+          ...launchInputs(built, primaryMountId),
           // Rebuilds the engine handle with the flag on after this callback
           // finishes, so the design's displayed statics follow the flight. The
           // runner calls it after its last await: on a design opened meanwhile
@@ -7565,6 +7569,8 @@ export function App() {
               const generation = documentGeneration.current;
               const saveId = ++saveCounter.current;
               const request: { id: string; designFingerprint?: string } = { id: reportRun.id };
+              const replay = designNow.current;
+              const flightRunning = flightHoldsHandle.current;
               preparingBundles.current.add(request);
               void (async () => {
                 try {
@@ -7573,6 +7579,17 @@ export function App() {
                   if (generation !== documentGeneration.current) return;
                   setBundleSource({
                     design,
+                    prepare: signal => prepareSharedFlight(reportRun, {
+                      input: built && primaryMountId ? { ...launchInputs(built, primaryMountId), onSupersonicUpgrade: () => {} } : null,
+                      restore: { supersonic: effectiveSupersonic, kbf: effectiveKbf, hybrid: effectiveHybrid },
+                      nozzlePending, flightHoldsHandle, flightRunning, afterPaint,
+                      stillMatches: () => replayStillMatches(generation, replay),
+                      hold: () => {
+                        const release = holdFlightBuild();
+                        postFlightHandleHolds.current += 1;
+                        return () => { release(); postFlightHandleHolds.current -= 1; };
+                      },
+                    }, signal),
                     run: request.designFingerprint ? { ...reportRun, designFingerprint: request.designFingerprint } : reportRun,
                     changedSince: inspectedSummary ? null : changedSinceRun(reportRun, provenanceKey),
                     ...(!inspectedSummary && shownResult ? { result: shownResult } : {}),

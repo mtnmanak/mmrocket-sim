@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { Modal } from './Modal.js';
 import { Note } from './Note.js';
@@ -11,9 +11,12 @@ import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { timedName } from '../services/fileName.js';
 import { captureExportDownloadFallback, exportDownloadFallbackNote, saveFile } from '../services/saveFile.js';
+import { replayAdvice, type SharedFlight } from '../services/sharedFlight.js';
 import { newestRealFlight, realFlightMeasurements } from '../services/realFlights.js';
 
-export type FlightDataBundleSource = Omit<FlightDataBundleInput, 'includeCoordinates' | 'measurements' | 'attachment'>;
+export type FlightDataBundleSource = Omit<FlightDataBundleInput, 'includeCoordinates' | 'measurements' | 'attachment' | 'sharedFlight'> & {
+  prepare?: (signal: AbortSignal) => Promise<SharedFlight>;
+};
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 type BundleDraft = UnitDraft & { originalSi?: number };
 const MEASUREMENT_ERROR = Symbol('measurement error');
@@ -25,6 +28,25 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
   const { prefs } = usePrefs();
   const units = prefs.units;
   const [includeCoordinates, setIncludeCoordinates] = useState(false);
+  // A fingerprint can arrive while the dialog is open. Only a new preparation request
+  // replaces the flight, never an edit to the form or a change of coordinate consent.
+  const { prepare } = source;
+  const [prepared, setPrepared] = useState<{ request: typeof prepare; copy?: SharedFlight; error?: string }>();
+  useEffect(() => {
+    if (!prepare) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void prepare(signal).then(copy => {
+      if (!signal.aborted) setPrepared({ request: prepare, copy });
+    }, (error: unknown) => {
+      if (!signal.aborted) setPrepared({ request: prepare,
+        error: error instanceof Error ? error.message : 'The app could not repeat this flight.' });
+    });
+    return () => controller.abort();
+  }, [prepare]);
+  const current = prepared?.request === prepare ? prepared : undefined;
+  const sharedFlight = current?.copy;
+  const unavailable = prepare ? current?.error : 'The app could not repeat this flight.';
   const [altimeterType, setAltimeterType] = useState('');
   const [notes, setNotes] = useState('');
   const newest = newestRealFlight(source.realFlights?.filter(flight => flight.runId === source.run.id) ?? []);
@@ -45,12 +67,13 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
   const weatherCredit = flightDataBundleWeatherCredit(source);
   const longitudeComparison = flightDataBundleLongitudeComparison(source);
   const basePreview = useMemo(() => {
+    if (!includeCoordinates && !sharedFlight) return { files: null, notices: [], error: '' };
     try {
-      return { ...flightDataBundleContents({ ...source, includeCoordinates, measurements: {
+      return { ...flightDataBundleContents({ ...source, includeCoordinates, sharedFlight, measurements: {
         altimeterType: '', apogeeM: null, maxVelocityMs: null, liftoffMassKg: null, notes: '',
       }, ...(attachment ? { attachment } : {}) }), error: '' };
     } catch (e) { return { files: null, filename: '', notices: [], error: e instanceof Error ? e.message : String(e) }; }
-  }, [source, includeCoordinates, attachment]);
+  }, [source, includeCoordinates, sharedFlight, attachment]);
   const previewText = useMemo(() => Object.fromEntries(Object.entries(basePreview.files ?? {})
     .filter(([path]) => !path.startsWith('attachment/'))
     .map(([path, bytes]) => [path, strFromU8(bytes)])), [basePreview]);
@@ -86,14 +109,13 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
   };
   const preview = { ...basePreview, files };
   const download = async (form: HTMLFormElement) => {
-    if (saving.current || reading) return;
+    if (saving.current || reading || !preview.files) return;
     setError(''); setStatus('');
     if (firstErrorId) {
       setError(MEASUREMENT_ERROR);
       firstInvalid.current?.focus();
       return;
     }
-    if (!preview.files) { setError(preview.error); firstInvalid.current?.focus(); return; }
     const receiveOutside = captureExportDownloadFallback();
     const active = document.activeElement;
     if (active && form.contains(active) && (active.matches('button[type="submit"]') || active.closest('fieldset'))) {
@@ -133,7 +155,7 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
       </Note>
       <p>{source.run.exportContext ? 'Launch settings and the weather receipt are from the selected run. The receipt may differ from the launch settings after manual edits. A null weather receipt means none was recorded.'
         : 'Launch settings and weather were not recorded with this older run. Their bundle entry is null; current settings remain in the current design file.'}
-        {' '}{source.result ? 'Available per-step data may be sampled.' : 'Only the saved summary is available; raw time series are not saved in run history.'}</p>
+        {' '}{!includeCoordinates || source.result ? 'Available per-step data may be sampled.' : 'Only the saved summary is available; raw time series are not saved in run history.'}</p>
       {weatherCredit.openMeteo && <p><WeatherCredit geoNames={includeCoordinates && weatherCredit.geoNames} /></p>}
       <form noValidate onSubmit={e => { e.preventDefault(); void download(e.currentTarget); }}>
         <fieldset disabled={busy}>
@@ -176,25 +198,27 @@ export function FlightDataBundleDialog({ source, onClose }: { source: FlightData
           <label className="bundle-coordinate-choice"><input type="checkbox" checked={includeCoordinates}
             onChange={e => setIncludeCoordinates(e.target.checked)} /> Include launch site coordinates</label>
           <p>{includeCoordinates ? 'Latitude and longitude are included in the design, recorded launch/weather data and available flight series.'
-            : 'Structured latitude, longitude and weather place labels are left out of all bundle files. The design file then lacks its original site coordinates; enter them again before using it for another simulation. The site altitude stays in, because the flight depends on it, and so does any weather time zone. The latitude can still be calculated from the flight data, and the weather details can narrow down the place. If the site must stay private, do not share this bundle.'}
+            : 'Without the coordinates, the app flies the rocket again at 45 degrees latitude for the bundle. The numbers differ slightly from the flight on screen. The app leaves out latitude, longitude and weather place labels. Enter the coordinates again before flying the design file. The site altitude stays in. Weather, the time zone, names, notes, a data log and saved real flights can still point to the place. If the site must stay private, do not share this bundle.'}
             {' '}Design names, comments, your notes, and attachment contents are unchanged. Check them for location or personal details before sharing.</p>
         </fieldset>
+        <p role="status">{!includeCoordinates && !sharedFlight && (unavailable
+          ? [unavailable, replayAdvice].join(' ') : 'Preparing the bundle flight at 45 degrees latitude…')}</p>
         <h3>Inside this ZIP</h3>
         {preview.notices.length > 0 && <Note tier="caution">{preview.notices.map(n => <p key={n}>{n}</p>)}</Note>}
         <p>Expand each file to review its exact contents before downloading. JSON measurements use null for unknown values.
           {' '}The attachment is copied unchanged and is not displayed here.</p>
-        {preview.files ? flightDataBundleFiles(!!source.result, attachment?.name, !!preview.files['real-flights.json']).map(f => <details key={f.path}>
+        {preview.files ? flightDataBundleFiles(!!preview.files['flight-data.csv'], attachment?.name, !!preview.files['real-flights.json']).map(f => <details key={f.path}>
           <summary>{f.path} ({preview.files![f.path]!.byteLength} bytes)</summary>
           <p>{f.description}</p>
           {!f.path.startsWith('attachment/') && <pre tabIndex={0}>{f.path === 'measurements.json'
             ? strFromU8(preview.files![f.path]!) : previewText[f.path]}</pre>}
-        </details>) : <Note tier="information" as="p">Preview unavailable: {preview.error}</Note>}
+        </details>) : preview.error && <Note tier="information" as="p">Preview unavailable: {preview.error}</Note>}
         {/* Always mounted (audit 2026-09-22): an alert inserted with its text already in place is announced unreliably. */}
         <div className="bundle-alert" role="alert">{alertText && <Note tier="information" as="p">{alertText}</Note>}</div>
         <p role="status">{status}</p>
         <div className="modal-actions">
           <button ref={closeButton} type="button" className="file-btn" onClick={onClose}>Close</button>
-          <button type="submit" className="file-btn file-btn-primary" disabled={busy || reading} aria-busy={busy}>Download ZIP</button>
+          <button type="submit" className="file-btn file-btn-primary" disabled={busy || reading || !preview.files} aria-busy={busy}>Download ZIP</button>
         </div>
       </form>
     </div>

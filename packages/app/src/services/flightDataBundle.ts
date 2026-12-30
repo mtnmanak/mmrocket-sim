@@ -11,6 +11,8 @@ import { validRunExportContext } from './runExportContext.js';
 import { WEATHER_CREDIT, weatherUsesGeoNames, windProfileUsesGeoNames } from './weatherSnapshot.js';
 import { flownLongitudeDeg } from './launchConditions.js';
 import { invalidRecordedSafetyLimits } from './safetyLimits.js';
+import type { SharedFlight } from './sharedFlight.js';
+import { freezeRealFlightSimulation } from './realFlightComparison.js';
 import { realFlightArchive, type RealFlight } from './realFlights.js';
 
 export interface FlightMeasurements {
@@ -24,7 +26,8 @@ export interface FlightDataBundleInput {
   design: OrkTreeExportInput;
   run: SimRun;
   changedSince: string[] | null;
-  /** Already held for this selected run; exporting never re-flies a rocket. */
+  /** The selected run's series is used only with coordinate consent. */
+  sharedFlight?: SharedFlight;
   result?: FlightResult;
   includeCoordinates: boolean;
   measurements: FlightMeasurements;
@@ -90,28 +93,34 @@ function withoutCoordinates(value: unknown): unknown {
   }));
 }
 
-/** Columns that state the latitude in other words: gravity depends on it (and thrust-to-weight on gravity,
- * with thrust and mass in the columns beside it), and so does the Coriolis acceleration. This does not hide
- * the latitude: in a vertical climb (thrust - drag) / mass - acceleration still gives gravity, and similar sums
- * work on a tilted guide and under a parachute. The dialog and the guide say so. */
-const LATITUDE_COLUMNS = new Set(['g', 'Twr', 'Ac']);
-function withoutLatitudeColumns(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutLatitudeColumns);
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, key === 'series' && v !== null && typeof v === 'object'
-    ? Object.fromEntries(Object.entries(v).filter(([column]) => !LATITUDE_COLUMNS.has(column))) : withoutLatitudeColumns(v)]));
+/** Generated XML IDs need only be unique within this copy, including alongside saved configuration IDs. */
+function sharedDesign(design: OrkTreeExportInput): OrkTreeExportInput {
+  const reserved = new Set(design.configs?.map(c => c.id));
+  let next = 0;
+  const newId = () => {
+    let id: string;
+    do { id = '00000000-0000-4000-8000-' + String(++next).padStart(12, '0'); } while (reserved.has(id));
+    return id;
+  };
+  return { ...design, newId, flightData: undefined, flightDataDefault: undefined };
 }
 
 export function flightDataBundleContents(input: FlightDataBundleInput): { files: Record<string, Uint8Array>; filename: string; notices: string[] } {
-  const { includeCoordinates, attachment, result, changedSince } = input;
-  const realFlights = input.realFlights?.filter(flight => flight.runId === input.run.id) ?? [];
-  const context = validRunExportContext(input.run.exportContext) ? input.run.exportContext : null;
+  const { includeCoordinates, attachment, changedSince } = input;
+  const copy = includeCoordinates ? undefined : input.sharedFlight;
+  if (!includeCoordinates && (!copy?.result || copy.run.sharedAtLatitudeDeg !== 45 || copy.run.id !== input.run.id)) {
+    throw new Error('This bundle needs a new flight at 45 degrees latitude.');
+  }
+  const selected = copy ? { ...copy.run, designFingerprint: input.run.designFingerprint } : input.run;
+  const result = copy ? copy.result : input.result;
+  const records = input.realFlights?.filter(flight => flight.runId === selected.id) ?? [];
+  const simulated = copy && records.length ? freezeRealFlightSimulation(selected, '', copy.result, copy.singleStage) : null;
+  const realFlights = simulated ? records.map(record => ({ ...record, simulated })) : records;
+  const context = validRunExportContext(selected.exportContext) ? selected.exportContext : null;
   const credit = flightDataBundleWeatherCredit(input);
   const { source, licence, places } = WEATHER_CREDIT;
   const clean = <T,>(v: T): T => includeCoordinates ? v : withoutCoordinates(v) as T;
-  // Only the ordinary writer receives the current design; no run is relabelled
-  // as that design's flight. Keep its normal flightdata guards at the caller.
-  const design = clean(input.design);
+  const design = copy ? sharedDesign(clean(input.design)) : input.design;
   const designExportNotes = [...(design.notes ?? [])];
   let xml = exportOrk({ ...design, allowEmptyRecovery: true, notes: designExportNotes, onOmittedMotor: () => {
     designExportNotes.push('A motor could not be included in the design file. Review its motor assignments before using the file for another simulation.');
@@ -120,14 +129,11 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   const files: Record<string, Uint8Array> = {};
   const json = (path: string, value: unknown) => { files[path] = strToU8(JSON.stringify(value, (_key, v: unknown) => v === Infinity ? 'Infinity' : v, 2) + '\n'); };
   files['design.ork'] = strToU8(xml);
-  const appVersion = validRunAppVersion(input.run.appVersion) ? input.run.appVersion : undefined;
-  const run = { ...input.run, staticMarginState: null, appVersion,
-    exportContext: context ?? undefined, groupDelays: recordedGroupDelays(input.run) };
+  const appVersion = validRunAppVersion(selected.appVersion) ? selected.appVersion : undefined;
+  const run = { ...selected, staticMarginState: null, appVersion,
+    exportContext: context ?? undefined, groupDelays: recordedGroupDelays(selected) };
   reconcileRunStability(run);
   const jsonRun = { ...withoutUnavailableSafetyComments(run) };
-  // One decimal, as run.csv shows it: at full precision it gives the site's gravity, and so its latitude.
-  const liftRatio = jsonRun.thrustToWeightAtRod;
-  if (!includeCoordinates && Number.isFinite(liftRatio)) jsonRun.thrustToWeightAtRod = Math.round(liftRatio! * 10) / 10;
   delete jsonRun.windAngleReserve;
   delete jsonRun.commentChecks;
   delete jsonRun.commentTypes;
@@ -156,7 +162,12 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
       deployments: b.deployments?.map(scrubDeployment) ?? b.deployments,
     }));
   }
-  json('run.json', clean(invalid.size ? { ...jsonRun, unavailableSafetyChecks: [...invalid] } : jsonRun));
+  const exported = clean(invalid.size ? { ...jsonRun, unavailableSafetyChecks: [...invalid] } : jsonRun);
+  json('run.json', copy ? { ...exported, sharedAtLatitudeDeg: copy.run.sharedAtLatitudeDeg } : exported);
+  // The CSV formatter validates probe receipts. The replay used fixed settings, even for a delay
+  // originally picked by Auto. Keep the original modes in JSON without inventing new probe evidence.
+  if (copy && run.delayResolution) run.delayResolution = { ...run.delayResolution, mounts: run.delayResolution.mounts.map(m =>
+    m.mode === 'auto' ? { ...m, mode: 'manual', status: 'fixed', exception: undefined } : m) };
   files['run.csv'] = strToU8(CSV_BOM + runsToCsv([run], undefined, undefined, null, {
     includeWeatherPlace: includeCoordinates, changedSince: () => changedSince,
   }));
@@ -167,7 +178,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
   }
   json('measurements.json', input.measurements);
   if (realFlights.length) files['real-flights.json'] = strToU8(JSON.stringify(realFlightArchive(realFlights)) + '\n');
-  if (result) files['flight-data.csv'] = strToU8(CSV_BOM + flightDataCsv(includeCoordinates ? result : withoutLatitudeColumns(clean(result)) as FlightResult, undefined, undefined,
+  if (result) files['flight-data.csv'] = strToU8(CSV_BOM + flightDataCsv(clean(result), undefined, undefined,
     barometricRunAtmosphere(run)));
   if (attachment) files[attachmentPath(attachment.name)] = attachment.bytes;
   json('manifest.json', {
@@ -188,6 +199,7 @@ export function flightDataBundleContents(input: FlightDataBundleInput): { files:
     },
     ...(invalid.size ? { unavailableSafetyChecks: 'The run.json list names the invalid recorded limit keys. Affected verdicts are null.' } : {}),
     coordinatesIncluded: includeCoordinates,
+    ...(copy ? { sharedAtLatitudeDeg: copy.run.sharedAtLatitudeDeg } : {}),
     units: 'JSON retains the existing schemas and mixed units documented in jsonUnits; no values are converted. CSV headers govern each column, including coordinate degrees and dimensionless columns. run.csv retains the existing fixed ft/mph/G/g flight-day columns and SI detail columns.',
     jsonUnits: {
       scope: 'Numeric physical quantities in run.json, launch-and-weather.json and measurements.json; field entries override suffix conventions. Nested fields use the same conventions.',

@@ -254,6 +254,7 @@ import { importCdx1 } from './rasaeroFile.js';
 import { browserXmlParser, setXmlParser } from './xmlParse.js';
 import { jsXmlParser } from './xmlParseJs.js';
 import { strFromU8, unzipSync } from 'fflate';
+import { sharedFlightFixture } from './flightDataBundle.testSupport.js';
 import { buildFlightDataBundle } from './flightDataBundle.js';
 import type { WeatherSnapshot } from './weatherSnapshot.js';
 import {
@@ -1352,7 +1353,7 @@ it('S7f-7 bundles the structural path of a refused mount without a saved mount b
   for (const row of rows) {
     expect(row.error).toBeUndefined();
     const files = unzipSync(buildFlightDataBundle({ design: { name: tree.name!, tree, launch }, run: row.run!,
-      changedSince: [], includeCoordinates: false,
+      changedSince: [], includeCoordinates: true,
       measurements: { altimeterType: '', apogeeM: null, maxVelocityMs: null, liftoffMassKg: null, notes: '' },
     }).bytes);
     const run = JSON.parse(strFromU8(files['run.json']!)) as SimRun;
@@ -1675,7 +1676,7 @@ it('bundle metadata freezes scalar weather before single and mixed batch flights
     expect(run.conditionsKey).toBe(plain.rows[i]!.run!.conditionsKey);
     for (const includeCoordinates of [false, true]) {
       const files = unzipSync(buildFlightDataBundle({ design: { name: tree.name!, tree, launch }, run,
-        changedSince: [], includeCoordinates,
+        changedSince: [], includeCoordinates, sharedFlight: sharedFlightFixture(run),
         measurements: { altimeterType: '', apogeeM: null, maxVelocityMs: null, liftoffMassKg: null, notes: '' },
       }).bytes);
       const context = JSON.parse(strFromU8(files['launch-and-weather.json']!));

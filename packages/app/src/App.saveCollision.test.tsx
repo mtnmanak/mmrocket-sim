@@ -266,6 +266,7 @@ describe('a write the app did not make as the design save, over the saved design
     await saveOrkTo(host, 'Rocket.ork');
     await openTab(host, 'Results');
     await act(async () => { button(host, 'Export flight-data bundle').click(); });
+    await waitFor(() => !button(document.body, 'Download ZIP').disabled, 'bundle replay');
     pickNext('Rocket.ork');
     await act(async () => { button(document.body, 'Download ZIP').click(); });
     const data = await writtenTo('Rocket.ork');

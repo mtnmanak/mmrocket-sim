@@ -3,10 +3,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
+import { prepareSharedFlight } from '../services/sharedFlight.js';
+import { sharedFlightFixture } from '../services/flightDataBundle.testSupport.js';
 import { FlightDataBundleDialog } from './FlightDataBundleDialog.js';
 import { defaultTree } from '../tree/treeModel.js';
 import { DEFAULT_CONDITIONS } from '../services/launchConditions.js';
-import type { SimRun } from '../services/simReport.js';
+import { PHYSICS_REVISION, type SimRun } from '../services/simReport.js';
 import { onExportDownloadFallback, saveFile, type SaveOutcome } from '../services/saveFile.js';
 import { runExportContext } from '../services/runExportContext.js';
 import { LOCALE_DECIMAL_COMMA } from '../prefs/units.js';
@@ -25,29 +27,104 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host); vi.clearAllMocks(); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
-const source = () => ({ design: { name: 'Test', tree: defaultTree(), launch: { ...DEFAULT_CONDITIONS, latitudeDeg: 61.234567 } },
+const source = () => {
+  const selection = { design: { name: 'Test', tree: defaultTree(), launch: { ...DEFAULT_CONDITIONS, latitudeDeg: 61.234567 } },
   run: { id: 'chosen', rocket: 'Chosen run', motor: 'C6', manufacturer: 'Estes', when: 1000, comments: '',
     maxAltitude: 100, maxVelocity: 20, maxMach: 0.1, maxAcceleration: 30, windAvg: 0 } as SimRun,
   changedSince: ['the design'],
-});
+  };
+  return { ...selection, prepare: async () => sharedFlightFixture({ ...selection.run, maxAltitude: 91 }) };
+};
 const click = (text: string) => act(async () => { Array.from(host.querySelectorAll('button')).find(b => b.textContent === text)!.click(); });
 const fill = (input: HTMLInputElement, value: string) => act(() => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
-it('sizes the bundle dialog without requiring a :has selector', () => {
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+it.each([
+  ['imported', 'An imported summary'],
+  ['design', 'The design, motors or launch settings'],
+  ['physics', 'different version of the simulation physics'],
+  ['nozzles', 'nozzle data is still loading'],
+  ['busy', 'A flight is running'],
+])('offers no unchecked preview or ZIP when replay is blocked by %s', async (reason, explanation) => {
+  const selection = source();
+  const run = { ...selection.run, importedSummary: reason === 'imported',
+    physicsRevision: reason === 'physics' ? 'older' : PHYSICS_REVISION };
+  const hold = vi.fn(() => () => {});
+  const prepare = (signal: AbortSignal) => prepareSharedFlight(run, {
+    input: null, hold, flightHoldsHandle: { current: reason === 'busy' }, nozzlePending: reason === 'nozzles',
+    afterPaint: async () => {}, stillMatches: () => true, restore: { supersonic: false, kbf: true },
+  }, signal);
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...selection, run, prepare }} onClose={() => {}} />));
+  const submit = host.querySelector<HTMLButtonElement>('button[type=submit]')!;
+  expect(submit.disabled).toBe(true);
+  expect(host.textContent).toContain(explanation);
+  expect(host.textContent).toContain('Press Launch and export the new run, or include the coordinates.');
+  expect(host.querySelector('details')).toBeNull();
+  await click('Download ZIP');
+  await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true })));
+  expect(saveFile).not.toHaveBeenCalled();
+  expect(hold).not.toHaveBeenCalled();
+  await act(async () => host.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
+  expect(submit.disabled).toBe(false);
+  await click('Download ZIP');
+  expect(saveFile).toHaveBeenCalledOnce();
+});
+
+it('prepares one copy across consent changes and keeps the original out of the default preview', async () => {
+  const selection = source();
+  const prepare = vi.fn(selection.prepare);
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...selection, prepare }} onClose={() => {}} />));
+  const toggle = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  const altitude = () => JSON.parse(host.querySelectorAll('details pre')[2]!.textContent!).maxAltitude;
+  expect(host.querySelectorAll('input[type=checkbox]')).toHaveLength(1);
+  expect(host.textContent).toContain('45 degrees latitude');
+  expect(host.textContent).toContain('saved real flights can still point to the place');
+  expect(altitude()).toBe(91);
+  await act(async () => toggle.click());
+  expect(altitude()).toBe(100);
+  await act(async () => toggle.click());
+  expect(altitude()).toBe(91);
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(selection.run.maxAltitude).toBe(100);
+});
+
+it('keeps the form usable and cancels the scheduled copy when closed', async () => {
+  const selection = source();
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const prepare = vi.fn(async (signal: AbortSignal) => {
+    await pending;
+    signal.throwIfAborted();
+    return selection.prepare();
+  });
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...selection, prepare }} onClose={() => root.render(null)} />));
+  expect(host.textContent).toContain('Preparing the bundle flight');
+  expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+  expect(host.querySelector('details')).toBeNull();
+  const field = host.querySelector<HTMLInputElement>('fieldset input')!;
+  fill(field, 'My altimeter');
+  expect(field.value).toBe('My altimeter');
+  await click('Close');
+  expect(prepare.mock.calls[0]![0].aborted).toBe(true);
+  await act(async () => finish());
+  expect(saveFile).not.toHaveBeenCalled();
+  expect(host.childElementCount).toBe(0);
+});
+
+it('sizes the bundle dialog without requiring a :has selector', async () => {
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   expect(host.querySelector('[role="dialog"]')?.classList.contains('flight-bundle-dialog')).toBe(true);
 });
 
-it.each([[44, 44], [null, 150]] as const)('prefills apogee and speed from the newest real flight with typed speed %s', (typed, expected) => {
+it.each([[44, 44], [null, 150]] as const)('prefills apogee and speed from the newest real flight with typed speed %s', async (typed, expected) => {
   const selection = source();
   const first = { ...recordedFlight('first', selection.run.id), apogeeM: 11, topSpeedMs: 22 };
   const second = { ...recordedFlight('new', selection.run.id), recordedAt: first.recordedAt + 100,
     apogeeM: 33, topSpeedMs: typed, log: recordedLog() };
   const other = { ...recordedFlight('other', 'another-run'), recordedAt: second.recordedAt + 100, apogeeM: 99 };
-  act(() => root.render(<FlightDataBundleDialog source={{ ...selection, realFlights: [first, second, other] }} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...selection, realFlights: [first, second, other] }} onClose={() => {}} />));
   const field = (label: string) => [...host.querySelectorAll('label')].find(el => el.textContent?.startsWith(label))!.querySelector('input')!;
   expect(Number(field('Measured apogee').value)).toBe(33);
   expect(Number(field('Measured max velocity').value)).toBe(expected);
@@ -57,7 +134,7 @@ it.each([[44, 44], [null, 150]] as const)('prefills apogee and speed from the ne
 it('requires correction of an invalid prefilled apogee before export', async () => {
   const selection = source();
   const flight = { ...recordedFlight('saved', selection.run.id), apogeeM: null, log: recordedLog(-10) };
-  act(() => root.render(<FlightDataBundleDialog source={{ ...selection, realFlights: [flight] }} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...selection, realFlights: [flight] }} onClose={() => {}} />));
   const invalid = host.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
   expect(invalid?.value).toBe('-10');
   await click('Download ZIP');
@@ -68,7 +145,7 @@ it('requires correction of an invalid prefilled apogee before export', async () 
 it('updates measurement previews without rebuilding the design and flight files on each keystroke', async () => {
   const build = vi.spyOn(bundleService, 'flightDataBundleContents');
   try {
-    act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+    await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
     const initial = build.mock.calls.length;
     const inputs = host.querySelectorAll<HTMLInputElement>('input[type=text], input:not([type])');
     for (const value of ['A', 'Al', 'Altimeter']) fill(inputs[0]!, value);
@@ -84,7 +161,7 @@ it('updates measurement previews without rebuilding the design and flight files 
 it('labels measured values in preferred units and converts them to SI in the preview and ZIP', async () => {
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ ...DEFAULT_PREFS, units: IMPERIAL_UNITS }));
   try {
-    act(() => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
+    await act(async () => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
     for (const [label, value] of [['Measured apogee above launch (ft)', '100'], ['Measured max velocity (ft/s)', '10'],
       ['As-flown liftoff mass, motor in (oz)', '16']] as const) {
       const found = [...host.querySelectorAll('label')].find(l => l.textContent === label);
@@ -105,7 +182,7 @@ it('refuses measurements whose conversion overflows SI rather than exporting nul
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ ...DEFAULT_PREFS,
     units: { ...DEFAULT_PREFS.units, altitude: 'km' } }));
   try {
-    act(() => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
+    await act(async () => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
     const field = [...host.querySelectorAll('label')].find(l => l.textContent === 'Measured apogee above launch (km)')!.control as HTMLInputElement;
     fill(field, '1' + '0'.repeat(306));
     await click('Download ZIP');
@@ -120,7 +197,7 @@ it.each([['16', '0.454', 0.45359237], ['unreadable', 'unreadable', null]] as con
     localStorage.setItem(key, JSON.stringify({ ...DEFAULT_PREFS, units: IMPERIAL_UNITS }));
     const field = (label: string) => [...host.querySelectorAll('label')].find(l => l.textContent === label)!.control as HTMLInputElement;
     try {
-      act(() => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
+      await act(async () => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
       fill(field('Measured apogee above launch (ft)'), '100.123456');
       fill(field('Measured max velocity (ft/s)'), '10');
       fill(field('As-flown liftoff mass, motor in (oz)'), massDraft);
@@ -159,7 +236,7 @@ it.each([
     const field = (unit: string) => [...host.querySelectorAll('label')].find(l => l.textContent === `${label} (${unit})`)!.control as HTMLInputElement;
     try {
       setUnit(from);
-      act(() => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
+      await act(async () => root.render(<PrefsProvider><FlightDataBundleDialog source={source()} onClose={() => {}} /></PrefsProvider>));
       fill(field(from), draft);
       expect(field(from).getAttribute('aria-invalid')).toBe('false');
 
@@ -184,7 +261,7 @@ it.each([
     } finally { localStorage.removeItem(key); }
   });
 it('W4-r24 keeps focus in the dialog and updates an established status region while reading an attachment', async () => {
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const regions = new Set(host.querySelectorAll('[role="status"]'));
   const file = new File(['test'], 'log.csv');
   let release!: (v: ArrayBuffer) => void;
@@ -211,7 +288,7 @@ it('W4-r24 keeps focus in the dialog and updates an established status region wh
 it.each(['submit', 'form input'])('W4-r24 keeps focus in the dialog while the %s is disabled during ZIP export', async origin => {
   let finish!: (outcome: SaveOutcome) => void;
   vi.mocked(saveFile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   (origin === 'submit' ? submit : host.querySelector<HTMLInputElement>('fieldset input')!).focus();
   await click('Download ZIP');
@@ -220,12 +297,12 @@ it.each(['submit', 'form input'])('W4-r24 keeps focus in the dialog while the %s
   await act(async () => finish({ kind: 'cancelled' }));
 });
 
-it.each(['run', 'summary', 'design'] as const)('credits profile-only weather in the %s with place credit governed by consent', location => {
+it.each(['run', 'summary', 'design'] as const)('credits profile-only weather in the %s with place credit governed by consent', async location => {
   const x = source();
   const launch = { ...x.design.launch, windLevels: [{ altitude: 0, speed: 3, direction: 0 }],
     windProfileSource: { kind: 'open-meteo' as const, place: 'Test site', method: 'search' as const,
       validUnix: 1700000000, surfaceFromDeg: 20 } };
-  act(() => root.render(<FlightDataBundleDialog source={{ ...x,
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...x,
     ...(location === 'run' ? { run: { ...x.run, exportContext: runExportContext(launch) } }
       : location === 'summary' ? { run: { ...x.run, windLevels: launch.windLevels, windProfileSource: launch.windProfileSource } }
       : { design: { ...x.design, launch } }),
@@ -241,11 +318,11 @@ it.each(['run', 'summary', 'design'] as const)('credits profile-only weather in 
 
 it('previews exact members, defaults coordinates off and exports the selected row without sending anything', async () => {
   const close = vi.fn();
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={close} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={close} />));
   expect(host.querySelector<HTMLInputElement>('input[type=checkbox]')!.checked).toBe(false);
   expect(host.textContent).toContain('design changed');
   expect(host.textContent).toContain('not recorded');
-  expect(host.querySelectorAll('details')).toHaveLength(6);
+  expect(host.querySelectorAll('details')).toHaveLength(7);
   await click('Download ZIP');
   const [blob, options] = vi.mocked(saveFile).mock.calls[0]!;
   expect(options.suggestedName).toMatch(/^Test-flight-data-bundle-\d{4}-\d\d-\d\d_\d{4}\.zip$/);
@@ -260,7 +337,7 @@ it('previews exact members, defaults coordinates off and exports the selected ro
 it('names the ZIP for the minute of the export, not for the minute in which the dialog was opened', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 27, 16, 41, 59) });
   try {
-    act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+    await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
     vi.setSystemTime(new Date(2026, 11, 27, 16, 58));
     await click('Download ZIP');
   } finally { vi.useRealTimers(); }
@@ -269,7 +346,7 @@ it('names the ZIP for the minute of the export, not for the minute in which the 
 
 it('keeps failed save errors in the dialog and accepts missing measurements as unknown', async () => {
   vi.mocked(saveFile).mockRejectedValueOnce(new Error('Disk unavailable'));
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   await click('Download ZIP');
   expect(host.querySelector('[role=alert]')!.textContent).toContain('Disk unavailable');
   expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false);
@@ -277,7 +354,7 @@ it('keeps failed save errors in the dialog and accepts missing measurements as u
 
 it('O2 names the fallback ZIP inside the open bundle dialog', async () => {
   vi.mocked(saveFile).mockResolvedValueOnce({ kind: 'downloaded', name: 'Test-flight-data-bundle.zip', fellBack: 'disk full' });
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   await click('Download ZIP');
   const status = [...host.querySelectorAll('[role="dialog"] [role="status"]')]
     .find(region => region.textContent?.includes('disk full'));
@@ -292,7 +369,7 @@ it('O2 forwards a bundle fallback to the listener captured before closing', asyn
   const unsubscribe = onExportDownloadFallback(() => outside);
   const close = () => root.render(null);
   try {
-    act(() => root.render(<FlightDataBundleDialog source={source()} onClose={close} />));
+    await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={close} />));
     await click('Download ZIP');
     await click('Close');
     expect(host.querySelector('[role="dialog"]')).toBeNull();
@@ -305,17 +382,17 @@ it('O2 forwards a bundle fallback to the listener captured before closing', asyn
 });
 
 it('requires correction for invalid measurements while keeping the preview mounted, and accepts comma-decimal SI values and explicit coordinate consent', async () => {
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const apogee = [...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Measured apogee'))!.control as HTMLInputElement;
   fill(apogee, '-2');
-  expect(host.querySelectorAll('details')).toHaveLength(6);
+  expect(host.querySelectorAll('details')).toHaveLength(7);
   expect(host.textContent).not.toContain('Preview unavailable');
   await click('Download ZIP');
   expect(saveFile).not.toHaveBeenCalled();
   expect(apogee.getAttribute('aria-invalid')).toBe('true');
   expect(document.activeElement).toBe(apogee);
   fill(apogee, '.');
-  expect(host.querySelectorAll('details')).toHaveLength(6);
+  expect(host.querySelectorAll('details')).toHaveLength(7);
   expect(apogee.getAttribute('aria-invalid')).toBe('true');
   fill(apogee, '111,5');
   expect(apogee.getAttribute('aria-invalid')).toBe('false');
@@ -327,7 +404,7 @@ it('requires correction for invalid measurements while keeping the preview mount
 });
 
 it('explains ambiguous separators at the field and after a refused download', async () => {
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const mass = [...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('As-flown liftoff mass'))!.control as HTMLInputElement;
   fill(mass, LOCALE_DECIMAL_COMMA ? '1.234' : '1,500');
   expect(mass.getAttribute('aria-invalid')).toBe('true');
@@ -340,7 +417,7 @@ it('explains ambiguous separators at the field and after a refused download', as
 });
 
 it('Dec21:S3c-4 clears a refused measurement alert when the field is edited', async () => {
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const apogee = [...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Measured apogee'))!.control as HTMLInputElement;
   const alert = host.querySelector('[role=alert]')!;
   fill(apogee, 'abc');
@@ -354,7 +431,7 @@ it('Dec21:S3c-4 clears a refused measurement alert when the field is edited', as
 });
 
 it('reads only the chosen attachment, previews it, and lets the flyer leave it out', async () => {
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
   const file = new File([new Uint8Array([0, 255, 42])], 'flight.log');
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
@@ -377,7 +454,7 @@ it('reads only the chosen attachment, previews it, and lets the flyer leave it o
 });
 
 it('resets a failed native selection so the same file can be retried without losing measurements', async () => {
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const apogee = [...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Measured apogee'))!.control as HTMLInputElement;
   fill(apogee, '111.5');
   const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
@@ -402,7 +479,7 @@ it('resets a failed native selection so the same file can be retried without los
 });
 
 it('refuses a hex measurement rather than exporting it as decimal (closure audit of v0.194, row C)', async () => {
-  act(() => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={source()} onClose={() => {}} />));
   const apogee = [...host.querySelectorAll('label')].find(l => l.textContent?.startsWith('Measured apogee'))!.control as HTMLInputElement;
   fill(apogee, '0x10');
   expect(apogee.getAttribute('aria-invalid')).toBe('true');
@@ -412,10 +489,10 @@ it('refuses a hex measurement rather than exporting it as decimal (closure audit
   expect(apogee.getAttribute('aria-invalid')).toBe('false');
 });
 
-it('names a stored run with no motor as "Unknown motor"', () => {
+it('names a stored run with no motor as "Unknown motor"', async () => {
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ ...source().run, motor: 7, manufacturer: undefined }]));
   const [run] = loadRuns();
-  act(() => root.render(<FlightDataBundleDialog source={{ ...source(), run: run! }} onClose={() => {}} />));
+  await act(async () => root.render(<FlightDataBundleDialog source={{ ...source(), run: run! }} onClose={() => {}} />));
   const selected = [...host.querySelectorAll('p')].find(p => p.textContent?.startsWith('Selected run:'))!;
   expect(selected.querySelector('strong')!.textContent).toBe('Chosen run · Unknown motor');
   localStorage.clear();

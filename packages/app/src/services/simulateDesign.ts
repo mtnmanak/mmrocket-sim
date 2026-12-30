@@ -155,30 +155,11 @@ export async function flyBuiltDesign<R extends BuildHandle>(
   scanWindReserve?: WindReserveScan;
   compareFinishes?: (control?: FinishComparisonControl) => Promise<FinishComparison | undefined>;
 }> {
-  const { built, tree, derived, launch, aero, activeConfigId, savedConfigs, provenance, signal, now } = input;
-  const advisoryLimits = normalizeFlightAdvisories(input.advisoryLimits);
-  const safetyLimits = normalizeSafetyLimits(input.safetyLimits);
-  const weatherSnapshot = structuredClone(input.weatherSnapshot ?? null);
-  const launchForReport = structuredClone(launch);
-  const units = { ...(input.units ?? INITIAL_UNITS) };
-  const refusal = loadoutRefusalMessage(savedConfigs.find(c => c.id === activeConfigId), tree);
-  if (refusal) throw new Error(refusal);
-  const { mounts, stageList, assigned, effectiveSupersonic, primaryMountId } = derived;
-  const mountPaths = input.mountPaths ?? new Map([...motorMountPaths(tree)].map(([id, mountPath]) => [id, { mountPath }]));
-  const catalogue = input.motorCatalogue ?? labelCatalogue();
-  const delayEntries = new Map(assigned.map(([id, motor]) => [id, mountedDelayEntry(motor, catalogue)]));
-  const { aeroMode, effectiveKbf } = aero;
-  const flightOverrides = input.flightOverrides === undefined ? undefined : structuredClone(input.flightOverrides);
-  const activeConfig = activeConfigId === null ? undefined : savedConfigs.find(c => c.id === activeConfigId);
-  const inactiveStagesFlown = inactiveStageNames(tree, activeConfig
-    && { stageActiveness: stageActivenessWith(tree, activeConfig, Object.fromEntries(assigned)) });
-  const configName = activeConfig?.name ? noteText(activeConfig.name) : activeConfig ? '' : undefined;
-  const refs = input.working?.unmatchedRefs ?? activeConfig?.unmatchedRefs;
-  const unresolvedMotors = (refs && Object.keys(refs).length ? Object.entries(refs)
-    .filter(([id]) => mounts.some(m => m.id === id)).map(([, ref]) => ref.designation)
-    : input.working ? [] : activeConfig?.unmatched ?? []).map(label => noteField(label, 256));
-  const refusedMountIds = refusedMountIdsOf(built.motorFailures);
-  const mountNames = mountNamesOf(mounts, input.mountName, input.boundNumberedMountName);
+  const prepared = prepareBuiltLaunch(input);
+  const { built, tree, derived, launch, aero, signal, now } = input;
+  const { assigned, effectiveSupersonic, primaryMountId } = derived;
+  const { aeroMode } = aero;
+  const { advisoryLimits, delayEntries, catalogue, mountNames, refusedMountIds } = prepared;
   // The tree supplies ignition sources. Optional host controls are included
   // only when the caller supplies them.
   const flight = await flyLaunch(built.rocket, {
@@ -205,6 +186,46 @@ export async function flyBuiltDesign<R extends BuildHandle>(
     ...(now ? { now } : {}),
     ...(input.yieldToUi ? { yieldToUi: input.yieldToUi } : {}),
   });
+  return reportBuiltFlight(input, flight, prepared);
+}
+
+function prepareBuiltLaunch<R extends BuildHandle>(input: BuiltLaunchInput<R>) {
+  const { built, tree, derived, launch, activeConfigId, savedConfigs } = input;
+  const advisoryLimits = normalizeFlightAdvisories(input.advisoryLimits);
+  const safetyLimits = normalizeSafetyLimits(input.safetyLimits);
+  const weatherSnapshot = structuredClone(input.weatherSnapshot ?? null);
+  const launchForReport = structuredClone(launch);
+  const units = { ...(input.units ?? INITIAL_UNITS) };
+  const refusal = loadoutRefusalMessage(savedConfigs.find(c => c.id === activeConfigId), tree);
+  if (refusal) throw new Error(refusal);
+  const { mounts, assigned } = derived;
+  const mountPaths = input.mountPaths ?? new Map([...motorMountPaths(tree)].map(([id, mountPath]) => [id, { mountPath }]));
+  const catalogue = input.motorCatalogue ?? labelCatalogue();
+  const delayEntries = new Map(assigned.map(([id, motor]) => [id, mountedDelayEntry(motor, catalogue)]));
+  const flightOverrides = input.flightOverrides === undefined ? undefined : structuredClone(input.flightOverrides);
+  const activeConfig = activeConfigId === null ? undefined : savedConfigs.find(c => c.id === activeConfigId);
+  const inactiveStagesFlown = inactiveStageNames(tree, activeConfig
+    && { stageActiveness: stageActivenessWith(tree, activeConfig, Object.fromEntries(assigned)) });
+  const configName = activeConfig?.name ? noteText(activeConfig.name) : activeConfig ? '' : undefined;
+  const refs = input.working?.unmatchedRefs ?? activeConfig?.unmatchedRefs;
+  const unresolvedMotors = (refs && Object.keys(refs).length ? Object.entries(refs)
+    .filter(([id]) => mounts.some(m => m.id === id)).map(([, ref]) => ref.designation)
+    : input.working ? [] : activeConfig?.unmatched ?? []).map(label => noteField(label, 256));
+  const refusedMountIds = refusedMountIdsOf(built.motorFailures);
+  const mountNames = mountNamesOf(mounts, input.mountName, input.boundNumberedMountName);
+  return { advisoryLimits, safetyLimits, weatherSnapshot, launchForReport, units, mountPaths, catalogue, delayEntries,
+    flightOverrides, activeConfig, inactiveStagesFlown, configName, unresolvedMotors, refusedMountIds, mountNames };
+}
+
+/** Report a completed Launch or a replay with the same motor, recovery and advisory rules. */
+export function reportBuiltFlight<R extends BuildHandle>(
+  input: BuiltLaunchInput<R>, flight: LaunchFlight, prepared = prepareBuiltLaunch(input),
+) {
+  const { built, tree, derived, launch, aero, activeConfigId, provenance } = input;
+  const { mounts, stageList, assigned, primaryMountId } = derived;
+  const { aeroMode, effectiveKbf } = aero;
+  const { advisoryLimits, safetyLimits, weatherSnapshot, launchForReport, units, mountPaths, catalogue, delayEntries,
+    flightOverrides, activeConfig, inactiveStagesFlown, configName, unresolvedMotors, refusedMountIds, mountNames } = prepared;
   const { result: res, flownDelayS: flownDelay, usedSupersonic, execMs, delayResolution } = flight;
   for (const record of delayResolution.mounts) {
     const soldDelays = assigned.find(([id]) => id === record.mountId)?.[1].meta.availableDelays;

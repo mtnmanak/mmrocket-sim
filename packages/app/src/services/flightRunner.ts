@@ -341,6 +341,8 @@ export interface ReflyInput extends AssignedMotors {
   fly: AeroFlags;
   /** The model the shared handle must carry afterwards: the design's current one. */
   restore: AeroFlags;
+  /** Read any report diagnostics on the flown model before restoring the shared handle. */
+  onResult?: (result: FlightResult) => void;
 }
 
 /**
@@ -382,7 +384,9 @@ export function reflyRun(rocket: FlightHandle, input: ReflyInput): FlightResult 
     rocket.setHybridAero(fly.hybrid ?? false);
     rocket.setSupersonicAero(fly.supersonic);
     rocket.setRogersModifiedBarrowman(fly.kbf);
-    return withLoadSeries(rocket.simulate({ ...simOptions, series: 'full' }));
+    const result = withLoadSeries(rocket.simulate({ ...simOptions, series: 'full' }));
+    input.onResult?.(result);
+    return result;
   } finally {
     // Hand the shared handle back as the design has it: the drag panel and the
     // component table read it too, and they follow the CURRENT model.

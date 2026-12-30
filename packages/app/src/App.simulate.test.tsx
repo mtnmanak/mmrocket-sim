@@ -958,6 +958,9 @@ it.each(['complete', 'unavailable', 'partial', 'cp-gap', 'model rebuild', 'new L
     return headers.map(header => xml.querySelector(`c[r="${header.getAttribute('r')!.replace(/1$/, '2')}"]`)?.textContent ?? '');
   };
   const downloadBundle = async () => {
+    // This test follows the selected run's pending reserve, not a freshly computed one.
+    const consent = host.querySelector<HTMLInputElement>('.bundle-coordinate-choice input')!;
+    if (!consent.checked) await act(async () => consent.click());
     await click('Download ZIP');
     const blob = save.mock.lastCall![0] as Blob;
     return unzipSync(new Uint8Array(await blob.arrayBuffer()));
@@ -1581,6 +1584,9 @@ it('exports the selected saved summary as a local bundle without launching or ma
   await act(async () => { [...host.querySelectorAll('button')].find(b => b.textContent === 'Export flight-data bundle')!.click(); });
   const dialog = host.querySelector('[role=dialog][aria-label="Export flight-data bundle"]')!;
   expect(dialog).not.toBeNull();
+  expect(dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+  expect(dialog.textContent).toContain('motors or launch settings');
+  await act(async () => dialog.querySelector<HTMLInputElement>('.bundle-coordinate-choice input')!.click());
   await act(async () => { [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Download ZIP')!.click(); });
   const zip = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));
   expect(JSON.parse(strFromU8(zip['run.json']!)).id).toBe('bundle-selected');
@@ -1689,6 +1695,7 @@ it.each(['history', 'bundle', 'bundle after stamp', 'bundle preparing', 'undo', 
     if (finishPreparation) await act(async () => finishPreparation?.());
     if (target.startsWith('bundle') || quota) {
       expect(bundle()).not.toBeNull();
+      await waitFor(() => !bundle()!.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled, 'bundle replay');
       vi.mocked(saveFile).mockClear();
       await act(async () => {
         [...host.querySelectorAll('button')].find(b => b.textContent === 'Download ZIP')!.click();
@@ -1696,7 +1703,7 @@ it.each(['history', 'bundle', 'bundle after stamp', 'bundle preparing', 'undo', 
       await waitFor(() => vi.mocked(saveFile).mock.calls.length > 0, 'bundle download');
       const zip = vi.mocked(saveFile).mock.calls[0]![0] as Blob;
       const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
-      expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ id: run!.id, designFingerprint });
+      expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ id: run!.id, designFingerprint, sharedAtLatitudeDeg: 45 });
       expect(strFromU8(files['run.csv']!)).toContain(designFingerprint);
     }
     if (other) {
@@ -1929,12 +1936,14 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
     await click('Export flight-data bundle');
     await waitFor(() => !!host.querySelector('[role="dialog"][aria-label="Export flight-data bundle"]'), 'mixed-run bundle dialog');
     vi.mocked(saveFile).mockClear();
+    expect(host.querySelector<HTMLButtonElement>('.flight-bundle button[type=submit]')!.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLInputElement>('.bundle-coordinate-choice input')!.click());
     await click('Download ZIP');
     const zip = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));
     const reportRun = JSON.parse(strFromU8(zip['run.json']!)) as FreshSimRun;
     // Invoke the contents writer for the run App actually handed the bundle dialog.
     const { files } = flightDataBundleContents({ design: { name: tree.name!, tree }, run: reportRun,
-      changedSince: null, includeCoordinates: false,
+      changedSince: null, includeCoordinates: true,
       measurements: { altimeterType: '', apogeeM: null, maxVelocityMs: null, liftoffMassKg: null, notes: '' },
     } as FlightDataBundleInput);
     const bundled = JSON.parse(strFromU8(files['run.json']!)) as FreshSimRun;
@@ -1968,15 +1977,7 @@ it('141/143 opens a saved mixed row in Results and bundles that exact flown load
   } finally { sweep.mockRestore(); catalogue.mockRestore(); }
 }, 60_000);
 
-it('bundle metadata retains scalar applied weather through Batch simulate and saved-run export', async () => {
-  prefs(CLASSIC);
-  // This metadata test deliberately accepts the C6's slow guide departure;
-  // the separate Batch verdict tests cover guidance and explicit-minimum rules.
-  localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ minRodExit: 0, minThrustToWeight: 0 }));
-  const tree = defaultTree();
-  // Keep this export fixture stable; Batch now rejects the starter's 0.83 cal margin.
-  tree.components[0]!.children!.find(n => n.type === 'nosecone')!['overrideMass'] = 0.02;
-  const motor = await c6();
+function bundleWeather() {
   const weather = {
     v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
     place: { label: '61.234567, -149.765432', latitudeDeg: 61.234567, longitudeDeg: -149.765432, method: 'coordinates' },
@@ -1988,6 +1989,51 @@ it('bundle metadata retains scalar applied weather through Batch simulate and sa
   };
   const launchSettings = { ...DEFAULT_CONDITIONS, latitudeDeg: 61.234567, longitudeDeg: -149.765432,
     temperatureC: 12, pressureHPa: 1000, windAverage: 4 };
+  return { weather, launchSettings };
+}
+
+it('exports the matched weather flight without site fields and keeps the saved result intact', async () => {
+  prefs(CLASSIC);
+  const tree = defaultTree();
+  const { weather, launchSettings } = bundleWeather();
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: launchSettings, weather,
+    mountMotors: { [motorMounts(tree)[0]!.id!]: await c6() }, measured: { massKg: null, cgM: null },
+    savedAt: 1, appVersion: APP_VERSION }));
+  const host = await mountApp();
+  await waitFor(() => [...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'Launch' && !b.disabled), 'Launch enabled');
+  await launch(host);
+  await waitFor(() => !!writtenRuns()[0]?.designFingerprint && !!writtenRuns()[0]?.windAngleReserve, 'saved flight');
+  const before = writtenRuns();
+  expect(before[0]!.exportContext?.weather).toEqual(weather);
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Export flight-data bundle')!.click());
+  const download = () => host.querySelector<HTMLButtonElement>('.flight-bundle button[type=submit]');
+  await waitFor(() => download()?.disabled === false, 'weather replay');
+  vi.mocked(saveFile).mockClear();
+  await act(async () => download()!.click());
+  const zip = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));
+  const context = JSON.parse(strFromU8(zip['launch-and-weather.json']!));
+  expect(context.weather.fetched.windSpeedMs).toBe(4);
+  expect(context.weather.place).toBeUndefined();
+  expect(context.weather.grid).toBeUndefined();
+  expect(context.launch).toMatchObject({ temperatureC: 12, pressureHPa: 1000, windAverage: 4 });
+  expect(JSON.parse(strFromU8(zip['manifest.json']!)).weatherCredit.source.href).toBe('https://open-meteo.com/');
+  const all = Object.values(zip).map(file => strFromU8(file)).join('\n');
+  for (const value of ['61.234567', '-149.765432', String(before[0]!.maxAltitude)]) expect(all.includes(value)).toBe(false);
+  expect(writtenRuns()).toEqual(before);
+  expect(vi.mocked(flyBuiltDesign)).toHaveBeenCalledOnce();
+}, 30_000);
+
+it('bundle metadata retains scalar applied weather through Batch simulate and saved-run export', async () => {
+  prefs(CLASSIC);
+  // This metadata test deliberately accepts the C6's slow guide departure;
+  // the separate Batch verdict tests cover guidance and explicit-minimum rules.
+  localStorage.setItem('online-openrocket.batch-criteria.v1', JSON.stringify({ minRodExit: 0, minThrustToWeight: 0 }));
+  const tree = defaultTree();
+  // Keep this export fixture stable; Batch now rejects the starter's 0.83 cal margin.
+  tree.components[0]!.children!.find(n => n.type === 'nosecone')!['overrideMass'] = 0.02;
+  const motor = await c6();
+  const { weather, launchSettings } = bundleWeather();
+  // A swept candidate does not by itself install this motor.
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: {}, launch: launchSettings, weather,
     measured: { massKg: null, cgM: null }, savedAt: 1, appVersion: APP_VERSION }));
   const realSweep = batchSweep.runBatchSweep;
@@ -2021,18 +2067,19 @@ it('bundle metadata retains scalar applied weather through Batch simulate and sa
     await act(async () => host.querySelector<HTMLElement>('.motor-row')!.click());
     await click('Export flight-data bundle');
     vi.mocked(saveFile).mockClear();
+    // The swept motor isn't installed in this design. Only the consented original is available.
+    expect(host.querySelector<HTMLButtonElement>('.flight-bundle button[type=submit]')!.disabled).toBe(true);
+    expect(host.querySelector('.flight-bundle details')).toBeNull();
+    await act(async () => host.querySelector<HTMLInputElement>('.bundle-coordinate-choice input')!.click());
     await click('Download ZIP');
     const zip = unzipSync(new Uint8Array(await (vi.mocked(saveFile).mock.calls[0]![0] as Blob).arrayBuffer()));
     expect(JSON.parse(strFromU8(zip['run.json']!)).id).toBe(saved.id);
     const context = JSON.parse(strFromU8(zip['launch-and-weather.json']!));
     expect(context.weather.fetched.windSpeedMs).toBe(4);
     expect(context.launch).toMatchObject({ temperatureC: 12, pressureHPa: 1000, windAverage: 4 });
-    expect(context.weather.place).toBeUndefined();
-    expect(context.weather.grid).toBeUndefined();
+    expect(context.launch.latitudeDeg).toBe(launchSettings.latitudeDeg);
+    expect(context.weather).toEqual(weather);
     expect(JSON.parse(strFromU8(zip['manifest.json']!)).weatherCredit.source.href).toBe('https://open-meteo.com/');
-    const all = Object.values(zip).map(file => strFromU8(file)).join('\n');
-    expect(all).not.toContain('61.234567');
-    expect(all).not.toContain('-149.765432');
     expect(vi.mocked(flyBuiltDesign)).not.toHaveBeenCalled();
     expect(runs()).toBe(1);
   } finally {

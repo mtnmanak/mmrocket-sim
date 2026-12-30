@@ -21,6 +21,7 @@ import { PrefsProvider } from '../prefs/PrefsContext.js';
 import { isaPressurePa } from './atmosphere.js';
 import { tableToXlsx } from './xlsx.js';
 import { testMotor, testResolution } from './autoDelay.testSupport.js';
+import { sharedFlightFixture } from './flightDataBundle.testSupport.js';
 import { recordedFlight } from './realFlights.testSupport.js';
 import { readRealFlightArchive } from './realFlights.js';
 
@@ -33,12 +34,20 @@ const run = { id: 'selected', when: 1000, rocket: 'Test', motor: 'C6', manufactu
 } as SimRun;
 const input = () => ({ design: { name: 'Test', tree: defaultTree(),
   launch: { ...DEFAULT_CONDITIONS, latitudeDeg: 61.234567, longitudeDeg: -149.765432 } },
-  run, changedSince: ['the design'], includeCoordinates: false,
+  run, changedSince: ['the design'], includeCoordinates: true,
   measurements: { altimeterType: '', apogeeM: null, maxVelocityMs: null, liftoffMassKg: null, notes: '' },
+});
+const withoutSite = (x: FlightDataBundleInput) => ({
+  ...x, includeCoordinates: false, sharedFlight: sharedFlightFixture(x.run, x.result),
 });
 const filesOf = (x: FlightDataBundleInput = input()) => unzipSync(buildFlightDataBundle(x).bytes);
 
 describe('flight-data bundle', () => {
+  it('never falls back to selected numbers for an unchecked export', () => {
+    const x = { ...input(), includeCoordinates: false };
+    expect(() => buildFlightDataBundle(x)).toThrow(/45 degrees/);
+    expect(() => buildFlightDataBundle({ ...x, sharedFlight: sharedFlightFixture({ ...run, id: 'other' }) })).toThrow(/45 degrees/);
+  });
   it('exports a recorded run when the current design is empty', () => {
     const x = input();
     const files = filesOf({ ...x, design: { ...x.design, tree: { components: [] } } });
@@ -46,7 +55,7 @@ describe('flight-data bundle', () => {
     expect(JSON.parse(strFromU8(files['run.json']!))).toMatchObject({ id: run.id, maxAltitude: run.maxAltitude });
     expect(files['run.csv']).toBeDefined();
   });
-  it('leaves out the figures that give the latitude away, unless coordinates are included', () => {
+  it('keeps gravity, thrust-to-weight and Coriolis on every branch and rounds only measured log gravity', () => {
     const series = { time: [0, 1], altitude: [0, 10], velocity: [0, 20], mass: [1, 1], thrust: [80, 80],
       g: [9.8191234, 9.8190926], Twr: [8.1473662, 8.1473917], Ac: [0, 0.0021], Az: [1, 2] };
     const result = { summary: {}, events: [], series, branches: [{ name: 'Sustainer', events: [], series },
@@ -54,17 +63,18 @@ describe('flight-data bundle', () => {
     const flight = recordedFlight();
     const realFlights = [{ ...flight, runId: run.id, log: { ...flight.log!, gravityMs2: 9.8191234 } }];
     const x = { ...input(), run: { ...run, thrustToWeightAtRod: 8.1473662 }, result, realFlights };
-    const closed = filesOf(x), open = filesOf({ ...x, includeCoordinates: true });
+    const closed = filesOf(withoutSite(x)), open = filesOf({ ...x, includeCoordinates: true });
     const header = (files: Record<string, Uint8Array>) => strFromU8(files['flight-data.csv']!).split('\n').slice(0, 3).join('\n');
     for (const name of ['Gravitational acceleration', 'Thrust-to-weight ratio', 'Coriolis acceleration']) {
       expect(header(open)).toContain(name);
       expect(header(open)).toMatch(new RegExp('Booster — .*' + name));
-      expect(header(closed)).not.toContain(name);
+      expect(header(closed)).toContain(name);
+      expect(header(closed)).toMatch(new RegExp('Booster — .*' + name));
     }
     expect(header(closed)).toContain('Vertical acceleration');
     const text = Object.values(closed).map(file => strFromU8(file)).join('');
-    for (const figure of ['9.8191', '9.8187', '8.1473']) expect(text).not.toContain(figure);
-    expect(JSON.parse(strFromU8(closed['run.json']!)).thrustToWeightAtRod).toBe(8.1);
+    for (const figure of ['9.8191', '9.8187', '8.1473']) expect(text).toContain(figure);
+    expect(JSON.parse(strFromU8(closed['run.json']!)).thrustToWeightAtRod).toBe(8.1473662);
     expect(JSON.parse(strFromU8(open['run.json']!)).thrustToWeightAtRod).toBe(8.1473662);
     expect(JSON.parse(strFromU8(closed['real-flights.json']!)).records[0].log.gravityMs2).toBe(9.8);
     expect(result.series).toHaveProperty('g');
@@ -324,7 +334,7 @@ describe('flight-data bundle', () => {
     const editedDesign = { ...x.design, name: 'New design at export' };
     const opts = { ...x, design: editedDesign, run: selected };
     const withLocation = filesOf({ ...opts, includeCoordinates: true });
-    const withoutLocation = filesOf(opts);
+    const withoutLocation = filesOf(withoutSite(opts));
     for (const files of [withLocation, withoutLocation]) {
       expect(JSON.parse(strFromU8(files['run.json']!)).designFingerprint).toBe(designFingerprint);
       expect(strFromU8(files['design.ork']!)).toContain(editedDesign.name);
@@ -370,7 +380,7 @@ describe('flight-data bundle', () => {
     expect(flightDataBundleWeatherCredit(bundle)).toEqual({ openMeteo: true, geoNames: true });
     expect(JSON.parse(strFromU8(files['manifest.json']!)).weatherCredit.places.text).toBe('GeoNames');
     expect(JSON.parse(strFromU8(filesOf(coordinatesOnly)['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
-    const privateFiles = filesOf({ ...bundle, includeCoordinates: false });
+    const privateFiles = filesOf(withoutSite(bundle));
     expect(JSON.parse(strFromU8(privateFiles['manifest.json']!)).weatherCredit).not.toHaveProperty('places');
     expect(strFromU8(privateFiles['launch-and-weather.json']!)).not.toContain('Earlier town');
     // The saved run retains its raw export context after validation. A method
@@ -470,10 +480,10 @@ describe('flight-data bundle', () => {
     { recorded: undefined, current: -80.6, expected: 'same' },
   ])('separates site longitude from the physics comparison ($recorded / $current)', ({ recorded, current, expected }) => {
     const x = input();
-    const files = unzipSync(buildFlightDataBundle({ ...x, changedSince: [],
+    const files = filesOf(withoutSite({ ...x, changedSince: [],
       design: { ...x.design, launch: { ...x.design.launch, longitudeDeg: current } },
       run: { ...run, exportContext: runExportContext({ ...x.design.launch, longitudeDeg: recorded }) },
-    }).bytes);
+    }));
     expect(JSON.parse(strFromU8(files['manifest.json']!))).toMatchObject({ changedSince: [],
       changedSinceScope: 'simulation-relevant inputs; excludes site longitude and design presentation',
       siteLongitudeComparison: expected, coordinatesIncluded: false });
@@ -654,7 +664,7 @@ describe('flight-data bundle', () => {
     const context = runExportContext(launch);
     const x = { ...input(), includeCoordinates, design: { ...input().design, launch }, run: { ...run, exportContext: context } };
     const before = structuredClone(x);
-    const files = unzipSync(buildFlightDataBundle(x).bytes);
+    const files = filesOf(includeCoordinates ? x : withoutSite(x));
     const { latitudeDeg, longitudeDeg, ...credit } = windProfileSource;
     const expectedSource = includeCoordinates ? { ...credit, latitudeDeg, longitudeDeg } : { ...credit, place: '' };
     expect(JSON.parse(strFromU8(files['launch-and-weather.json']!)).launch.windProfileSource).toEqual(expectedSource);
@@ -693,8 +703,9 @@ describe('flight-data bundle', () => {
   it.each([false, true])('credits a saved run profile without recorded launch context (coordinates %s)', includeCoordinates => {
     const windProfileSource: WindProfileSource = { kind: 'open-meteo', place: 'Test site', method: 'search',
       validUnix: 1700000000, surfaceFromDeg: 20 };
-    const files = unzipSync(buildFlightDataBundle({ ...input(), includeCoordinates,
-      run: { ...run, windLevels: [{ altitude: 0, speed: 3, direction: 0 }], windProfileSource } }).bytes);
+    const x = { ...input(), includeCoordinates,
+      run: { ...run, windLevels: [{ altitude: 0, speed: 3, direction: 0 }], windProfileSource } };
+    const files = filesOf(includeCoordinates ? x : withoutSite(x));
     expect(JSON.parse(strFromU8(files['run.json']!)).windProfileSource)
       .toEqual({ ...windProfileSource, place: includeCoordinates ? 'Test site' : '' });
     expect(JSON.parse(strFromU8(files['manifest.json']!)).weatherCredit.source.href).toBe('https://open-meteo.com/');
@@ -706,7 +717,7 @@ describe('flight-data bundle', () => {
     expect(Object.keys(files).sort()).toEqual(['design.ork', 'launch-and-weather.json', 'manifest.json', 'measurements.json', 'run.csv', 'run.json']);
     const manifest = JSON.parse(strFromU8(files['manifest.json']!));
     expect(manifest).toMatchObject({ selectedRunId: 'selected', design: 'current design at export',
-      changedSince: ['the design'], series: 'not available', launchAndWeather: 'not recorded', coordinatesIncluded: false });
+      changedSince: ['the design'], series: 'not available', launchAndWeather: 'not recorded', coordinatesIncluded: true });
     expect(manifest.files.map((f: { path: string }) => f.path).sort()).toEqual(Object.keys(files).sort());
     expect(JSON.parse(strFromU8(files['run.json']!)).maxAltitude).toBe(123);
     expect(strFromU8(files['run.csv']!)).toContain('123');
@@ -721,7 +732,7 @@ describe('flight-data bundle', () => {
     const result = { summary: {}, events: [], series, branches: [{ name: 'Sustainer', series, events: [] }, { name: 'Booster', series, events: [] }] } as unknown as FlightResult;
     const x = { ...input(), result };
     const before = structuredClone(x);
-    const files = unzipSync(buildFlightDataBundle(x).bytes);
+    const files = filesOf(withoutSite(x));
     const all = Object.values(files).map(f => strFromU8(f)).join('\n');
     expect(all).not.toContain('61.234567');
     expect(all).not.toContain('-149.765432');
@@ -749,7 +760,7 @@ describe('flight-data bundle', () => {
     const x = { ...input(), run: { ...run, exportContext: context }, measurements: {
       altimeterType: 'Baro model', apogeeM: 121.5, maxVelocityMs: 44, liftoffMassKg: 0.125, notes: 'Calm at pad',
     } };
-    const files = unzipSync(buildFlightDataBundle(x).bytes);
+    const files = filesOf(withoutSite(x));
     const receipt = JSON.parse(strFromU8(files['launch-and-weather.json']!));
     expect(receipt.launch.temperatureC).toBe(12);
     expect(receipt.weather.fetched.windSpeedMs).toBe(4);
