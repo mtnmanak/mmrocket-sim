@@ -40,6 +40,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.288",
+    "date": "2026-12-30",
+    "title": "Compare a real flight with its simulation",
+    "summary": [
+      "New in Results: Real flight. Enter what your altimeter reported and see it beside the saved simulation.",
+      "With a Blue Raven you can choose its files instead. From a good log of a single-stage flight the app works out the top speed and the drag of your rocket in the coast, and compares both with the simulation.",
+      "The simulation does not change, and the log files are not uploaded or stored.",
+      "For the drag, the weight after burnout decides: a weight 5 % too high makes the measured drag 5 % too high. Weigh the rocket after the flight if you can."
+    ],
+    "items": [
+      "WHERE. Select a saved simulation in Results and press Add a real flight. A simulation can have several real flights. They are normally kept in this browser; if it cannot store them, the app says so, and you can export them before you close the tab.",
+      "WHAT IS COMPARED. A barometric apogee is compared with what a barometric altimeter would read in the simulation, a GPS or optical one with the simulated altitude. A top speed that you type is compared with the simulated ground speed. Leave the boxes empty to use the log: its apogee, and an air speed that the app works out from it.",
+      "BLUE RAVEN LOGS. Choose the high-rate and the low-rate file of one flight together, and the summary if you have it. The app checks that the timing, the boost and the tilt in the two files match. It measures the drag while the rocket coasts upward between Mach 0.20 and 0.95 and shows how it differs from the simulation, with its uncertainty and the Mach range used. If the log or the simulation cannot give the drag, it says why.",
+      "WHAT THE DRAG NEEDS. A single-stage simulation that reads Current: the app flies it again for the comparison and leaves the saved run as it is. Check the two values that the form fills in from the simulation, the air temperature at the pad and the weight after burnout.",
+      "LIMITS. No drag result when the rocket starts the coast more than 25 degrees off vertical. A difference under 3 %, or inside its uncertainty, reads No difference found. In tests with computed flights the method read 1 to 2 % low on average. An error in the scale of the accelerometer cannot be seen in the log, and dry air is assumed.",
+      "TESTED with 27 recorded flights that had been evaluated before by another program. 20 gave a drag result: on average within 2 % of the earlier one for each flight, and within its uncertainty at every speed compared. The other seven gave none, each with a reason.",
+      "EXPORT AND IMPORT. Export real flights writes a file that you can import in another browser. There, flights whose simulation is missing are listed separately. The flight-data bundle includes the real flights of the selected simulation. These files hold your notes and the names of the log files, not the logs."
+    ]
+  },
+  {
     "version": "0.287",
     "date": "2026-12-29",
     "title": "267 thrust curves scaled to the total impulse that the motor is listed with",

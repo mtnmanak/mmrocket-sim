@@ -1,5 +1,5 @@
 {
-  "version": "0.287",
-  "released": "2026-12-29",
-  "note": "The app now scales 267 thrust curves to the total impulse that the motor is listed with. For about half of them the thrust changes by less than 2 %. The motor card shows it and can switch it off. Press Launch again for designs with these motors."
+  "version": "0.288",
+  "released": "2026-12-30",
+  "note": "New in Results: compare a real flight with its simulation. Enter what your altimeter reported, or choose the files of a Blue Raven; from a good log the app works out top speed and coast drag."
 }
