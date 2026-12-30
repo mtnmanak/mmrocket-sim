@@ -135,6 +135,7 @@ function isBulkhead(n: ComponentNode): boolean {
 const DISPLAY: Record<string, string> = lookupTable({
   bodytube: 'the body tube',
   engineblock: 'engine block',
+  innertube: 'inner tube',
   bulkhead: 'bulkhead',
   nosecone: 'the nose cone',
   transition: 'the transition',
@@ -254,11 +255,47 @@ function inTheWay(
 }
 
 function sectionIntersects(motor: { centres: SectionPoint[]; r: number },
-  { outer, inner }: { outer: number; inner: number }, centres: SectionPoint[]): boolean {
+  { outer, inner }: { outer: number; inner: number }, centres: SectionPoint[], tolerance = RADIAL_TOLERANCE_M): boolean {
   return outer > inner + RADIAL_TOLERANCE_M && centres.some(s => motor.centres.some(m => {
     const d = Math.hypot(m.y - s.y, m.z - s.z);
-    return d - motor.r < outer && d + motor.r > inner + RADIAL_TOLERANCE_M;
+    return d - motor.r < outer && d + motor.r > inner + tolerance;
   }));
+}
+
+/** A constant ring or disc occupies this whole interval. */
+function stockContact(fore: number, aft: number, motor: { centres: SectionPoint[]; r: number },
+  radii: { outer: number; inner: number }, centres: SectionPoint[]): number {
+  return aft - fore > STATION_TOLERANCE_M && sectionIntersects(motor, radii, centres) ? aft : -Infinity;
+}
+
+const AIRFRAME_AXIS = [{ y: 0, z: 0 }];
+
+/** The bore and outside of a tapered wall move together along its profile. */
+function taperedContact(fore: number, aft: number, motor: { centres: SectionPoint[]; r: number },
+  outerAt: (station: number) => number, boreAt: (station: number) => number): number {
+  if (aft - fore <= STATION_TOLERANCE_M) return -Infinity;
+  let contact = -Infinity;
+  for (const centre of motor.centres) {
+    const reach = Math.hypot(centre.y, centre.z) + motor.r;
+    const edge = reach - 2 * motor.r;
+    const hits = (x: number, tolerance?: number) => sectionIntersects({ centres: [centre], r: motor.r },
+      { outer: outerAt(x), inner: Math.max(0, boreAt(x)) }, AIRFRAME_AXIS, tolerance);
+    if (hits(aft)) return aft;
+    // Enter the stock either through its bore or from outside the part.
+    const fromOutside = outerAt(aft) <= edge;
+    if (!fromOutside && boreAt(fore) + RADIAL_TOLERANCE_M >= reach) continue;
+    const reached = fromOutside
+      ? (x: number) => outerAt(x) > edge
+      : (x: number) => boreAt(x) < reach;
+    if (!reached(fore)) continue;
+    let lo = fore, hi = aft;
+    for (let i = 0; i < 48; i++) {
+      const mid = (lo + hi) / 2;
+      if (reached(mid)) lo = mid; else hi = mid;
+    }
+    if (hits(lo, 0)) contact = Math.max(contact, hi);
+  }
+  return contact;
 }
 
 interface StopGeometry {
@@ -267,8 +304,8 @@ interface StopGeometry {
   ancestors: ComponentNode[];
 }
 
-export function estimateMotorRoom(tree: RocketTree, mountId: string): MotorRoom | null {
-  const room = measureMotorRoom(tree, mountId);
+export function estimateMotorRoom(tree: RocketTree, mountId: string, selectedDiameterM?: number): MotorRoom | null {
+  const room = measureMotorRoom(tree, mountId, selectedDiameterM);
   return room?.lengthM ? room : null;
 }
 
@@ -369,6 +406,9 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
   const exposedReach = offset + exposedMotor.r;
   const assumedMount = mount.type === 'bodytube' && hasAssumedMotorBore(mount);
   const assumedCan = mount['rasaeroPart'] === 'fincan' && assumedMount;
+  const assumedWall = kernelNum(mount, 'thickness');
+  const usesAssumedWall = (node: ComponentNode) => node['boreAssumed'] !== false
+    && (node['boreAssumed'] === true || Math.abs(kernelNum(node, 'thickness') - assumedWall) <= RADIAL_TOLERANCE_M);
   // In the legacy pod form the mount already is the host bore. Keep the
   // same estimate when an external fin can covers the aft end of that tube.
   const hostsCan = assumedMount && loadedRadius === undefined && mount.children?.some(pod =>
@@ -410,7 +450,7 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
         const aft = numOpt(node, 'aftRadius');
         if (node['shape'] === 'conical' && aft !== undefined && num(node, 'foreRadius', Infinity) <= aft
           && Math.abs(aft - kernelNum(mount, 'outerRadius')) <= RADIAL_TOLERANCE_M
-          && kernelNum(node, 'thickness') === 0.002) assumedShoulder = node;
+          && usesAssumedWall(node)) assumedShoulder = node;
       }
     }
   }
@@ -439,7 +479,8 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
     }
     return shellStop(bandFore, bandAft, exposedReach, boreAt);
   };
-  for (const { start, end, node, parent } of stations.values()) {
+  const tubeMotor = { centres, r: loadedRadius ?? Math.min(mountRadius, nearestCommonClass(mountRadius * 2000) / 2000) };
+  for (const { start, end, node } of stations.values()) {
     if (node.id === mountId || !frame.has(node.id)) continue;
     const ahead = end - mine.start <= STATION_TOLERANCE_M;
     const tapered = node.type === 'nosecone' || node.type === 'transition';
@@ -455,13 +496,12 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
       const reachesForward = mine.start - start > STATION_TOLERANCE_M;
       const transition = node.type === 'transition';
       const openForward = transition || mountAncestors.has(node.id);
-      const profileReach = transition && assumedMount && loadedRadius !== undefined && wall !== 0.002
-        ? exposedReach : forwardReach;
-      const profileContact = (boreAt?: (station: number) => number, forwardBore = boreAt) => Math.max(
-        reachesOverhang ? exposedContact(start, end, boreAt) : -Infinity,
-        shellStop(start, Math.min(end, mine.start), profileReach, openForward ? forwardBore : undefined),
+      const measuredReducer = transition && assumedMount && loadedRadius !== undefined && !usesAssumedWall(node);
+      const profileMotor = measuredReducer ? exposedMotor : forwardMotor;
+      contact = Math.max(
+        reachesOverhang ? exposedContact(start, end) : -Infinity,
+        shellStop(start, Math.min(end, mine.start), forwardReach),
       );
-      contact = profileContact();
       if (!filled && (reachesOverhang || (reachesForward && openForward))) {
         const { fore: foreRadius, aft: aftRadius } = node.type === 'nosecone' ? noseEnds(node, kernelNum(node, 'aftRadius'))
           : { fore: numOpt(node, 'foreRadius'), aft: numOpt(node, 'aftRadius') };
@@ -473,8 +513,11 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
             typeof node['clipped'] === 'boolean' ? node['clipped'] : undefined);
           const boreAt = (station: number) => radiusAt(station - start) - wall;
           // CDX1 does not give the wall thickness for this manufactured step.
-          contact = profileContact(boreAt,
-            loadedAssumedCan && node === assumedShoulder ? station => radiusAt(station - start) : boreAt);
+          const outerAt = (station: number) => radiusAt(station - start);
+          const forwardBore = loadedAssumedCan && node === assumedShoulder ? outerAt : boreAt;
+          contact = Math.max(reachesOverhang ? exposedContact(start, end, boreAt) : -Infinity,
+            openForward ? taperedContact(start, Math.min(end, mine.start, motorAft), profileMotor, outerAt, forwardBore)
+              : shellStop(start, Math.min(end, mine.start), forwardReach));
         }
       }
       // A shoulder is stock of its own: checked whether or not the body is
@@ -490,24 +533,18 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
         const thickness = Math.max(0, num(node, `${key}Thickness`, 0));
         const fore = side === 'aft' ? end : start - length;
         const aft = fore + length;
-        // Dec21:S4a-g1. An aft shoulder that reaches into a body-tube mount,
-        // directly or through a spacer tube, occupies the mount's bore.
-        const plugsIntoMount = mount.type === 'bodytube' && side === 'aft' && parent === mine.parent
-          && end <= mine.start + STATION_TOLERANCE_M && aft > mine.start + STATION_TOLERANCE_M;
-        const capped = node[`${key}Capped`] === true;
-        const closed = capped || thickness >= radius;
-        const closedAcrossMount = closed && (side === 'aft' && mount.type === 'innertube' && end <= mine.start + STATION_TOLERANCE_M
-          || side === 'fore' && mount.type === 'bodytube' && parent === mine.parent && start >= mountAft - STATION_TOLERANCE_M);
-        const shoulderEnd = plugsIntoMount || closedAcrossMount ? Math.min(mountAft, motorAft) : mine.start;
-        const shoulderContact = (from: number, to: number, boreAt?: (station: number) => number) =>
-          Math.max(exposedContact(from, to, boreAt), shellStop(from, Math.min(to, shoulderEnd), forwardReach, boreAt));
-        contact = Math.max(contact, shoulderContact(fore, aft, () => radius - thickness));
-        if (capped) {
+        const shoulderContact = (from: number, to: number, inner: number) => {
+          // Keep an open tail shoulder around the exposed seat as clearance.
+          const cutoff = inner > 0 && start >= mountAft - STATION_TOLERANCE_M ? mine.start : motorAft;
+          return stockContact(from, Math.min(to, cutoff), forwardMotor, { outer: radius, inner }, AIRFRAME_AXIS);
+        };
+        contact = Math.max(contact, shoulderContact(fore, aft, Math.max(0, radius - thickness)));
+        if (node[`${key}Capped`] === true) {
           // A cap closes the free end of its shoulder.
-          const cap = Math.min(length, Math.max(thickness, 2 * STATION_TOLERANCE_M));
+          const cap = Math.min(length, thickness);
           const capFore = side === 'aft' ? aft - cap : fore;
           const capAft = side === 'aft' ? aft : fore + cap;
-          contact = Math.max(contact, shoulderContact(capFore, capAft));
+          contact = Math.max(contact, shoulderContact(capFore, capAft, 0));
         }
       }
     } else if (node.type === 'bodytube') {
@@ -521,10 +558,11 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
       contact = Math.max(exposedContact(start, end, boreAt),
         shellStop(start, Math.min(end, mine.start), reach, loadedAssumedCan && assumedBore ? () => outer : boreAt));
     } else if (node.type === 'innertube') {
-      if (!ahead || mountAncestors.has(node.id)) continue;
+      if (mountAncestors.has(node.id)) continue;
       const { radii, centres: tubeCentres } = blockerGeometry(node);
-      if (!radii || !sectionIntersects(forwardMotor, radii, tubeCentres)) continue;
-      contact = end;
+      if (!radii) continue;
+      contact = stockContact(start, Math.min(end, motorAft, radii.inner > 0 ? mountAft : Infinity),
+        tubeMotor, radii, tubeCentres);
     } else if (bulkhead || node.type === 'engineblock') {
       contact = -Infinity;
       // The station map holds instance zero. Preserve the flush bulkhead

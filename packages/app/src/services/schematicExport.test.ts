@@ -215,5 +215,5 @@ describe('dataHeaderLines — CP and margin, real kernel', () => {
 it('Dec26 S7c-b8 identifies the scope of figures on a drawing with hidden parts', () => {
   const lines = dataHeaderLines({ name: 'Filtered rocket', info: null, spanM: 0.1, hiddenParts: 2,
     units: INITIAL_UNITS, withMotors: false, appVersion: 'x' });
-  expect(lines).toContain('2 parts are hidden. Span covers the parts shown. Other design figures cover the whole rocket.');
+  expect(lines).toContain('2 parts are hidden. Exterior span covers the parts shown. Other design figures cover the whole rocket.');
 });

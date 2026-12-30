@@ -977,7 +977,8 @@ export function scaleRocket(
     // in the note about the same mount in the same sitting — which reads to a
     // 76 mm casing owner as though their size was not the one targeted.
     const cls = `${classLabel(m.nearestMm)} mm`;
-    const head = `${noteField(m.name)}: ${motorDimension(m.boreMm)} bore becomes ${motorDimension(m.scaledBoreMm)}`;
+    const head = `${noteField(m.name)}: ${m.boreMm <= 0 ? 'no bore' : `${motorDimension(m.boreMm)} bore`}`
+      + ` becomes ${m.scaledBoreMm <= 0 ? 'no bore' : motorDimension(m.scaledBoreMm)}`;
     // Switched on the SAME discriminant the dialog renders from — see
     // `MountPreview.verdict`.
     if (m.motorFitOutsideMm !== null) {

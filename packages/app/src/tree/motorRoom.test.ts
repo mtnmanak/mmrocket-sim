@@ -1578,3 +1578,100 @@ it('Dec26 S4a-1 checks a measured reducer against the loaded case at an assumed 
   motor.spec.length = 0.325;
   expect(motorFitWarnings(t, [['mount', motor]]).some(w => w.key === 'MOTOR_TOO_LONG')).toBe(true);
 });
+
+describe('round 2 motor room', () => {
+  const mount: ComponentNode = { type: 'innertube', id: 'mt', motorMount: true, length: 0.2,
+    outerRadius: 0.016, thickness: 0.0013, position: { method: 'bottom', offset: 0 } };
+  const spacer: ComponentNode = { type: 'innertube', id: 'spacer', length: 0.2,
+    outerRadius: 0.015, thickness: 0.003, position: { method: 'top', offset: 0 } };
+  const tail: ComponentNode = { type: 'transition', id: 'tail', length: 0.05, shape: 'conical',
+    foreRadius: 0.03, aftRadius: 0.018, foreShoulderLength: 0.04, foreShoulderRadius: 0.028,
+    foreShoulderThickness: 0.002 };
+  const build = (children: ComponentNode[], before: ComponentNode[] = [], after: ComponentNode[] = [],
+    body: Partial<ComponentNode> = {}): RocketTree => ({ components: [{ type: 'stage', children: [
+    ...before, { type: 'bodytube', id: 'body', length: 0.3, outerRadius: 0.06, children, ...body }, ...after,
+  ] }] });
+  const check = (t: RocketTree, room: number, warning: boolean, diameter = 0.029, length = 0.18, id = 'mt') => {
+    const motor = balanceMotor();
+    Object.assign(motor.spec, { diameter, length });
+    expect.soft(measureMotorRoom(t, id, diameter)?.lengthM).toBeCloseTo(room, 9);
+    const warnings = motorFitWarnings(t, [[id, motor]]);
+    if (warning) expect(warnings.map(w => w.key)).toContain('MOTOR_TOO_LONG');
+    else expect(warnings).toEqual([]);
+  };
+
+  it.each([
+    ['flush mount and forward engine block', build([{ ...mount, children: [{ type: 'engineblock', id: 'block',
+      length: 0.005, outerRadius: 0.0147, position: { method: 'top', offset: 0 } }] }]), 0.195, 'mt'],
+    ['adapter sleeve in mount', build([{ ...mount, children: [{ ...spacer, outerRadius: 0.0147, thickness: 0.0002 }] }]), 0.3, 'mt'],
+    ['cluster beside stuffer', build([{ ...mount, cluster: 'double', clusterScale: 2 }, spacer]), 0.3, 'mt'],
+    ['stuffer with mount bore', build([mount, { ...spacer, outerRadius: 0.0177 }]), 0.3, 'mt'],
+    ['minimum-diameter mount', build([], [], [], { outerRadius: 0.016, thickness: 0.0013, motorMount: true }), 0.3, 'body'],
+    ['open tail cone', build([mount], [], [tail]), 0.3, 'mt'],
+    ['coupler ahead', build([mount, { ...spacer, type: 'tubecoupler', length: 0.08 }]), 0.3, 'mt'],
+    ['zero-length tube', build([mount, { ...spacer, length: 0, position: { method: 'top', offset: 0.05 } }]), 0.3, 'mt'],
+  ] as const)('keeps the room and stays silent for %s', (_name, t, room, id) => {
+    check(t, room, false, 0.029, 0.18, id);
+    expect(estimateMotorRoom(t, id)?.lengthM).toBeCloseTo(room, 9);
+  });
+
+  it.each([
+    ['overlapping mount', build([mount, spacer]), 0.1, 'mt'],
+    ['inside mount', build([{ ...mount, children: [{ ...spacer, length: 0.07 }] }]), 0.13, 'mt'],
+    ['inside minimum-diameter mount', build([{ ...spacer, length: 0.125 }], [], [],
+      { outerRadius: 0.020, thickness: 0.001, motorMount: true }), 0.175, 'body'],
+  ] as const)('measures to an unnamed narrow inner tube %s', (_name, t, room, id) => {
+    const diameter = id === 'body' ? 0.038 : 0.029;
+    check(t, room, true, diameter, 0.24, id);
+    expect(estimateMotorRoom(t, id)).toMatchObject({ lengthM: expect.closeTo(room, 9), limitedBy: 'inner tube' });
+  });
+
+  it('uses the selected case for the estimate or the nearest common class without one', () => {
+    const t = build([mount, { ...spacer, outerRadius: 0.0175 }]);
+    expect(estimateMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(0.3, 9);
+    expect(estimateMotorRoom(t, 'mt', 0.0293)?.lengthM).toBeCloseTo(0.1, 9);
+    expect(estimateMotorRoom(t, 'mt', 0.029)?.lengthM).toBeCloseTo(0.3, 9);
+  });
+
+  it('estimates past a nominal 29 mm spacer ahead of a 29.4 mm mount', () => {
+    const t = build([mount, { ...spacer, length: 0.09, outerRadius: 0.0175 }]);
+    expect(estimateMotorRoom(t, 'mt')?.lengthM).toBeCloseTo(0.3, 9);
+    check(t, 0.3, false);
+  });
+
+  it('passes a constant reducer bore within the radial fit tolerance', () => {
+    const radius = 0.0147 + 0.002 - 0.5e-9;
+    const t = build([mount], [{ type: 'transition', id: 'reducer', shape: 'conical', length: 0.05,
+      foreRadius: radius, aftRadius: radius, thickness: 0.002 }]);
+    check(t, 0.35, false, 0.0294, 0.325);
+  });
+
+  it('stops an aft-flush inner mount at the fore cap behind it', () => {
+    const cap = { ...tail, foreShoulderCapped: true };
+    check(build([mount], [], [cap]), 0.038, true);
+    check(build([mount], [], [{ ...cap, foreShoulderThickness: 0.028 }]), 0, true);
+  });
+
+  it('checks an aft cap through the front of a long mount and clears a cap beside the motor', () => {
+    const reducer: ComponentNode = { ...tail, id: 'head', aftRadius: 0.03,
+      aftShoulderLength: 0.06, aftShoulderRadius: 0.02, aftShoulderThickness: 0.002, aftShoulderCapped: true };
+    check(build([{ ...mount, length: 0.33 }], [reducer]), 0.24, true, 0.029, 0.25);
+    check(build([{ ...mount, length: 0.3, radialPosition: 0.04 }], [reducer]), 0.3, false, 0.029, 0.25);
+  });
+
+  it('keeps the same reducer fit when its assumed walls scale together', () => {
+    for (const factor of [1, 2]) {
+      const t: RocketTree = { components: [{ type: 'stage', children: [
+        { type: 'bodytube', id: 'fore', length: 0.4 * factor, outerRadius: 0.0275 * factor,
+          thickness: 0.002 * factor, boreAssumed: true },
+        { type: 'transition', id: 'reducer', length: 0.05 * factor, shape: 'conical',
+          foreRadius: 0.025 * factor, aftRadius: 0.02 * factor, thickness: 0.002 * factor },
+        { type: 'bodytube', id: 'mt', length: 0.3 * factor, outerRadius: 0.02 * factor,
+          thickness: 0.002 * factor, boreAssumed: true, motorMount: true },
+      ] }] };
+      check(t, 0.75 * factor, false, 0.0375 * factor, 0.35 * factor);
+      findIn(t, 'reducer')['boreAssumed'] = false;
+      check(t, 0.3 * factor, true, 0.0375 * factor, 0.35 * factor);
+    }
+  });
+});

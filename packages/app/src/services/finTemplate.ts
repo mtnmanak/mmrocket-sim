@@ -210,9 +210,13 @@ export function finTemplateSvg(
   const Y = (v: number) => M + maxY - v; // flip: y up
 
   // Match the DXF's separate seated lobes (audit 2026-10-11, S4b-1).
-  const outlinePath = cutContours.map(collapseLoop).map(contour => contour
-    .map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${X(mm(x)).toFixed(3)} ${Y(mm(y)).toFixed(3)}`)
-    .join(' ') + ' Z').join(' ');
+  const outlinePath = cutContours.map(collapseLoop).flatMap(contour => {
+    const rounded = contour.map(([x, y]) => `${X(mm(x)).toFixed(3)} ${Y(mm(y)).toFixed(3)}`);
+    const vertices = rounded.filter((point, i) => point !== rounded[i - 1]);
+    if (vertices.at(-1) === vertices[0]) vertices.pop();
+    return vertices.length < 3 ? [] : [`M ${vertices.join(' L ')} Z`];
+  }).join(' ');
+  if (!outlinePath) throw new Error('This fin set has no usable outline at the template’s precision.');
 
   const lines: string[] = [];
   const bg = background === 'white' ? ' style="background:#fff"' : '';

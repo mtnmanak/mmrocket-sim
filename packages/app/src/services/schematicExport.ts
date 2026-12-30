@@ -102,7 +102,7 @@ export function dataHeader(d: ExportData) {
   if (disclosure) lines.push(`Current design judged against your safety limits: ${disclosure}.`);
   if (d.hiddenParts) {
     const hidden = d.hiddenParts === 1 ? '1 part is hidden.' : `${d.hiddenParts} parts are hidden.`;
-    lines.push(`${hidden}${d.spanM ? ' Span covers the parts shown.' : ''} Other design figures cover the whole rocket.`);
+    lines.push(`${hidden}${d.spanM ? ' Exterior span covers the parts shown.' : ''} Other design figures cover the whole rocket.`);
   }
   if (d.omittedFins) lines.push(FIN_DRAWING_OMISSION_NOTE);
   lines.push(...(d.surfaceOmissions ?? []));
@@ -210,6 +210,7 @@ export function schematicSvg(
     node.removeAttribute('tabindex');
     if (node.getAttribute('role') === 'button') {
       node.removeAttribute('role');
+      node.removeAttribute('aria-pressed');
       const label = node.getAttribute('aria-label');
       if (label?.startsWith('Select ')) {
         node.removeAttribute('aria-label');

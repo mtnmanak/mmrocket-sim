@@ -446,12 +446,12 @@ describe('fin cut profiles', () => {
     noDegenerateEdges(verts);
   });
 
-  it('a full-root tab closes without a zero-length wrap segment', () => {
+  it.each([0.1, 0.09999998])('a nearly full-root tab (%s m) closes without a zero-length wrap segment', tabLength => {
     // tabLength === rootChord: the raw merge duplicated the trailing corner
     // AND closed back onto the leading one, so the degenerate edge straddled
     // the wrap where a naive consecutive-pairs check would never look.
     const verts = finVerts(node('trapezoidfinset', {
-      ...FIN, tabHeight: 0.012, tabLength: 0.1, tabOffsetMethod: 'top', tabOffset: 0,
+      ...FIN, tabHeight: 0.012, tabLength, tabOffsetMethod: 'top', tabOffset: 0,
     }));
     expect(verts).toEqual([[0, 0], [30, 50], [80, 50], [100, 0], [100, -12], [0, -12]]);
     noDegenerateEdges(verts);

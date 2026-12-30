@@ -981,7 +981,7 @@ describe('scaleRocket — the geometry really is similar', () => {
     // …so the margin moves, a little, and the notes say so.
     const notes = scaleRocket(dflt, 2).notes.join(' ');
     expect(notes).toContain('does NOT go as the cube');
-    expect(notes).toContain('1.41x as fast');
+    expect(notes).toContain('If landing mass scaled with the cube of the factor, descent speed would be about 1.41× as high.');
   });
 
   it('preserves stability in calibers — the invariant a scale model is defined by', () => {

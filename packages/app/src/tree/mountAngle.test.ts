@@ -35,7 +35,7 @@ it('formats every rail interference angle in preferred radians', () => {
   const t = tree([{ ...FINS3, rotation: D(90) },
     { type: 'railbutton', id: 'r1', angleOffset: D(90) },
     { type: 'railbutton', id: 'r2', angleOffset: D(30) },
-    { type: 'launchlug', id: 'lug', angleOffset: D(95) }]);
+    { type: 'launchlug', id: 'lug', outerRadius: 0.003, angleOffset: D(95) }]);
   const messages = railInterferenceWarnings(t, { ...INITIAL_UNITS, angle: 'rad' }).join(' ');
   expect.soft(messages).toContain('at 1.571 rad');
   expect.soft(messages).toContain('(0 rad apart)');
@@ -1105,4 +1105,48 @@ it('Dec26 S4a-4 reports a wake gap that needs three decimal places', () => {
     { type: 'fairing', id: 'cam', width: 0.023671, length: 0.04, height: 0.02, angleOffset: D(1),
       position: { method: 'top', offset: 0.05 } }]);
   expect(wakeShadowWarnings(t).join(' ')).toContain('36.004°');
+});
+
+it('round 2 keeps the between-fins snap when small tubes never reach the rail', () => {
+  const wide = body([{ type: 'railbutton', id: 'rail', angleOffset: 0 }]);
+  wide['outerRadius'] = 0.06;
+  const narrow = body([{ type: 'tubefinset', id: 'tubes', finCount: 6, length: 0.05 }]);
+  narrow['outerRadius'] = 0.015;
+  const t: RocketTree = { components: [
+    { type: 'stage', children: [wide] }, { type: 'stage', children: [narrow] },
+  ] };
+  expect(railInterferenceFindings(t)).toEqual([]);
+  expect(finSnapAngles(t, 'rail', D(20))?.between).toBeCloseTo(D(30), 10);
+});
+
+it('round 2 skips a narrow lug that clears the rail even within ten degrees', () => {
+  const t = tree([{ type: 'railbutton', id: 'rail', angleOffset: 0 },
+    { type: 'launchlug', id: 'lug', outerRadius: 0.001, angleOffset: D(8) }]);
+  expect(railInterferenceFindings(t)).toEqual([]);
+});
+
+it.each([
+  { type: 'bodytube', length: 0.1, outerRadius: 0.015, children: [
+    { type: 'tubefinset', id: 'obstruction', finCount: 3, outerRadius: 0.015, length: 0.05 },
+  ] },
+  { type: 'transition', length: 0.1, shape: 'conical', foreRadius: 0.02, aftRadius: 0.005, children: [
+    { ...FINS3, type: 'trapezoidfinset', id: 'obstruction', finCount: 1, rotation: D(-102), height: 0.012, rootChord: 0.01,
+      tipChord: 0.005, sweep: 0, position: { method: 'bottom', offset: 0 } },
+  ] },
+] satisfies ComponentNode[])('round 2 checks a pod’s $type mounted fins against the core rail', podBody => {
+  const offset = podBody.type === 'bodytube' ? 0.06 : 0.05;
+  const angle = podBody.type === 'bodytube' ? 35 : 12;
+  const airframe = body([{ type: 'railbutton', id: 'rail', angleOffset: 0 },
+    { type: 'podset', id: 'pod', angleOffset: D(angle), radiusMethod: 'free', radiusOffset: offset,
+      children: [podBody] }]);
+  airframe['outerRadius'] = 0.045;
+  expect(railInterferenceFindings({ components: [airframe] }).flatMap(f => f.parts.map(p => p.id))).toContain('obstruction');
+});
+
+it('round 2 identifies a wake clearance narrower than the displayed angle precision', () => {
+  const cam = { type: 'fairing', id: 'cam', width: 0.023672037691, length: 0.04, height: 0.02,
+    angleOffset: D(1), position: { method: 'top', offset: 0.05 } };
+  const fins = { ...FINS3, finCount: 5, rotation: D(0.00437), position: { method: 'top', offset: 0.2 } };
+  expect(wakeShadowWarnings(tree([fins, cam])).join(' ')).toContain('narrower than the displayed angle precision');
+  expect(wakeShadowWarnings(tree([fins, { ...cam, angleOffset: D(36.00437) }]))).toEqual([]);
 });

@@ -534,9 +534,15 @@ function writeTables(out: string[], u: DrawingUnits): void {
   g(out, 0, 'ENDSEC');
 }
 
-function writeEntity(out: string[], e: Ent, gr: RealGroup): void {
+function writeEntity(out: string[], e: Ent, gr: RealGroup, u: DrawingUnits): void {
   switch (e.kind) {
     case 'poly': {
+      const rounded = e.pts.map(({ x, y }) => [geomVal(u, x), geomVal(u, y)] as const);
+      const same = (a: typeof rounded[number], b: typeof rounded[number]) =>
+        Number(a[0]) === Number(b[0]) && Number(a[1]) === Number(b[1]);
+      const vertices = rounded.filter((point, i) => i === 0 || !same(point, rounded[i - 1]!));
+      if (vertices.length > 1 && same(vertices[0]!, vertices.at(-1)!)) vertices.pop();
+      if (vertices.length < 3) return;
       // POLYLINE (not LWPOLYLINE — see the header note). Group 66 = "vertices
       // follow", group 70 bit 1 = closed; both are mandatory in R12, and a
       // missing 66 makes strict readers stop at the POLYLINE header.
@@ -547,11 +553,11 @@ function writeEntity(out: string[], e: Ent, gr: RealGroup): void {
       gr(out, 10, 0);
       gr(out, 20, 0);
       gr(out, 30, 0);
-      for (const p of e.pts) {
+      for (const [x, y] of vertices) {
         g(out, 0, 'VERTEX');
         g(out, 8, e.layer);
-        gr(out, 10, p.x);
-        gr(out, 20, p.y);
+        g(out, 10, x);
+        g(out, 20, y);
         gr(out, 30, 0);
       }
       g(out, 0, 'SEQEND');
@@ -619,7 +625,7 @@ function writeDxf(ents: Ent[], u: DrawingUnits): string {
 
   g(out, 0, 'SECTION');
   g(out, 2, 'ENTITIES');
-  for (const e of ents) writeEntity(out, e, gr);
+  for (const e of ents) writeEntity(out, e, gr, u);
   g(out, 0, 'ENDSEC');
 
   g(out, 0, 'EOF');

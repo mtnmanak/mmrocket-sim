@@ -224,7 +224,8 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
   // leave never fire from touch, so phones skip hover naturally.
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [caliper, setCaliper] = useState<{
-    tree: RocketTree; roll: number; points: CaliperPoint[]; cursor: CaliperPoint; edit?: number;
+    tree: RocketTree; roll: number; points: CaliperPoint[]; cursor: CaliperPoint;
+    edit?: { index: number; fromButton: boolean };
   } | null>(null);
   const [caliperSnap, setCaliperSnap] = useState(true);
   // View transform (zoom & pan) in viewBox px; identity = whole rocket fits.
@@ -529,10 +530,11 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
         const step = uiToSi('length', prefs.units.length, e.shiftKey ? 10 : 1);
         setCaliper(c => {
           if (!c) return c;
-          const index = c.edit ?? (c.points.length === 2 ? 1 : undefined);
+          const index = c.edit?.index ?? (c.points.length === 2 ? 1 : undefined);
           const p = index === undefined ? c.cursor : c.points[index] ?? c.cursor;
           const cursor = { x: p.x - d[0] * step, y: p.y + d[1] * step };
-          return { ...c, cursor, edit: index, points: index === undefined ? c.points : c.points.map((p, i) => i === index ? cursor : p) };
+          const edit = index === undefined ? undefined : { index, fromButton: c.edit?.fromButton ?? false };
+          return { ...c, cursor, edit, points: index === undefined ? c.points : c.points.map((p, i) => i === index ? cursor : p) };
         });
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault(); pickCaliper(caliper.cursor);
@@ -570,11 +572,12 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
     const p = { x: pxToGuide(guideView, 'x', x), y: pxToGuide(guideView, 'y', y) };
     return caliperSnap ? snapCaliperPoint(p, snapTargets, 8 * w / rect.width / (scale * zoom.k)) : p;
   };
-  const pickCaliper = (p: CaliperPoint) => setCaliper(c => {
+  const pickCaliper = (p: CaliperPoint, pointer = false) => setCaliper(c => {
     if (!c) return c;
     const point = caliperSnap ? snapCaliperPoint(p, snapTargets, 8 / (scale * zoom.k)) : p;
-    const points = c.edit === undefined ? (c.points.length === 2 ? [point] : [...c.points, point])
-      : c.points.map((old, i) => i === c.edit ? point : old);
+    const index = pointer && !c.edit?.fromButton ? undefined : c.edit?.index;
+    const points = index === undefined ? (c.points.length === 2 ? [point] : [...c.points, point])
+      : c.points.map((old, i) => i === index ? point : old);
     return { ...c, cursor: point, points, edit: undefined };
   });
 
@@ -811,7 +814,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
             e.stopPropagation(); e.preventDefault();
             if (!startsGesture(e)) return;
             const p = caliperAt(e);
-            if (p) pickCaliper(p);
+            if (p) pickCaliper(p, true);
             svgRef.current?.focus();
           }}
           onClickCapture={e => { if (measuring) { e.stopPropagation(); e.preventDefault(); } }}
@@ -963,7 +966,7 @@ export function TreeSchematic({ tree, info, motors, completeLoadout = true, hidd
           <span data-caliper-readout="" role="status">{caliper.points.length === 2 ? caliperReadout(caliper.points[0]!, caliper.points[1]!, prefs.units.length) : ''}</span>
           {caliper.points.length === 2 && <>
             {[0, 1].map(i => <button key={i} className="file-btn" onClick={() => {
-              setCaliper(c => c ? { ...c, edit: i, cursor: c.points[i]! } : c); svgRef.current?.focus();
+              setCaliper(c => c ? { ...c, edit: { index: i, fromButton: true }, cursor: c.points[i]! } : c); svgRef.current?.focus();
             }}>Move point {i + 1}</button>)}
           </>}
         </>}

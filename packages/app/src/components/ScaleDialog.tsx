@@ -212,10 +212,11 @@ export function ScaleDialog({
   const customBoreLimit = (m: MountPreview) => {
     const limit = mountBoreLimitMm(m) / 1000;
     const display = fmtFieldValue(customBoreMax(m), prefs.fieldPrecision);
-    return noticeQuantity('motorDimensions', limit, prefs.units, {
-      digits: display.split('.')[1]?.length ?? 0, preserveSmall: false,
+    const dual = noticeQuantity('motorDimensions', limit, prefs.units, {
+      preserveSmall: false,
       ...(m.maxBoreMm !== null && m.maxBoreMm < 1 ? { otherDigits: 12 } : {}),
     });
+    return `${display} ${prefs.units.motorDimensions}${dual.slice(dual.indexOf(' ('))}`;
   };
   const goodBore = (m: MountPreview, mm: number) => Number.isFinite(mm) && mm > 0 && fitsRoom(m, mm);
   /** The Custom box holds something that cannot be applied (it is not). */
@@ -450,8 +451,8 @@ export function ScaleDialog({
                       {m.name}{m.noBoreReason === 'wall' ? null : <>: </>}{m.noBoreReason === 'wall' ? null : m.motorFitOutsideMm !== null
                         ? <>scaled outside diameter <strong>{noticeQuantity('motorDimensions', m.motorFitOutsideMm / 1000, prefs.units)}</strong>.
                           The file’s bore was estimated. Measure the actual bore before building.</>
-                        : <>{m.boreMm < 0 ? 'no bore' : noticeQuantity('motorDimensions', m.boreMm / 1000, prefs.units)} →{' '}
-                          <strong>{noticeQuantity('motorDimensions', m.finalBoreMm / 1000, prefs.units)}</strong></>}
+                        : <>{m.boreMm <= 0 ? 'no bore' : noticeQuantity('motorDimensions', m.boreMm / 1000, prefs.units)} →{' '}
+                          <strong>{m.finalBoreMm <= 0 ? 'no bore' : noticeQuantity('motorDimensions', m.finalBoreMm / 1000, prefs.units)}</strong></>}
                       {/* One discriminant, computed in previewMounts — see
                           MountPreview.verdict. Re-deriving it here from
                           onStandardClass/snappable/isAirframe is what let this
@@ -469,7 +470,7 @@ export function ScaleDialog({
                         ? <> — a standard {classLabel(m.nearestMm)} mm.</>
                         : m.verdict === 'snapped'
                           ? <> — snapped {m.nearestMm > m.scaledBoreMm ? 'up' : 'down'} from{' '}
-                            {noticeQuantity('motorDimensions', m.scaledBoreMm / 1000, prefs.units)} to the
+                            {m.scaledBoreMm <= 0 ? 'no bore' : noticeQuantity('motorDimensions', m.scaledBoreMm / 1000, prefs.units)} to the
                             standard {classLabel(m.nearestMm)} mm.</>
                           : m.verdict === 'airframe-left'
                             ? <> — not a motor size you can buy (nearest is{' '}

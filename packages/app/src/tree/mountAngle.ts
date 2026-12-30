@@ -104,19 +104,27 @@ export const isFinSet = (n: ComponentNode, parent?: ComponentNode, options?: { n
 /** Outermost radius of the exposed fin, independent of its cross-section. */
 function finReach(n: ComponentNode, parent: ComponentNode | undefined, radius: number): number | null {
   if (n.type === 'tubefinset') return isFinSet(n, parent) ? radius + 2 * tubeFinRadius(n, radius) : null;
+  return finRadialSpan(n, parent)?.tip ?? null;
+}
+
+function finRadialSpan(n: ComponentNode, parent: ComponentNode | undefined): { root: number; tip: number } | null {
   const points = n.type === 'freeformfinset' ? freeformPoints(n) : isFinSet(n, parent) ? finPlanformPoints(n) : null;
   if (!points) return null;
   // finOnMount treats the last point as the trailing root, even at zero chord.
-  const root = kernelNum(n, 'rootChord');
+  const chord = kernelNum(n, 'rootChord');
   const seated = n.type === 'trapezoidfinset' && points.at(-1)![1] !== 0
-    ? [...points, [root, 0] as const] : points;
+    ? [...points, [chord, 0] as const] : points;
   const { r0, lobes } = mountedOutline(n, parent, seated);
-  let reach: number | null = null;
+  let root = Infinity;
+  let tip = 0;
   for (const lobe of lobes) {
     if (!enclosesArea(lobe)) continue;
-    for (const [, y] of lobe) reach = Math.max(reach ?? 0, r0 + y);
+    for (const [, y] of lobe) {
+      root = Math.min(root, r0 + y);
+      tip = Math.max(tip, r0 + y);
+    }
   }
-  return reach;
+  return root < Infinity ? { root, tip } : null;
 }
 
 export function hasSurfaceSize(n: ComponentNode): boolean {
@@ -356,8 +364,9 @@ export function finSnapAngles(tree: RocketTree, id: string, from: number): { inl
       const radius = tubeFinRadius(node, bodyRadius);
       return anglesForFins([clocks[i]!]).map(angle => ({ angle, radius, distance: bodyRadius + radius }));
     });
+    const seatRadius = mountRadiusOf(selected.parent);
     const gaps = clearMidpoints(fins).filter(mid => !tubes.some(tube =>
-      !budget.compare() || railHitsCircle(0, angleGap(mid, tube.angle), tube)));
+      !budget.compare() || railHitsCircle(seatRadius, angleGap(mid, tube.angle), tube)));
     return inline === null || budget.limited ? null : { inline, between: nearestAngle(gaps, from) };
   }
   return null;
@@ -490,7 +499,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
       buttons: [] as RailButton[],
       fins: [] as RailFin[],
       others: [] as { angle: number; name: string; id: string; halfAngle: number;
-        section?: { top: number; halfWidth: number }; body?: { distance: number; radius: number } }[],
+        section?: { top: number; halfWidth: number }; body?: { distance: number; radius: number }; assembly?: boolean }[],
     };
     const { members, offAxis } = collectSharedAxisFrame(roots, budget.compare);
     if (budget.limited) return;
@@ -544,6 +553,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
               halfAngle,
               section,
               body,
+              assembly,
             });
           }
         }
@@ -572,7 +582,7 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
         const g = angleGap(b.angle, o.angle);
         const inline = g <= IN_LINE_TOLERANCE;
         if (o.body && (o.body.distance + o.body.radius <= b.radius
-          || !inline && !railHitsCircle(b.radius, g, o.body))) continue;
+          || (!inline || !o.assembly) && !railHitsCircle(b.radius, g, o.body))) continue;
         if (o.body || inline || g <= o.halfAngle) {
           if (!inline && o.section) {
             // Beyond the rail's in-line allowance, the ray must reach the button radius.
@@ -608,22 +618,34 @@ export function railInterferenceFindings(tree: RocketTree, units: UnitSelection 
             checkAssemblyFins(child, cy, cz, turn);
             continue;
           }
-          if (!fin.type.endsWith('finset') || fin.type === 'tubefinset') continue;
-          const root = mountRadiusOf(child.parent);
-          const tip = finReach(fin, child.parent, root);
-          if (tip === null || tip <= root) continue;
-          const owner = nameOf(fin, 'Fins');
+          if (!fin.type.endsWith('finset')) continue;
+          const tube = fin.type === 'tubefinset';
+          const seat = mountRadiusOf(child.parent);
+          const tubeRadius = tube && isFinSet(fin, child.parent) ? tubeFinRadius(fin, seat) : 0;
+          const span = tube ? null : finRadialSpan(fin, child.parent);
+          if (!span && !tubeRadius) continue;
+          const owner = nameOf(fin, tube ? 'Tube fins' : 'Fins');
           for (const direction of anglesForFins([{ count: finCountOf(fin), rotation: turn + child.roll + num(fin, 'rotation', 0) }])) {
             for (const button of frame.buttons) {
               if (!budget.compare()) return;
-              const gap = direction - button.angle;
-              const across = cz * Math.cos(button.angle) - cy * Math.sin(button.angle);
-              const sine = Math.sin(gap);
-              const along = cy * Math.cos(button.angle) + cz * Math.sin(button.angle);
-              const cosine = Math.cos(gap);
-              const crosses = Math.abs(sine) <= 1e-12
-                ? Math.abs(across) <= RADIAL_TOLERANCE_M && along + Math.max(root * cosine, tip * cosine) >= button.radius
-                : -across / sine >= root && -across / sine <= tip && along - across / sine * cosine >= button.radius;
+              let crosses: boolean;
+              if (span) {
+                const { root, tip } = span;
+                const gap = direction - button.angle;
+                const across = cz * Math.cos(button.angle) - cy * Math.sin(button.angle);
+                const sine = Math.sin(gap);
+                const along = cy * Math.cos(button.angle) + cz * Math.sin(button.angle);
+                const cosine = Math.cos(gap);
+                const crossing = -across / sine;
+                crosses = Math.abs(sine) <= 1e-12
+                  ? Math.abs(across) <= RADIAL_TOLERANCE_M && along + Math.max(root * cosine, tip * cosine) >= button.radius
+                  : crossing >= root && crossing <= tip && along + crossing * cosine >= button.radius;
+              } else {
+                const y = cy + (seat + tubeRadius) * Math.cos(direction);
+                const z = cz + (seat + tubeRadius) * Math.sin(direction);
+                crosses = railHitsCircle(button.radius, angleGap(Math.atan2(z, y), button.angle),
+                  { distance: Math.hypot(y, z), radius: tubeRadius });
+              }
               if (!crosses) continue;
               if (!budget.report(button.name, owner)) return;
               addFinding({ type: 'rail-part-crossing',
@@ -727,10 +749,12 @@ function wakeWindow(width: number, mountRadius: number): number {
 }
 
 /** The nearest wake gap with a midpoint that still clears after display rounding. */
-function wakeClearAngle(angles: number[], window: number, from: number, unit: UnitSelection['angle']): string | null {
+function wakeClearAdvice(angles: number[], window: number, from: number, unit: UnitSelection['angle']): string {
   let best: string | null = null;
   let bestGap = Infinity;
+  let hasGap = false;
   for (const { midpoint, margin } of clearGaps(angles, window + 5e-13)) {
+    hasGap = true;
     const gap = angleGap(midpoint, from);
     if (gap >= bestGap) continue;
     // Round exactly as shown in the warning and check the value the field will store.
@@ -742,7 +766,8 @@ function wakeClearAngle(angles: number[], window: number, from: number, unit: Un
       break;
     }
   }
-  return best;
+  if (best) return ` Set "Angle around body" to about ${best} to clear this check.`;
+  return hasGap ? ' The clear gap is narrower than the displayed angle precision.' : ' No angle clears the wake check.';
 }
 
 /**
@@ -848,7 +873,7 @@ export function wakeShadowFindings(tree: RocketTree, units: UnitSelection = INIT
       }
     }
 
-    const adviceByPart = new Map<ComponentNode, { angles: number[]; rotation?: string | null }>();
+    const adviceByPart = new Map<ComponentNode, { angles: number[]; rotation?: string }>();
     const warnings: { s: Source; f: Downstream; gap: number; nearest: number }[] = [];
     for (const s of sources) {
       if (budget.limited) break;
@@ -887,10 +912,9 @@ export function wakeShadowFindings(tree: RocketTree, units: UnitSelection = INIT
       // clock. Include every centered copy of the part.
       const advice = adviceByPart.get(s.node)!;
       if (!budget.limited && advice.rotation === undefined) {
-        advice.rotation = wakeClearAngle(advice.angles, s.window, num(s.node, 'angleOffset', 0), units.angle);
+        advice.rotation = wakeClearAdvice(advice.angles, s.window, num(s.node, 'angleOffset', 0), units.angle);
       }
-      const rotation = advice.rotation === undefined ? '' : advice.rotation === null ? ' No angle clears the wake check.'
-        : ` Set "Angle around body" to about ${advice.rotation} to clear this check.`;
+      const rotation = advice.rotation ?? '';
       const gapText = noticeQuantity('length', gap, units);
       const heights = Number((gap / s.height).toFixed(1));
       // The name is QUOTED, as the rail sentences' are since AUDIT row 238:

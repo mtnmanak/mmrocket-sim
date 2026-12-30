@@ -96,7 +96,7 @@ export function solidContextFor(tree: RocketTree, node: ComponentNode, purpose: 
   if (mountOuter !== undefined) ctx.mountOuterRadius = mountOuter;
   if (statedBore !== undefined) Object.assign(ctx, statedRingFit(chain, node, statedBore, ringOuterRadius(node, ctx).r));
   if (purpose === 'fabrication' && node.type === 'centeringring' && statedBore === undefined && parent.type === 'tubecoupler') {
-    const crossing = statedRingFit(chain, node, 0, ringOuterRadius(node, ctx).r);
+    const crossing = statedRingFit(chain, node, ctx.mountOuterRadius ?? 0, ringOuterRadius(node, ctx).r, true);
     if (crossing.mountLayoutUnresolved) ctx.mountLayoutUnresolved = true;
     if (crossing.mountRequiredRadius !== undefined) {
       ctx.mountOuterRadius = Math.max(ctx.mountOuterRadius ?? 0, crossing.mountRequiredRadius);
@@ -223,7 +223,7 @@ function overlappingTubes(parent: ComponentNode, node: ComponentNode, fabricates
 }
 
 /** Dec21:S4b-b2 / Dec21:W3-r24: compare a stated bore to the crossing tubes at their actual positions. */
-function statedRingFit(chain: ComponentNode[], node: ComponentNode, inside: number, outside: number): SolidContext {
+function statedRingFit(chain: ComponentNode[], node: ComponentNode, inside: number, outside: number, automatic = false): SolidContext {
   const length = axialLength(node);
   let host = chain[0]!;
   const siblings = host.children ?? [];
@@ -236,6 +236,7 @@ function statedRingFit(chain: ComponentNode[], node: ComponentNode, inside: numb
   }
   const hostLength = axialLength(host);
   let required = 0;
+  let offsetReach = 0;
   for (const child of host.children ?? []) {
     if (child.type !== 'innertube' && child.type !== 'tubecoupler') continue;
     for (const { tube, start, end, y, z, r, clustered } of innerTubeSections(child, hostLength)) {
@@ -245,12 +246,18 @@ function statedRingFit(chain: ComponentNode[], node: ComponentNode, inside: numb
       if (distance - r >= outside - 1e-9 || distance + outside <= tubeBore + 1e-9) continue;
       const edge = distance + r;
       if (edge <= inside + 1e-9) continue;
-      if (clustered || distance > 1e-9) return { mountLayoutUnresolved: true };
+      if (clustered || distance > 1e-9) {
+        offsetReach = Math.max(offsetReach, edge);
+        continue;
+      }
       const direct = child === tube || siblings.includes(tube);
       const tolerance = direct && inside > 0 ? RING_FIT_TOLERANCE : 0;
       if (edge > inside + tolerance + 1e-9) required = Math.max(required, edge);
     }
   }
+  // An automatic bore can grow to clear a centered tube regardless of order.
+  const bore = automatic ? Math.max(inside, required) : inside;
+  if (offsetReach > bore + 1e-9) return { mountLayoutUnresolved: true };
   return required > 0 ? { mountRequiredRadius: required } : {};
 }
 

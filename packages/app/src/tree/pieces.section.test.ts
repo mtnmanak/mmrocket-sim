@@ -344,6 +344,16 @@ describe('root fillets', () => {
     expect(Math.max(...atNotch.map(radial))).toBeLessThan(R + 0.0011);
   });
 
+  it.each(['rounded', 'hexagonal'])('S13a-5-1 samples a stepped outline through the %s shaped branch', crossSection => {
+    const points: [number, number][] = [[0, 0], [0.01, 0.05], [0.065, 0.05], [0.07, 0.001], [0.095, 0.001], [0.1, 0]];
+    const section = crossSection === 'rounded' ? { crossSection } : { crossSection: 'airfoil', airfoilSection: crossSection };
+    const fin = { type: 'freeformfinset', ...section, thickness: 0.002, points } as ComponentNode;
+    expect(shapedFin(fin, points, [points], 0.002)).not.toBeNull();
+    const atStep = filletVerts(fin, onTube).filter(([x]) => Math.abs(x - 0.37) < 1e-7);
+    expect(atStep.length).toBeGreaterThan(0);
+    expect(Math.max(...atStep.map(radial))).toBeLessThan(R + 0.0011);
+  });
+
   it('a square fin keeps its prism and gains a closed fillet on each side, no new piece', () => {
     const bare = buildPieces(onTube({ ...TRAP, finCount: 3 })).pieces;
     const withF = buildPieces(onTube({ ...TRAP, finCount: 3, filletRadius: R_F })).pieces;

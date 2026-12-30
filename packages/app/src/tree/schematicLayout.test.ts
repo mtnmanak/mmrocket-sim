@@ -485,6 +485,16 @@ it('S4b-g2 fits the visible body after hiding tall fins and bumps', () => {
   expect(schematicFrame(tree, { ...FRAME, hiddenIds: new Set(['fin', 'bump']) }).vHalf).toBe(R);
 });
 
+it('S4b-g2 excludes a hidden wide body from radial framing and retains its axial station', () => {
+  const bodies: RocketTree = { components: [
+    { type: 'bodytube', id: 'wide', outerRadius: 0.35, length: 0.1 },
+    { type: 'bodytube', id: 'slim', outerRadius: 0.03, length: 0.3 },
+  ] };
+  const frame = schematicFrame(bodies, { ...FRAME, hiddenIds: new Set(['wide']) });
+  expect(frame.vHalf).toBeCloseTo(0.03, 10);
+  expect(frame.axialLen).toBeCloseTo(0.4, 10);
+});
+
 it.each(['innertube', 'tubecoupler', 'bulkhead'])('S4b-g3 fits a protruding %s beyond the aft end', type => {
   const { f, l } = lay(rocket([{ id: 'mount', type, length: 0.15, outerRadius: 0.01,
     position: { method: 'bottom', offset: 0.08 } }]));

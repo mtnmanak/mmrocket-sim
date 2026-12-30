@@ -1412,7 +1412,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     'tree/finOutline.ts': reviewedCensus.app['tree/finOutline.ts'] + 1,
     // Dec21:S4a-8 formats a suggested angle and checks the typed value against
     // the existing wake window. mountAngle.test covers both sides of the rounding boundary.
-    'tree/mountAngle.ts': reviewedCensus.app['tree/mountAngle.ts'] + 1,
+    // Dec26 round 2 adds the wake-gap precision disclosure. The wake window stays fixed.
+    'tree/mountAngle.ts': reviewedCensus.app['tree/mountAngle.ts'] + 2,
     // S7a-b6 formats stored fit evidence at display time. S7a-b4 compares the
     // measured diameter to the bore plus the existing 1 mm allowance.
     // motorFitWarnings.test covers two off-class casings, a standard mount

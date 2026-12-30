@@ -701,6 +701,21 @@ describe('C-A7: a ring around more than one centred tube', () => {
   });
 });
 
+it.each([false, true])('round 2 fits an offset conduit within an automatic coupler ring’s bore (reverse %s)', reverse => {
+  const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.005 };
+  const sleeve: ComponentNode = { type: 'innertube', id: 'sleeve', length: 0.1, outerRadius: 0.012, thickness: 0.001 };
+  const coupler: ComponentNode = { type: 'tubecoupler', id: 'cp', length: 0.1, outerRadius: 0.029, children: [ring, sleeve] };
+  const conduit: ComponentNode = { type: 'innertube', id: 'conduit', length: 0.1, outerRadius: 0.004, radialPosition: 0.005 };
+  const t: RocketTree = { components: [{ type: 'bodytube', id: 'body', length: 0.1, outerRadius: 0.03,
+    children: reverse ? [conduit, coupler] : [coupler, conduit] }] };
+  const ctx = solidContextFor(t, ring);
+  expect(ctx.mountOuterRadius).toBe(0.012);
+  expect(ctx.mountLayoutUnresolved).toBeUndefined();
+  expect(componentLoop(ring, ctx)).not.toBeNull();
+  conduit['radialPosition'] = 0.01;
+  expect(solidContextFor(t, ring).mountLayoutUnresolved).toBe(true);
+});
+
 it.each([{}, { radialPosition: 0.008 }, { cluster: '3-ring' }])(
   'Dec26 S4b-g1 accounts for airframe tubes crossing an automatic coupler ring (%j)', async placement => {
     const ring: ComponentNode = { type: 'centeringring', id: 'ring', length: 0.005, outerRadius: 0.027,

@@ -210,7 +210,7 @@ export function schematicFrame(tree: RocketTree, o: SchematicFrameOptions): Sche
       totalLen += axialLength(n);
       // The radius it is DRAWN at (renderChain) — a cleared one is the
       // kernel's, not 0, or the frame is sized for a part it does not draw.
-      maxR = Math.max(maxR, drawnRadius(n));
+      if (!isHidden(n)) maxR = Math.max(maxR, drawnRadius(n));
     }
   }
   // A fin set's vertical span: freeform fins carry no 'height' key — their

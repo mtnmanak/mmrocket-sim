@@ -216,17 +216,18 @@ describe('ScaleDialog', () => {
     expect(applied).toBeNull();
   });
 
-  it('Dec26 S3b-b10 shows a ceiling that can be entered at four places', async () => {
+  it.each([[0.0118309, '38.1236'], [0.0278309, '102.1236']] as const)(
+    'Dec26 S3b-b10 shows a ceiling that can be entered at four places (%s m radius)', async (radius, expected) => {
     localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ fieldPrecision: 4 }));
     const design = tree();
     const body = design.components[0]!.children![1]!;
-    body['outerRadius'] = 0.0118309;
+    body['outerRadius'] = radius;
     await render({}, design);
     type(numberInputs()[0]!, '2');
     const mount = [...host.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'custom'))!;
     act(() => { mount.value = 'custom'; mount.dispatchEvent(new Event('change', { bubbles: true })); });
     const hint = text().match(/at most ([\d.]+) mm \([\d.]+ in\) fits inside the part around it/);
-    expect(hint?.[1]).toBe('38.1236');
+    expect(hint?.[1]).toBe(expected);
     const custom = host.querySelector<HTMLInputElement>('input[aria-label^="Custom mount bore"]')!;
     type(custom, hint![1]!);
     expect(custom.getAttribute('aria-invalid')).toBeNull();
@@ -357,7 +358,7 @@ describe('ScaleDialog', () => {
       } as ComponentNode],
     };
     await render({ b: 0.024 }, rod);
-    expect(text()).toContain('Mount: 0 mm (0 in) → 0 mm (0 in) — solid (filled), so it has no bore and no motor fits it,'
+    expect(text()).toContain('Mount: no bore → no bore — solid (filled), so it has no bore and no motor fits it,'
       + ' scaled or not. Untick Solid (filled) on it to make it a tube.');
     expect(text()).not.toContain('nearest is 6');
     expect(text()).not.toContain('will no longer fit');
@@ -371,6 +372,22 @@ describe('ScaleDialog', () => {
     expect(text()).toContain('its wall reaches or passes its radius, so it has no bore');
     expect(host.querySelector('[aria-labelledby="scale-mounts"] li')?.textContent).not.toContain('→');
     expect(text()).not.toMatch(/nearest is 6|will no longer fit|Untick Solid/);
+  });
+
+  it.each(['nearest', 'c18'])('A1011:60 describes a wall-filled mount resized with %s as having no bore', async size => {
+    const design = tree();
+    const mount = design.components[0]!.children![1]!.children![0]!;
+    Object.assign(mount, { name: 'Mount', outerRadius: 0.01, thickness: 0.012 });
+    await render({}, design);
+    type(numberInputs()[0]!, '2');
+    const select = host.querySelector<HTMLSelectElement>('#mount-size-m')!;
+    act(() => { select.value = size; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(host.querySelector('[aria-labelledby="scale-mounts"] li')?.textContent).toContain('no bore');
+    expect(host.querySelector('[aria-labelledby="scale-mounts"] li')?.textContent).not.toMatch(/-\d+ mm/);
+    expect(applyButton().disabled).toBe(false);
+    act(() => applyButton().click());
+    expect(applied?.notes.join(' ')).toContain('Mount: no bore becomes no bore');
+    expect(applied?.notes.join(' ')).not.toMatch(/-\d+ mm/);
   });
 
   it('applies the factor that is on screen', async () => {
