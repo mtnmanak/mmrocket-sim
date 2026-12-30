@@ -388,7 +388,7 @@
   "AeroTech 98 mm single-use (no reload case)": [
    "N1100W-PS"
   ],
-  "Loki 38 mm single-use (no reload case)": [
+  "Loki 38 mm reload (case unknown)": [
    "H500-LW"
   ],
   "Loki 98 mm Pro-98 6g XL": [
@@ -4665,7 +4665,7 @@
    "throatDiameterIn": 0.172,
    "exitSource": "base-spec-page",
    "exitConfidence": "medium",
-   "confidenceNote": "Exit carried from the base part under the dash-number rule, which this family's own drawing does not print.",
+   "confidenceNote": "Exit carried from the base part under the dash-number rule, which this family's own drawing does not print. The drawings give throats of 0.156, 0.172 in for the same exit. The simulation uses 0.172 in to time the burnout fade.",
    "provenance": {
     "lomDescription": "NOZZLE (E30/E50) DRILLED 0.172\"",
     "designationOnSheet": "exact",
@@ -7595,6 +7595,7 @@
    "nozzlePartNo": "01680",
    "exitSource": "none",
    "exitConfidence": "none",
+   "confidenceNote": "Aerospike with an annular ring — no conventional exit plane, so the pressure-thrust term does not apply as it does to a bell nozzle. Deliberately blank.",
    "provenance": {
     "lomDescription": "AEROSPIKE NOZZLE W/-3 ANNULAR RING",
     "designationOnSheet": "exact",
