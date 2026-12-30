@@ -202,7 +202,8 @@ it('W3-r19 names all three outcomes of the tab fit in the glossary', () => {
 it('S5-12 names the printable STL and the shoulder wall omission in the glossary', () => {
   const glossary = html().match(/<p id="glossary-shoulder-coupler"[^>]*>(.*?)<\/p>/s)?.[1];
   expect(glossary).toContain('<strong>STL for printing</strong> export');
-  expect(glossary).toContain('leaves out a shoulder and its cap if the shoulder has no usable wall');
+  expect(glossary).toContain('leaves out a shoulder and its cap if the shoulder has a wall of 0');
+  expect(glossary).toContain('uses the wall of the part itself');
 });
 
 it('S3c-5 limits the Fly readout to app flights in both the instructions and glossary', () => {
