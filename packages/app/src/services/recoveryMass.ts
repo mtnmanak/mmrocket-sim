@@ -2,6 +2,7 @@ import type { ComponentNode, FlightEvent, FlightResult, IgnitionEvent, MotorSpec
 import { num } from '../tree/nodeNum.js';
 import { noticeQuantity } from '../prefs/units.js';
 import { ancestorsOf, hasSeparatingParallelStage, kernelStageIdByNode, mountMotorCount, nameOr, nozzleStages, stageIndexOf, stages } from '../tree/treeModel.js';
+import { isNonemptySerialStage } from './ignitionDefault.js';
 import { knownIgnitionEvent } from './ignitionEvent.js';
 import { abortBeforeLanding, branchLandings } from './flightAdvisories.js';
 
@@ -258,13 +259,13 @@ function separatesFromStackAbove(stage: ComponentNode): boolean {
  * of the full stack weight. A preflight estimate can also supply stages
  * whose separation cannot fire.
  *
- * Empty for a legacy flat tree that has no stage nodes at all; callers fall
- * back to the whole tree, which is what such a tree means.
+ * Empty stages do not contribute a recovery object. Callers fall back to the
+ * whole tree for legacy flat trees without stage nodes.
  */
 export function recoveryGroups(
   tree: RocketTree, flightEvents?: readonly FlightEvent[], stayingAttached?: ReadonlySet<ComponentNode>,
 ): ComponentNode[][] {
-  const stageList = stages(tree);
+  const stageList = tree.components.filter(isNonemptySerialStage);
   if (stageList.length === 0) return [];
   const groups: ComponentNode[][] = [[stageList[0]!]];
   for (let i = 1; i < stageList.length; i++) {
@@ -346,7 +347,7 @@ function afterDelay(event: EventTime, delay: number): EventTime {
 
 function recoveryTimeline(tree: RocketTree, serial: readonly ComponentNode[], motors: RecoveryMassInput['motors']) {
   const owners = kernelStageIdByNode(tree);
-  const stageList = nozzleStages(tree);
+  const stageList = nozzleStages(tree).filter(stage => stage.type === 'parallelstage' || isNonemptySerialStage(stage));
   const mounts = new Map<string | undefined, Array<RecoveryMassInput['motors'][number]>>();
   for (const motor of motors) {
     const owner = owners.get(motor[0]);
@@ -509,7 +510,7 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
       reason: 'strap-on boosters separate — the app cannot yet say what stays with the sustainer',
     };
   }
-  const serial = stages(tree);
+  const serial = tree.components.filter(isNonemptySerialStage);
   const timeline = flightEvents ? undefined : recoveryTimeline(tree, serial, motors);
   const unburned = (id: string): boolean => flightEvents
     ? !flightEvents.some((e) => e.type === 'BURNOUT' && (e.motorMountId ?? e.sourceId) === id)
@@ -550,7 +551,10 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
     const retained = (id: string) => !stageIdx || stageIdx.has(stageIndexOf(tree, id));
     const loadedWithoutBurnout = motors.some(([id]) => retained(id) && unburned(id));
     const burning = motors.some(([id]) => retained(id) && burningAtLanding(id) !== undefined);
+    const assumesDelayedBurnout = !flightEvents && motors.some(([id, motor]) =>
+      retained(id) && timeline?.burned.has(id) && (motor.ignition?.delay ?? 0) > 0);
     const groupNote = [note,
+      assumesDelayedBurnout && 'This estimate assumes that each retained motor’s scheduled burnout after an ignition delay happens before landing.',
       loadedWithoutBurnout && (flightEvents
         ? 'The app counts each retained motor that did not light before landing at its full loaded mass.'
         : 'The estimate counts retained motors without a reachable burnout at full loaded mass.'),
@@ -558,7 +562,7 @@ export function recoveryMassByStage(input: RecoveryMassInput): RecoveryByStage {
         && 'When event timing cannot be determined, the estimate treats that source as out of reach.',
       burning && 'A retained motor still burning at landing is counted at its mass on landing, read from its curve.',
     ].filter(Boolean).join(' ') || undefined;
-    const result = finish(mass, info, multiStage, groupNote, estimate);
+    const result = finish(mass, info, multiStage, groupNote, estimate || assumesDelayedBurnout);
     return result.state === 'ok' && (loadedWithoutBurnout || burning)
       ? { ...result, ...(loadedWithoutBurnout ? { loadedWithoutBurnout: true } : {}),
         ...(burning ? { burningAtLanding: true } : {}) }

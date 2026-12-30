@@ -161,6 +161,7 @@ describe('RecoverySizingPanel', () => {
     expect(host.textContent).toContain('3 landing parachutes deploy together');
     expect(host.textContent).toContain('combined drag of all landing canopies');
     expect(host.textContent).toContain('Suggestions replace all 2 instances of Pod main.');
+    expect(host.textContent?.replace(/\s+/g, ' ')).toContain('Per canopy: the design opens 2 of this main. Every rate below is for all 2');
     expect(host.querySelector('.recovery-size-note')?.textContent).toContain('together with the other co-deployed landing canopies');
     expect(host.textContent).not.toContain('considers one canopy');
   });
@@ -820,8 +821,7 @@ describe('RecoverySizingPanel', () => {
     };
     await mount({ tree: podded });
     const [main, drogue] = bands();
-    expect(main!.textContent).toContain('Per canopy: the design opens 2 of this main, one in each pod it rides in');
-    expect(main!.textContent).toContain('every rate below is for all 2');
+    expect(main!.textContent).toContain('Per canopy: the design opens 2 of this main. Every rate below is for all 2');
     // The drogue slot is empty and rides in no pod: nothing to say.
     expect(drogue!.textContent).not.toContain('Per canopy');
     // 8.786 kg on two Cd 2.2 canopies at sea level: 65 in / sqrt 2.
@@ -1001,5 +1001,29 @@ describe('RecoverySizingPanel', () => {
     await mount({ recovery: { state: 'no-motor' } });
     await act(async () => { toggle().click(); });
     expect(summary()).toBe('needs a motor');
+  });
+
+  it('S3b-b9 prints a small positive effective Cd after spill-hole scaling', async () => {
+    await mount({ tree: tree([{ name: 'Vented main', diameter: 1, cd: 0.04, spillHoleDiameter: 0.95, deployEvent: 'altitude' }]) });
+    expect(host.querySelector('.recovery-size-line')?.textContent).toContain('at Cd 0.0039');
+  });
+
+  it('S7b-g2 names the earlier pilot left out of the drogue calculation', async () => {
+    await mount({ tree: tree([
+      { name: 'Main', diameter: 0.9, deployEvent: 'altitude', deployAltitude: 150 },
+      { name: 'Drogue', diameter: 0.6, deployEvent: 'altitude', deployAltitude: 600 },
+      { name: 'Pilot', diameter: 0.4, deployEvent: 'apogee' },
+    ]), recovery: { state: 'ok', mass: 8, multiStage: false } });
+    expect(host.textContent).toContain('The drogue estimate leaves out the drag of Pilot.');
+  });
+
+  it('S7b-g2 names the pilot with the shorter delay on the drogue’s trigger', async () => {
+    await mount({ tree: tree([
+      { name: 'Main', diameter: 0.9, deployEvent: 'apogee', deployDelay: 2 },
+      { name: 'Drogue', diameter: 0.6, deployEvent: 'apogee', deployDelay: 1 },
+      { name: 'Pilot', diameter: 0.4, deployEvent: 'apogee', deployDelay: 0 },
+    ]), recovery: { state: 'ok', mass: 8, multiStage: false } });
+    expect(host.textContent).toContain('The drogue estimate leaves out the drag of Pilot.');
+    expect(host.textContent).toMatch(/main estimate leaves out the drag of Drogue, Pilot,\s*which open earlier on the same trigger/);
   });
 });

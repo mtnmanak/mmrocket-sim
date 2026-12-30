@@ -237,7 +237,8 @@ it('S7c-5 skips overflow cells without rejecting omitted optional cells', () => 
   expect(csvToPresets(csv, notes)).toEqual([
     expect.objectContaining({ partNo: 'Short', mass: 0.05 }),
   ]);
-  expect(notes).toEqual([expect.stringMatching(/row 2.*more cells/), expect.stringMatching(/row 3.*more cells/)]);
+  expect(notes).toEqual([expect.stringMatching(/row 2.*more cells/), expect.stringMatching(/row 3.*more cells/),
+    expect.stringMatching(/short CSV row 4.*unquoted decimal comma/)]);
 });
 
 it('J4 S7c-g7 rejects an unclosed quote and preserves literal inch marks', () => {
@@ -2058,3 +2059,25 @@ it('marks a parachute saved with the Cd that the catalogue had before v0.285, an
   expect(catalogueDifferences(saved, row).map(d => d.key)).toEqual(['cd']);
   expect(catalogueDifferences({ ...saved, cd: 1.21 } as ComponentNode, row)).toEqual([]);
 });
+
+it('S7c-10 calls out a short row before its split decimal is mistaken for two fields', () => {
+  const notes: string[] = [];
+  const [row] = csvToPresets('kind,manufacturer,partNo,length,mass,description\nBodyTube,Fixture,Test,1,5\n', notes);
+  expect(row).toMatchObject({ length: 1, mass: 5 });
+  expect(notes.join(' ')).toMatch(/row 2.*unquoted decimal comma/i);
+});
+
+it.each([['transition', 'Transition'], ['nosecone', 'NoseCone']] as const)(
+  'S10b-b3 explains the solid balsa assumption for a bored %s only when computing its mass', (type, kind) => {
+    const cone: Preset = { kind, manufacturer: 'Fixture', partNo: 'Cone', filled: true,
+      description: 'Balsa cone bored for BT50', length: 0.09, outsideDiameter: 0.04,
+      foreOutsideDiameter: 0.04, aftOutsideDiameter: 0.026 };
+    const notes: string[] = [];
+    const measuredNotes: string[] = [];
+    expect(presetPatch(type, cone, undefined, undefined, { notes })).toMatchObject({ filled: true });
+    expect.soft(notes.join(' ')).toContain('computed mass assumes solid balsa');
+    expect(presetPatch(type, cone, { node: { type, overrideMass: 0.005, massOverridden: true }, presets: [] },
+      undefined, { notes: measuredNotes })).not.toHaveProperty('overrideMass');
+    expect(measuredNotes).toEqual([]);
+  },
+);

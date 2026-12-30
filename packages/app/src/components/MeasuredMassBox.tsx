@@ -118,6 +118,7 @@ export function MeasuredMassBox({
             })}
             nullable
             step={niceStep(siToUi('mass', massSym, 0.005))}
+            autoValue={siToUi('mass', massSym, bareMassKg)}
             placeholder={fmtSi('mass', massSym, bareMassKg)}
             ariaLabel="Measured mass of the airframe, motor removed"
           />
@@ -139,6 +140,7 @@ export function MeasuredMassBox({
             })}
             nullable
             step={niceStep(siToUi('length', lenSym, 0.005))}
+            autoValue={computedCgAvailable ? siToUi('length', lenSym, bareCgM) : undefined}
             placeholder={computedCgAvailable ? fmtSi('length', lenSym, bareCgM, 3) : undefined}
             ariaLabel="Measured CG from nose tip — the balance point, motor removed"
           />

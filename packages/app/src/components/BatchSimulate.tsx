@@ -39,7 +39,7 @@ import {
 import { XLSX_MIME } from '../services/xlsx.js';
 import { TimeStepCaution, type LaunchConditions } from './LaunchPanel.js';
 import {
-  batchCandidateKey, batchCandidateLabel, batchIncludedMotorCaution, batchMirrorReason, batchMotorNames, expandBatchCandidates, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep, typedExitApplies,
+  batchCandidateKey, batchCandidateLabel, batchIncludedMotorCaution, batchMirrorReason, batchMotorMatchesLoaded, batchMotorNames, expandBatchCandidates, batchSolverFlights, batchSplitCombination, deploysOnEjectionCharge, isWeighedCandidate, mixedComboCount, mixedGroupUsesWeighing, runBatchSweep, typedExitApplies,
   type BatchModel, type BatchMountOption, type BatchRow, type BatchSplit, type BatchWeighed,
 } from '../services/batchSweep.js';
 import { useCatalogue } from './useCatalogue.js';
@@ -482,20 +482,25 @@ export function BatchSimulate({ configurationForMount, overrideSummaryForMount, 
     if (exLibraryCaution?.kind === 'I15.ex-library-ids') acknowledgeExMotorIdRepair();
   }, [exLibraryCaution]);
   const motorNames = useMemo(() => batchMotorNames(allMotors), [allMotors]);
-  const nozzleMotorName = useMemo(() => {
-    const motorId = assignedMotorIds[sel.id];
-    if (!nozzleStages.length || !motorId || !targetIds.every(id => assignedMotorIds[id] === motorId)) return undefined;
+  const groupMatchesLoaded = (group: string[], motorId: string): boolean => {
+    const ex = listedExMotors.get(motorId);
+    const picked = ex?.flightSnapshot ?? (ex ? { diameter: ex.diameter / 1000, length: ex.length / 1000 } : undefined);
+    return group.every(id => batchMotorMatchesLoaded(motorId, picked, assignedMotorIds[id],
+      assignedMountMotors[id]?.spec ?? assignedMotors[id]));
+  };
+  const nozzleMotorId = assignedMotorIds[sel.id];
+  const nozzleMotorName = nozzleStages.length && nozzleMotorId && groupMatchesLoaded(targetIds, nozzleMotorId) ? (() => {
     // The name its rows carry, so two motors that look alike are told apart here as there.
-    const listed = motorNames.get(motorId);
+    const listed = motorNames.get(nozzleMotorId);
     if (listed) return noteText(listed);
     const mounted = assignedMountMotors[sel.id];
     const entry = mounted ? mountedDelayEntry(mounted, allMotors)
-      : allMotors.find(motor => motor.motorId === motorId) ?? { designation: assignedMotors[sel.id]?.designation ?? 'unknown motor' };
-    return loadoutMotorNames([{ ...entry, motorId }], allMotors)[0];
-  }, [allMotors, assignedMotorIds, assignedMotors, assignedMountMotors, motorNames, nozzleStages, sel.id, targetIds]);
+      : allMotors.find(motor => motor.motorId === nozzleMotorId) ?? { designation: assignedMotors[sel.id]?.designation ?? 'unknown motor' };
+    return loadoutMotorNames([{ ...entry, motorId: nozzleMotorId }], allMotors)[0];
+  })() : undefined;
   const matchingMixedNozzle = nozzleStages.length && splits.some(split => split.mountGroups?.every(group => {
     const motorId = assignedMotorIds[group[0]!];
-    return motorId && group.every(id => assignedMotorIds[id] === motorId);
+    return motorId && groupMatchesLoaded(group, motorId);
   }));
 
   const fittingClasses = useMemo(

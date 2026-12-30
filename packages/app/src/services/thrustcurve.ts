@@ -732,10 +732,16 @@ function activeSnapshot(overlay: CatalogueOverlay | null): CatalogueSnapshotRef 
   return validSnapshotRef(snapshot) && snapshot.generated >= MOTOR_DB_DATE ? snapshot : null;
 }
 
-function curveSnapshot(motorId: string, overlay: CatalogueOverlay | null): CatalogueSnapshotRef | null {
+export function curveSnapshot(motorId: string, overlay: CatalogueOverlay | null): CatalogueSnapshotRef | null {
   const sources = overlay?.carriedCurveSnapshots;
   const source = sources && Object.hasOwn(sources, motorId) ? sources[motorId] : undefined;
   return validSnapshotRef(source) && source.generated >= MOTOR_DB_DATE ? source : activeSnapshot(overlay);
+}
+
+/** A new publication permits another download even for a motor with a carried curve file. */
+export function curveAbsenceSource(overlay: CatalogueOverlay | null): string {
+  const snapshot = activeSnapshot(overlay);
+  return snapshot ? `${snapshot.id}:${snapshot.curves.sha256}` : catalogueDate(overlay);
 }
 
 /**
@@ -1319,8 +1325,9 @@ export function samplesToMotorSpec(
  * serve online. Earlier downloads remain available offline as before.
  *
  * `source` binds the usual cached curve to the curves SHA even when no file
- * has a digest. A matching publication slot confirms the pick unless it is
- * provisional. An older snapshot entry can prove its source through its SHA.
+ * has a digest. A download in a matching slot also needs proof that it was
+ * checked against that publication. A snapshot entry can prove its source
+ * through its SHA.
  *
  * And since that day a loaded bundle that can fly the motor comes BEFORE the
  * entry (audit S5-3): an entry still outranks the snapshot and the network,
@@ -1361,6 +1368,7 @@ interface CachedCurve {
   /** The publication in the storage key. */
   publication?: string;
   provisional?: true;
+  checkedPublication?: true;
 }
 
 const digestList = (v: unknown): string[] | undefined =>
@@ -1516,6 +1524,7 @@ function writeCurveCache(
     fileInfo: { simfileId: file.simfileId, format: file.format, source: file.source },
     ...(provisional ? { provisional: true } : {}),
     ...(origin === 'download' ? { downloadIdentityChecked: true } : {}),
+    ...(origin === 'download' && publication && !provisional ? { checkedPublication: true } : {}),
     ...(quarantineVersion ? { quarantineVersion } : {}),
     ...(digests.length ? { digests } : {}),
     ...(motorDigests ? { motorDigests, motorDigestsSource: digestCoverageSource(source, origin) } : {}),
@@ -1639,6 +1648,7 @@ function readCurveCacheEntry(motorId: string, cacheKey: string, publication?: st
       ...(source ? { source } : {}),
       ...(publication ? { publication } : {}),
       ...(tags['provisional'] === true ? { provisional: true } : {}),
+      ...(tags['checkedPublication'] === true ? { checkedPublication: true } : {}),
     };
   } catch {
     return null; // storage unavailable (private mode etc.) — just fetch
@@ -1828,6 +1838,7 @@ async function pickUnbundledCurve(
   const entries = [...readCurveCache(motorId)];
   const usable = entries.filter(entry => entry.verifiedEvidence);
   const confirmed = publication ? usable.find(entry => !entry.provisional
+    && (entry.origin !== 'download' || entry.checkedPublication)
     && (entry.publication === publication || (entry.origin === 'snapshot' && entry.source === publication))) : undefined;
   const own = confirmed ?? (publication ? usable.find(entry => (entry.source ?? entry.motorDigestsSource) === publication) : undefined);
   const verified = own ?? usable[0];
@@ -1860,10 +1871,11 @@ async function pickUnbundledCurve(
     return entry.motorDigestsSource === digestCoverageSource(source, entry.origin)
       && entry.motorDigests?.every(d => DESKTOP_DIGEST.test(d)) && !entry.motorDigests.includes(digest) ? 'absent' : undefined;
   };
-  // The list of an unconfirmed download is thrustcurve.org's alone: the curated file may still hold the named one.
+  // An unconfirmed download may not account for a named file in the curated catalogue.
   const cachedDigest = (entry: CachedCurve): NamedCurve => {
     const known = ruledOut(entry);
-    return known === 'absent' && entry.provisional && DESKTOP_DIGEST.test(digest!) ? 'unknown' : known ?? 'unknown';
+    const unchecked = entry.provisional || (publication && entry.origin === 'download' && !entry.checkedPublication);
+    return known === 'absent' && unchecked && DESKTOP_DIGEST.test(digest!) ? 'unknown' : known ?? 'unknown';
   };
   const settled = (entry: CachedCurve): boolean => !digest || ruledOut(entry) !== undefined;
   const standIn = (entry: CachedCurve, reason: 'offline' | 'failed') => fromCache(entry, cachedDigest(entry), reason);
@@ -1925,7 +1937,8 @@ async function pickUnbundledCurve(
     }
     // 4.
     if (ready && answered) {
-      if (!unusable) storeCurveCache(motorId, JSON.stringify({ ...ready.stored, source, provisional: undefined }), publication);
+      if (!unusable) storeCurveCache(motorId, JSON.stringify({ ...ready.stored, source, provisional: undefined,
+        ...(ready.origin === 'download' ? { checkedPublication: true } : {}) }), publication);
       return fromCache(ready, digest && evidence.some(file => fileDigests(file).includes(digest)) ? 'unusable' : ruledOut(ready) ?? 'unknown');
     }
     // 5.
@@ -1938,10 +1951,7 @@ async function pickUnbundledCurve(
 
   // 7. A publication permits another try even if this motor still uses an
   // earlier snapshot for its curated curve and cache provenance.
-  const absenceSource = (): string => {
-    const now = activeSnapshot(getCatalogueOverlay());
-    return now ? `${now.id}:${now.curves.sha256}` : catalogueDate(getCatalogueOverlay());
-  };
+  const absenceSource = (): string => curveAbsenceSource(getCatalogueOverlay());
   try {
     // The builder downloads the entire shipped catalogue, not just the IDs
     // present in `curves`. Only a complete bundle and equal dates establish that set:
@@ -1952,7 +1962,7 @@ async function pickUnbundledCurve(
     }
     return await downloadCurveFiles(motor, {
       signal, openingDesign, bundleFailed, chosen, evidence, unread, unusable, publicationChanged, absenceSource, publication,
-      confirms: now => !now || !curated || (answered && now === publication),
+      confirms: now => !now || (!(shipped && bundleFailed) && (!curated || (answered && now === publication))),
     });
   } catch (err) {
     // A named file the network could not give: the usual pick, from the

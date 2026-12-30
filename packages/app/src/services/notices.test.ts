@@ -346,3 +346,24 @@ describe('designNotices', () => {
     ]);
   });
 });
+
+it.each(['Blue Thunder', undefined])('S7f-b1 warns about Automatic above a nonempty stage with upper propellant %s', propellant => {
+  const tree = design();
+  const sustainer = mm(spec('E20', 24));
+  sustainer.meta.propellant = propellant;
+  tree.components.push({ type: 'stage', id: 'booster', children: [] });
+  const assigned: [string, MountMotor][] = [['mount', sustainer]];
+  const current = () => designNotices(quiet({ tree, assigned }), dismissers());
+  expect(current()).toEqual([]);
+  tree.components[1]!.children!.push({ type: 'bodytube', id: 'booster-mount', motorMount: true });
+  expect(current()).toContainEqual(expect.objectContaining({ id: 'automatic-upper-ignition:mount',
+    text: expect.stringContaining('E20 uses Automatic ignition on an upper stage') }));
+  if (!propellant) expect(current()[0]?.text).toContain('propellant not recorded');
+  assigned.push(['booster-mount', mm(spec('D12', 24))]);
+  expect(current().map(notice => notice.id)).toEqual(['automatic-upper-ignition:mount']);
+  sustainer.meta.propellant = 'Black Powder';
+  expect(current()).toEqual([]);
+  sustainer.meta.propellant = propellant;
+  sustainer.ignition = { event: 'burnout', delay: 1 };
+  expect(current()).toEqual([]);
+});

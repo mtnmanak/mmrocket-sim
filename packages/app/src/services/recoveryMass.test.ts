@@ -42,6 +42,17 @@ const C6 = (): MotorSpec => ({
 const PROPELLANT = 0.021 - 0.009;
 const BURNOUT = 0.009;
 
+it.each([undefined, 'never'])('S7f-b1 an empty stage with separation %s is ignored by Launch and Recovery', async separationEvent => {
+  const tree = singleStage();
+  tree.components.push({ type: 'stage', id: 'empty', name: 'Empty booster', separationEvent, children: [] });
+  const { rocket, info, byStage } = await onKernel(tree, { m1: C6() }, { m1: 'automatic' });
+  const { DEFAULT_CONDITIONS, kernelSimOptions } = await import('../components/LaunchPanel.js');
+  const flight = rocket.simulate(kernelSimOptions(DEFAULT_CONDITIONS));
+  expect(flight.events).toContainEqual(expect.objectContaining({ type: 'BURNOUT', motorMountId: 'm1' }));
+  expect(byStage).toMatchObject({ state: 'ok', groups: [{ stageIds: ['s1'] }] });
+  expect(groupMass(byStage, 'Sustainer')).toBeCloseTo(info.massEmpty + BURNOUT, 8);
+}, 30_000);
+
 const singleStage = (mount: Partial<ComponentNode> = {}): RocketTree => ({
   name: 'single',
   components: [{
@@ -1515,7 +1526,7 @@ describe('R2 a motor that does not burn out before landing, against the kernel',
       try { return rocket.componentInfo(id).sectionMass; } catch { return null; }
     };
     const massInput = { tree, info, sectionMass,
-      motors: mountIds.map((id) => [id, { spec: C6(), ...(ignition[id] ? { ignition: { event: ignition[id][0] } } : {}) }] as const) };
+      motors: mountIds.map((id) => [id, { spec: C6(), ...(ignition[id] ? { ignition: { event: ignition[id][0], delay: ignition[id][1] } } : {}) }] as const) };
     const preflight = recoveryMass(massInput);
     const r = recoveryMass({ ...massInput, flightEvents });
     /** The kernel's own mass in the sustainer branch at an event's time. */
@@ -1552,7 +1563,9 @@ describe('R2 a motor that does not burn out before landing, against the kernel',
   }, 30000);
 
   it('a motor that lights after landing comes down loaded, in Design and in Results', async () => {
-    const { result, run, flightEvents, r, massAt, at } = await fly(twoMounts(), { m2: ['launch', 1000] });
+    const { result, run, flightEvents, r, preflight, massAt, at } = await fly(twoMounts(), { m2: ['launch', 1000] });
+    expect(preflight).toMatchObject({ estimate: true, note: expect.stringContaining('ignition delay happens before landing') });
+    expect(okMass(r) - okMass(preflight)).toBeCloseTo(0.012, 8);
     // The kernel still records its burnout — after the ground hit.
     expect(at('BURNOUT', 'm2')).toBeGreaterThan(at('GROUND_HIT')!);
     expect(flightEvents).toBeDefined();
@@ -1590,7 +1603,9 @@ describe('R2 a motor that does not burn out before landing, against the kernel',
       type: 'trapezoidfinset', id: 'f2', finCount: 3, rootChord: 0.07, tipChord: 0.04,
       sweep: 0.03, height: 0.04, thickness: 0.003, position: { method: 'bottom', offset: 0 },
     } as ComponentNode);
-    const { flightEvents, r, massAt, at } = await fly(t, { m1: ['burnout', 300] });
+    const { flightEvents, r, preflight, massAt, at } = await fly(t, { m1: ['burnout', 300] });
+    expect(preflight).toMatchObject({ estimate: true, note: expect.stringContaining('ignition delay happens before landing') });
+    expect(okMass(r) - okMass(preflight)).toBeCloseTo(0.012, 8);
     expect(at('STAGE_SEPARATION')).toBeDefined();
     expect(at('BURNOUT', 'm1')).toBeGreaterThan(at('GROUND_HIT')!);
     expect(flightEvents).toBeDefined();

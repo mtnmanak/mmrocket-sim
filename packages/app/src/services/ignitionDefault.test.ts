@@ -118,3 +118,11 @@ describe('which stages the rule applies to', () => {
     expect(ign(tree(2), 'nosuch', 'Blue Thunder')).toEqual({ event: 'automatic', delay: 0 });
   });
 });
+
+it('S7f-b1 defaults to launch on the last nonempty stage', () => {
+  const emptyBooster: ComponentNode = { type: 'stage', id: 'empty', children: [] };
+  expect(ign({ components: [stage(0), emptyBooster] }, 'mount0', 'Blue Thunder'))
+    .toEqual({ event: 'automatic', delay: 0 });
+  expect(ign({ components: [stage(0), stage(1), emptyBooster] }, 'mount0', 'Blue Thunder'))
+    .toEqual({ event: 'burnout', delay: 1 });
+});

@@ -335,10 +335,21 @@ function rescreen(o: CatalogueOverlay): CatalogueOverlay {
     fetchedAt, added, changed, removed, rejected };
 }
 
+function hasNewerBase(stored: unknown): boolean {
+  return object(stored) && validCatalogueDate(stored['baseGenerated']) && stored['baseGenerated'] > MOTOR_DB_DATE;
+}
+
+function hasNewerStoredOverlay(): boolean {
+  try {
+    return hasNewerBase(JSON.parse(localStorage.getItem(OVERLAY_KEY) ?? 'null'));
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The persisted overlay, or null — and null when the shipped catalogue has
- * moved on from the base it was diffed against, in which case it is also
- * deleted: a release supersedes the overlay, and the next check starts clean.
+ * Restore an overlay for this build. This build supersedes overlays based on
+ * older catalogues. A newer build may still need its overlay in another tab.
  * What it returns has been through today's screen (rescreen, above).
  */
 export function loadStoredOverlay(): CatalogueOverlay | null {
@@ -346,6 +357,7 @@ export function loadStoredOverlay(): CatalogueOverlay | null {
     const raw = localStorage.getItem(OVERLAY_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
+    if (hasNewerBase(parsed)) return null;
     if (!isOverlay(parsed)) { localStorage.removeItem(OVERLAY_KEY); return null; }
     if (parsed.baseGenerated !== MOTOR_DB_DATE) { localStorage.removeItem(OVERLAY_KEY); return null; }
     return rescreen(parsed);
@@ -372,6 +384,10 @@ function overlayForCheck(stored = loadStoredOverlay()): CatalogueOverlay | null 
 }
 
 function storeOverlay(o: CatalogueOverlay): boolean {
+  if (hasNewerStoredOverlay()) {
+    unstoredOverlay = o;
+    return false;
+  }
   clearCatalogueFailure();
   try {
     localStorage.setItem(CHECK_KEY, JSON.stringify({ baseGenerated: o.baseGenerated,
@@ -399,9 +415,11 @@ export function restoreCatalogueOverlay(): CatalogueOverlay | null {
 export function discardCatalogueOverlay(): void {
   supersedeRunningCheck();
   unstoredOverlay = null;
-  try { localStorage.removeItem(OVERLAY_KEY); } catch { /* nothing to remove */ }
-  try { localStorage.removeItem(CHECK_KEY); } catch { /* nothing to remove */ }
-  clearCatalogueFailure();
+  if (!hasNewerStoredOverlay()) {
+    try { localStorage.removeItem(OVERLAY_KEY); } catch { /* nothing to remove */ }
+    try { localStorage.removeItem(CHECK_KEY); } catch { /* nothing to remove */ }
+    clearCatalogueFailure();
+  }
   setCatalogueOverlay(null);
 }
 

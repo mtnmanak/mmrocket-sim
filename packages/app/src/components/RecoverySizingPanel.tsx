@@ -282,6 +282,13 @@ function ObjectSection({ label, sizing, note, catalogueReady, catalogueFailed, f
         The drogue size and catalogue rates include the drag of parachutes {sizing.recordedOrder
           ? 'that opened with it in the matching flight' : 'set to open with it'} ({sizing.drogueCompanions.join(', ')}).
       </p>}
+      {sizing.excludedDrogueCanopies && <p className="recovery-sizing-hint">
+        The drogue estimate leaves out the drag of {sizing.excludedDrogueCanopies.join(', ')}.
+      </p>}
+      {sizing.excludedEarlierMainCanopies && <p className="recovery-sizing-hint">
+        The main estimate leaves out the drag of {sizing.excludedEarlierMainCanopies.join(', ')},
+        which open earlier on the same trigger.
+      </p>}
       {sizing.uncertainMainCanopies && <p className="recovery-sizing-hint">
         Deployment order can vary for {sizing.uncertainMainCanopies.join(', ')}. The main estimate leaves their drag out.
       </p>}
@@ -410,7 +417,7 @@ function BandSection({
   // sum against the Cd printed on their chute's own field gets a different
   // number and has no way to tell which one the panel meant.
   const vented = advice.ventFactor < 1;
-  const cdNum = (v: number) => v.toFixed(2).replace(/\.?0+$/, '');
+  const cdNum = (v: number) => v > 0 && v < 0.1 ? String(Number(v.toPrecision(2))) : v.toFixed(2).replace(/\.?0+$/, '');
   // The band's ends in the heading: the preferred-unit numbers bare, since the
   // unit chip after them names the unit, then the counterpart (and the defined
   // ft/s figures) once for the pair. Each end through `rate` printed the unit
@@ -464,12 +471,8 @@ function BandSection({
             {vented && (advice.cdSource === 'automatic'
               ? <>, {cdNum(advice.cdNominal)} scaled for its spill hole</>
               : <>, its rated Cd {cdNum(advice.cdNominal)} scaled for its spill hole</>)}.
-            {/* A chute in a pod set is one canopy per pod (audit 2026-09-22), so
-                the size is per canopy and the rates are for all of them — said,
-                or "about 14 in" reads as the whole answer. */}
             {advice.instances > 1 && (
-              <> Per canopy: the design opens {advice.instances} of this {advice.role}, one in each pod
-                it rides in, and every rate below is for all {advice.instances}{otherCanopies
+              <> Per canopy: the design opens {advice.instances} of this {advice.role}. Every rate below is for all {advice.instances}{otherCanopies
                   ? ` together with ${otherCanopies}` : ''}.</>
             )}
           </p>

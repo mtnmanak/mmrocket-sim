@@ -287,3 +287,12 @@ describe('S7-3 save keeps rows it cannot read', () => {
     expect(close).not.toHaveBeenCalled();
   });
 });
+
+it('S7c-b1 keeps other spellings when saving an exact match', async () => {
+  const other = { kind: 'BodyTube' as const, manufacturer: 'My parts', partNo: 'ab-1', description: 'Other' };
+  saveCustomPresets([{ ...other, partNo: 'AB-1' }, other]);
+  input('Part number', 'AB-1');
+  await save();
+  expect(loadCustomPresets().map(row => row.partNo)).toEqual(['ab-1', 'AB-1']);
+  expect(saved).toHaveBeenCalledWith('My parts AB-1', undefined);
+});

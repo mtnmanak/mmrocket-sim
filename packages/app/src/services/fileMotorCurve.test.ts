@@ -10,6 +10,7 @@ import { stripDelay } from './designationText.js';
 import * as digestCurveNotes from './digestCurveNote.js';
 import { parseDesignFile } from './designFile.js';
 import { describeFile } from './describeFile.js';
+import * as exMotorService from './exMotors.js';
 import { loadExMotors, parseEng, parseRse } from './exMotors.js';
 import { fileCurveResolver } from './fileMotorCurve.js';
 import { withFlownNozzles } from './flownNozzles.js';
@@ -730,3 +731,66 @@ it('20 reads a curve after streaming over 64 MiB of stored flight XML', async ()
   const plan = await planHeadlessImport(parsed);
   expect(onlyMotor(plan.snapshot.mountMotors)?.meta.exMotorId).toMatch(/^ex:file-/);
 }, 30_000);
+
+it.each([
+  ['0.010 0.025', '0.1 40\n1 20\n1.1 0', true],
+  ['0.010 0.025', '0.1 30.15\n0.99 30.15\n1.089 0', false],
+  ['0.010 0.025', '0.1 30.15\n0.99 30.15\n1.0889 0', true],
+] as const)('S1e-6 and S1e-b8 compare peak and the exact one percent boundary (%#)', async (masses, samples, warns) => {
+  const own = parseEng('ZQ333N 18 70 3-5 ' + masses + ' Fixture maker\n' + samples)[0]!;
+  const imported = await parse(archive(design(unknownMotor), { [member()]: fixtureBytes }));
+  const resolved = await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref,
+    { resolveRow, exMotors: [own], fetchSpec: bundledOnlyFetchSpec }));
+  const { openNote } = Object.values(resolved.working)[0]!;
+  expect(Boolean(openNote)).toBe(warns);
+  if (samples.includes('40')) {
+    expect(openNote).toContain('40 N peak thrust');
+    expect(openNote).toContain('30 N peak thrust');
+  }
+});
+
+it('S1e-g3 reports a mass-only catalogue difference in the selected units', async () => {
+  const embedded = curve({ diameter: known.diameter, length: known.length });
+  const imported = await parse(archive(design(knownMotor), { [member()]: strToU8(embedded) }));
+  const resolved = await resolveImportMotors(imported, (ref, resolveRow) => matchImportedMotor(ref, {
+    resolveRow, exMotors: [], fetchSpec: async (row, delay) => ({
+      designation: row.designation, diameter: row.diameter / 1000, length: row.length / 1000, ejectionDelay: delay,
+      times: [0, 0.1, 1, 1.1], thrusts: [0, 30, 30, 0], masses: [0.03, 0.027, 0.021, 0.018], cgX: 0.035,
+    }),
+  }), undefined, { units: { ...INITIAL_UNITS, mass: 'oz' } });
+  const { openNote } = Object.values(resolved.working)[0]!;
+  expect(openNote).toMatch(/loaded mass .*oz.*propellant mass .*oz/);
+  expect(openNote).not.toMatch(/impulse|burn time|peak thrust/);
+});
+
+it('CR-10 gives the rejected nozzle exit and the stored mass curve separate caution codes', async () => {
+  const contents = curve().replace('exitDia="5"', 'auto-calc-mass="0"');
+  const motor = { ...unknownMotor, diameter: 0, statedNozzleExitM: 0.03 };
+  const imported = await parse(archive(design(motor), { [member()]: strToU8(contents) }));
+  const plan = await planHeadlessImport(imported);
+  const lines = plan.note.group.lines;
+  const nozzle = lines.find(line => line.kind === 'I11.motor-nozzle-exit-too-wide')?.text;
+  expect(nozzle).toContain('ignored this exit.');
+  expect(nozzle).not.toContain('per-point masses');
+  expect(lines.find(line => line.kind === 'I12.motor-unconfirmed')?.text).toContain('no point has a mass');
+});
+
+it('CR-1 reads the embedded curve peak only once for repeated catalogue matches', async () => {
+  const entry = vi.spyOn(exMotorService, 'exToDbEntry');
+  try {
+    const stored = strToU8(curve({ diameter: known.diameter, length: known.length, thrust: 40 }));
+    const resolver = fileCurveResolver(new Map([[digest, stored]]));
+    const motor = { spec: { designation: known.designation, diameter: known.diameter / 1000, length: known.length / 1000,
+      ejectionDelay: 5, times: [0, 0.1, 1, 1.1], thrusts: [0, 30, 30, 0], masses: [0.025, 0.02, 0.017, 0.015], cgX: 0.035 },
+      label: known.designation, meta: { label: known.designation, motorId: known.motorId },
+      ignition: { event: 'automatic' as const, delay: 0 } };
+    const match = async () => ({ note: '', motor });
+    for (let i = 0; i < 4; i++) {
+      const result = await resolver({ ...knownMotor, manufacturer: known.manufacturerAbbrev }, match);
+      expect(result.openNote).toContain('peak thrust');
+    }
+    expect(entry).toHaveBeenCalledTimes(1);
+  } finally {
+    entry.mockRestore();
+  }
+});

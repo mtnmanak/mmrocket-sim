@@ -14,7 +14,7 @@ import { MOTOR_DB, MOTOR_DB_DATE, fitsMount, getCatalogue, impulseClassesForMoun
 import { batchLoadoutText } from '../services/batchLoadout.js';
 import { defaultBoundaryRuns, defaultOracleUnits } from '../services/defaultSafetyOracle.testSupport.js';
 import { BATCH_MY_MOTORS_KEY, loadBatchMyMotors } from '../services/batchMyMotors.js';
-import { addExMotors, parseEng } from '../services/exMotors.js';
+import { addExMotors, exToMotorSpec, parseEng } from '../services/exMotors.js';
 import { noteText } from '../services/noteField.js';
 import { labelMotor } from '../services/motorLabels.testSupport.js';
 import { delayPolicy, policyDelayOptions } from '../services/motorDelayPolicy.js';
@@ -418,6 +418,32 @@ it('Dec21:S3a-g3 explains that a matching mixed row can use a positive typed exi
   act(() => checkbox('mixed 2+2').click());
   expect(host.querySelector('.batch-nozzle')?.textContent)
     .toContain('A mixed row uses it if it matches the motor on every target mount.');
+});
+
+it.each([false, true])('S7e-b1/b2 discloses the EX case replacement for mixed sweep=%s', mixed => {
+  const ids = mixed ? ['mount', 'm1', 'm2', 'm3'] : ['mount'];
+  const tree: RocketTree = { components: [{ type: 'stage', id: 's', nozzleExitDiameter: 0.01, children: [
+    { type: 'bodytube', id: 'b', children: ids.map((id, i) => ({
+      type: 'innertube', id, motorMount: true, length: 0.2, outerRadius: 0.0125, thickness: 0.0005,
+      radialPosition: 0.025, radialDirection: i * Math.PI / 2,
+    })) },
+  ] }] };
+  const [original, other] = parseEng('E60 24 70 5 0.01 0.025 Home\n0 0\n0.1 60\n1 0\n'
+    + 'E61 24 70 5 0.01 0.025 Home\n0 0\n0.1 61\n1 0\n');
+  addExMotors([{ ...original!, length: 100 }, other!]);
+  const loaded = ids.map((_, i) => i % 2 ? other! : original!);
+  mount({ tree, mounts: ids.map(id => ({ ...MOUNTS[0]!, id, label: id })),
+    assignedMotorIds: Object.fromEntries(ids.map((id, i) => [id, loaded[i]!.motorId])),
+    assignedMotors: Object.fromEntries(ids.map((id, i) => [id, exToMotorSpec(loaded[i]!, 5)])),
+  });
+  if (mixed) {
+    const all = [...host.querySelectorAll('label')].find(l => l.textContent?.includes('Use all 4 matching mounts'))!.querySelector('input')!;
+    act(() => all.click());
+    act(() => checkbox('mixed 2+2').click());
+  }
+  const preview = host.querySelector('.batch-nozzle')?.textContent;
+  expect(preview).toContain('This setting applies to no row');
+  expect(preview).not.toContain('A mixed row uses it');
 });
 
 it('Dec21:S3a-3 quotes the typed 100.4 ft/s threshold with default limits in the table and both downloads', async () => {

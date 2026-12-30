@@ -243,7 +243,7 @@ describe('MotorPadMass — the line under the field', () => {
     expect(text()).toContain('catalogue D12 ×3'); // Dec21:S3c-2
     expect(text()).toContain('as computed');
     expect(text()).toContain('(×3, 66.7 g [2.35 oz] each)');
-    expect(text()).toContain('More than half the motor’s own weight — check the entry.');
+    expect(text()).toContain('More than half the combined weight of the installed motors. Check the entry.');
     expect(text()).toContain('Weighed with D12;');
   });
 
@@ -456,4 +456,11 @@ describe('MotorPadMass — label, help and remounting', () => {
     show({ identityKey: undefined, motorLabel: 'K550W' });
     expect(input()).not.toBe(fallback);
   });
+});
+
+it('S3d-b4 increments the full computed pad mass in kg', () => {
+  localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ units: { mass: 'kg' } }));
+  show({ valueKg: null, computedPadMassKg: 1.2346 });
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Increment"]')!.click());
+  expect(changes.at(-1)).toBeCloseTo(1.2396, 9);
 });

@@ -10,7 +10,7 @@ import { hasSimulationExtensions } from './orkExtensions.js';
 import { restoreConfigLabels } from './motorLabels.js';
 import { exToDbEntry, exToMotorSpec, isDesignFileMotor, loadExMotorIdentities, restoreExMotors, type ExMotor } from './exMotors.js';
 import { fileCurveNote, fileCurveResolver, type FileMotorCurves } from './fileMotorCurve.js';
-import { bundledDigestOwnerLookup, type RepairedMotorSpec } from './thrustcurve.js';
+import { bundledDigestOwnerLookup, curveAbsenceSource, curveSnapshot, type RepairedMotorSpec } from './thrustcurve.js';
 import { launchFieldLabels } from './formatLoss.js';
 import type { RocketTree } from '@online-openrocket/engine';
 import type { FlightOverrides, FlightTree, MountMotor, SavedConfig } from '../model/design.js';
@@ -24,7 +24,7 @@ import type { Sequencer } from './latestWins.js';
 import { throwIfAborted } from './abortSignal.js';
 import { matchImportedMotor, resolveDbRow, withMountCount, type MotorMatchDeps, type MotorMatchResult } from './motorMatch.js';
 import { listedDmsDelayNote } from './motorDelayPolicy.js';
-import { ambiguousMotorManufacturer, getCatalogue, manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
+import { ambiguousMotorManufacturer, getCatalogue, getCatalogueOverlay, manufacturerMatches, sameMotorManufacturer } from './motorDb.js';
 import {
   fmtStepS, type MeasuredFigures, type OrkFlightConfig, type OrkImportResult, type OrkMotorRef,
   type OrkTreeImportResult,
@@ -237,6 +237,7 @@ export async function resolveImportMotors(
   { legacyRktDefaults, units }: { legacyRktDefaults?: boolean; units?: UnitSelection } = {},
 ): Promise<ResolvedImportMotors> {
   let catalogue = getCatalogue();
+  let overlay = getCatalogueOverlay();
   const owners = new Map<string, readonly string[]>();
   const digestOwners = bundledDigestOwnerLookup();
   const embedded = new Map<ExMotor, ReturnType<ImportMotorLookups['embeddedMotor']>>();
@@ -286,12 +287,17 @@ export async function resolveImportMotors(
     return resolution;
   };
   const row = (ref: OrkMotorRef) => {
-    return JSON.stringify(resolveRow(ref, { legacyRktDefaults },
-      ref.digest ? owners.get(ref.digest) : undefined));
+    const resolved = resolveRow(ref, { legacyRktDefaults }, ref.digest ? owners.get(ref.digest) : undefined);
+    const motorId = resolved.dbMatch?.motorId;
+    const overlay = getCatalogueOverlay();
+    return {
+      match: JSON.stringify([resolved, motorId && curveSnapshot(motorId, overlay)?.curves.sha256]),
+      absence: motorId ? curveAbsenceSource(overlay) : undefined,
+    };
   };
   const withFileCurve = fileCurveResolver(imported.fileCurves, units);
   delete imported.fileCurves;
-  const matches: { ref: OrkMotorRef; before: string | undefined; apply: (result: MotorMatchResult) => void; result?: MotorMatchResult }[] = [];
+  const matches: { ref: OrkMotorRef; before: ReturnType<typeof row> | undefined; apply: (result: MotorMatchResult) => void; result?: MotorMatchResult }[] = [];
   const applyMatch = async (entry: typeof matches[number]) => {
     const { ref, apply } = entry;
     throwIfAborted(signal);
@@ -329,13 +335,15 @@ export async function resolveImportMotors(
     configs[cfg.id] = matched;
     configResults[cfg.id] = results;
   }
-  // A later mount's await can leave an earlier match on the pre-check row.
+  // A later mount's await can leave an earlier match on the pre-check row or curve publication.
   // Revisit changed resolutions across the whole open, with bounded retries.
-  for (let pass = 0; pass < 2 && getCatalogue() !== catalogue; pass++) {
+  for (let pass = 0; pass < 2 && (getCatalogue() !== catalogue || getCatalogueOverlay() !== overlay); pass++) {
     catalogue = getCatalogue();
+    overlay = getCatalogueOverlay();
     for (const entry of matches) {
       const now = row(entry.ref);
-      if (now === entry.before) continue;
+      if (now.match === entry.before?.match
+        && (entry.result?.missing !== 'curve' || now.absence === entry.before?.absence)) continue;
       entry.before = now;
       await applyMatch(entry);
     }
@@ -513,7 +521,7 @@ export const isMotorOpenCaution = (kind: string | undefined): boolean =>
   kind === 'I12.motor-unconfirmed' || kind === 'I11.motor-nozzle-exit-too-wide';
 
 export function motorOpenCautions(perMount: readonly (string | undefined)[]): ImportNote[] {
-  // Match the sentence carried by saved motors, including a mount count and any following file-curve cautions.
+  // Match the sentence carried by saved motors, including a mount count. File-curve cautions are separate lines.
   const wideExit = /^Motor \u201c[^\u201d]*\u201d(?: \(\d+ mounts\))?: the file states a [\d.e+-]+ mm nozzle exit, but the case is [\d.e+-]+ mm wide\. The app ignored this exit\./;
   return unconfirmedNotes(perMount).map(text => ({
     kind: wideExit.test(text) ? 'I11.motor-nozzle-exit-too-wide' : 'I12.motor-unconfirmed',
@@ -1042,6 +1050,7 @@ const headlessRewording = new Map([
   ["fine-tune via the set's Rotation field", 'adjust the fin rotation in the design if needed'],
   ['Assign them in Recovery on Motors & Configuration.', 'Assign each charge to a recovery device in the design.'],
   [' under Launch conditions on Motors & Configuration', ''],
+  [' s, Launch conditions) stops the simulation', ' s) stops the simulation'],
   [' Switch between them under Motors & Configuration → Flight configurations.', ''],
   ['set it on Motors & Configuration', 'set its ejection delay in the design'],
   ['. The values, reduced to the limits, are filled into Measured mass & CG on the Design tab, which reports the gap against your parts and can add it as ballast — nothing has been applied to the simulation yet.',

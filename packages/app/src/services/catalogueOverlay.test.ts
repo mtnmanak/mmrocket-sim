@@ -1487,3 +1487,27 @@ it('Dec21:S7c-4 keeps the first valid saved addition and reports later conflicts
   expect(restored.removed).toEqual([first.motorId]);
   expect(restored.rejected).toHaveLength(3);
 });
+
+it('S7c-3 keeps a newer build’s persisted overlay through an old build’s check', async () => {
+  const newerBase = new Date(Date.parse(MOTOR_DB_DATE) + 86400_000).toISOString().slice(0, 10);
+  const raw = JSON.stringify({ baseGenerated: newerBase, fetchedAt: new Date().toISOString(),
+    liveCount: 1, added: [], changed: [], removed: [], rejected: [] });
+  localStorage.setItem(OVERLAY_KEY, raw);
+  expect.soft(loadStoredOverlay()).toBeNull();
+  expect.soft(localStorage.getItem(OVERLAY_KEY)).toBe(raw);
+  const { overlay } = await checkForCatalogueUpdates({ force: true, fetchImpl: stubCatalogue([...MOTOR_DB, row({ motorId: 'another-tab' })]) });
+  expect(overlay.added.map(m => m.motorId)).toContain('another-tab');
+  expect(localStorage.getItem(OVERLAY_KEY)).toBe(raw);
+});
+
+it('S7c-3 discarding an old build’s tab-only update keeps the newer build’s stored update', () => {
+  const newerBase = daysAfter(MOTOR_DB_DATE, 1);
+  const raw = JSON.stringify({ baseGenerated: newerBase, fetchedAt: new Date().toISOString(),
+    added: [], changed: [], removed: [], rejected: [] });
+  localStorage.setItem(OVERLAY_KEY, raw);
+  setCatalogueOverlay({ baseGenerated: MOTOR_DB_DATE, fetchedAt: new Date().toISOString(),
+    liveCount: MOTOR_DB.length, added: [], changed: [], removed: [], rejected: [] });
+  discardCatalogueOverlay();
+  expect(getCatalogueOverlay()).toBeNull();
+  expect(localStorage.getItem(OVERLAY_KEY)).toBe(raw);
+});

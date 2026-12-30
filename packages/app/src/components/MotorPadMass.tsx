@@ -108,9 +108,6 @@ export function MotorPadMass<T>({
         {labelText}
         {' '}<UnitChip quantity="mass" />
       </label>
-      {/* A numeric placeholder is what NumField's autoBase steps the spinner
-          from — dry plus catalogue is exactly the number a blank field stands
-          in for, so that is wanted. */}
       <NumField
         key={identityKey ?? motorLabel}
         editContext={editContext}
@@ -126,6 +123,7 @@ export function MotorPadMass<T>({
         onCommit={(v) => onChange(v === null ? null : uiToSi('mass', massSym, v))}
         nullable
         step={niceStep(siToUi('mass', massSym, 0.005))}
+        autoValue={computedPadMassKg == null ? undefined : siToUi('mass', massSym, computedPadMassKg)}
         placeholder={computedPadMassKg == null ? undefined : fmtSi('mass', massSym, computedPadMassKg)}
         // The name OPENS with the label's own words, then names the motor
         // (audit 2026-09-22): the aria-label overrides the wired <label>, and
@@ -269,7 +267,9 @@ function padMassLineContent({
           {` carried as hardware — adapter, retainer, closure: ${mass(weighed)} weighed − dry ${mass(hardware.dryMassKg)} ${hardware.drySource === 'measured' ? 'as you measured it' : 'as computed'} − ${catalogue(hardware)} ${mass(hardware.motorMassKg)}.`}
           {hardware.mountCount > 1 && ` Carried on ${mountName}.`}
           {hardware.motorCount > 1 && ` (×${hardware.motorCount}, ${mass(hardware.perMotorShiftKg, true)} each)`}
-          {hardware.large && ' More than half the motor’s own weight — check the entry.'}
+          {hardware.large && (hardware.installedMotorCount > 1
+            ? ' More than half the combined weight of the installed motors. Check the entry.'
+            : ' More than half the installed motor’s weight. Check the entry.')}
           {/* With motors on more than one mount the weighing was of the SET,
               and a booster swap stops it applying just as a sustainer swap
               does — naming one motor with "if you change it" would read as the

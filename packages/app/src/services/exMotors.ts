@@ -134,7 +134,11 @@ export function exitDiameterFromRse(
   }
   return { exitDiameterM: exitM };
 }
-const exitRangeM = (caseMm: number) => [caseMm * EXIT_MIN_FRACTION_OF_CASE / 1000, caseMm * EXIT_MAX_FRACTION_OF_CASE / 1000] as const;
+// Keep the stated decimal boundaries inclusive through the mm to m conversion.
+const exitRangeM = (caseMm: number) => [
+  (caseMm * EXIT_MIN_FRACTION_OF_CASE / 1000) * (1 - 1e-9),
+  (caseMm * EXIT_MAX_FRACTION_OF_CASE / 1000) * (1 + 1e-9),
+] as const;
 const sampleMassInRangeKg = (m: number, totalG: number, propG: number) => Number.isFinite(m) && Number.isFinite(m * 1000)
   && m >= (totalG - propG) * 0.99 / 1000 && m <= totalG / 1000 * 1.01;
 const usableSampleMasses = (masses: unknown, count: number, totalG: number, propG: number): masses is number[] =>
@@ -1372,8 +1376,9 @@ export function parseRse(text: string, notes?: string[], units: UnitSelection = 
     const cgXM = manualCg ? rseConstantCgM(data, keptIndices, length, name, notes) : undefined;
     // The nozzle exit, when the file states a believable one. 1,274 of the
     // 1,275 engine records in the local .rse corpus say exitDia="0."; the one
-    // that does not is a real 5 mm exit on an 18 mm Klima B2. throatDia is
-    // deliberately NOT read: no line of this app or its kernel uses a throat.
+    // that does not is a real 5 mm exit on an 18 mm Klima B2. A published throat
+    // lets the nozzle corrections fade near burnout. Imported throats are ignored,
+    // so these motors keep the full corrections until burnout.
     const exitText = el.getAttribute('exitDia')?.trim();
     const exit = designFile ? undefined : exitDiameterFromRse(exitText ? parseDecimal(exitText) : null, numAttr('dia'), units);
     // Said, not just dropped (audit 2026-09-22): the v0.137 notes and the guide

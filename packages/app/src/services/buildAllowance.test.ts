@@ -142,8 +142,20 @@ describe('withoutAllowance', () => {
     expect(again.stationM).toBeCloseTo(0.54, 12);
   });
 
-  it('leaves the figures alone rather than dividing by ~zero', () => {
-    expect(withoutAllowance(0.06, 0.54, 0.06, 0.54)).toEqual({ massKg: 0.06, cgM: 0.54 });
+  it('S7b-b1 replaces the full allowance when the bare airframe has no mass', () => {
+    const tree: RocketTree = { components: [{ type: 'stage', id: 's', children: [
+      { type: 'bodytube', id: 'tube', length: 1, outerRadius: 0.02 },
+    ] }] };
+    const adjusted = applyAllowance(tree, { kind: 'ok', massKg: 0.1, stationM: 0.5 });
+    const bare = withoutAllowance(0.1, 0.5, 0.1, 0.5);
+    const again = solveBallast({
+      computedMassKg: bare.massKg, computedCgM: bare.cgM,
+      measuredMassKg: 0.12, measuredCgM: 0.5, rocketLengthM: 1,
+    });
+    if (again.kind !== 'ok') throw new Error('expected a solution');
+    const updated = applyAllowance(adjusted, again);
+    expect(bare).toEqual({ massKg: 0, cgM: 0 });
+    expect(findAllowance(updated)?.['mass']).toBeCloseTo(0.12, 12);
   });
 });
 

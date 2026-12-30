@@ -254,3 +254,11 @@ describe('nozzleOversizeText', () => {
     expect(text).not.toContain('casing of the motor');
   });
 });
+
+it('S7b-b8 states when an oversized exit affects a flight', () => {
+  const warning = nozzleOversize(design(60), [['mount', mm(29)]])[0]!;
+  const text = nozzleOversizeText(warning, mmText);
+  expect(text).toContain('Classic Extended Barrowman ignores the exit.');
+  expect(text).toContain('Under Rogers Kbf, Supersonic and Hybrid, its exit area adjusts thrust');
+  expect(text).toContain('Under Auto, the model used for the flight determines whether these corrections apply.');
+});

@@ -309,6 +309,8 @@ export function classifyRecoveryDevices(
   coDeployedMains?: ComponentNode[];
   coDeployedDrogues?: ComponentNode[];
   earlierCanopies?: ComponentNode[];
+  earlierUncountedMainCanopies?: ComponentNode[];
+  earlierUncountedDrogueCanopies?: ComponentNode[];
   uncertainCanopies?: ComponentNode[];
   unconfirmedAltitudeCanopies?: ComponentNode[];
   recordedOrder?: true;
@@ -375,18 +377,25 @@ export function classifyRecoveryDevices(
   const stageOf = kernelStageIdByNode(tree);
   // Ejection follows the nearest assembly, including pod sets; other
   // stage-relative triggers follow the kernel stage.
-  const coDeploys = (n: ComponentNode, reference: ComponentNode): boolean => {
+  const sharesSource = (n: ComponentNode, reference: ComponentNode): boolean => {
     const event = flownDeployEvent(reference['deployEvent']);
-    return n !== reference && sameDeployment(setting(n), setting(reference))
-      && (['apogee', 'altitude', 'launch'].includes(event) || (event === 'ejection'
+    return ['apogee', 'altitude', 'launch'].includes(event) || (event === 'ejection'
         ? recoveryAssembly(tree, n.id ?? '')[0] === recoveryAssembly(tree, reference.id ?? '')[0]
-        : stageOf.get(n.id ?? '') === stageOf.get(reference.id ?? '')));
+        : stageOf.get(n.id ?? '') === stageOf.get(reference.id ?? ''));
+  };
+  const coDeploys = (n: ComponentNode, reference: ComponentNode): boolean =>
+    n !== reference && sameDeployment(setting(n), setting(reference)) && sharesSource(n, reference);
+  const shorterDelayOnSameTrigger = (n: ComponentNode, reference: ComponentNode): boolean => {
+    const own = setting(n), other = setting(reference);
+    return effectiveDeploymentDelay(other.deployDelay) - effectiveDeploymentDelay(own.deployDelay) > 1e-9
+      && sameDeployment({ ...own, deployDelay: other.deployDelay }, other) && sharesSource(n, reference);
   };
   const coDeployedMains = chutes.filter(n => coDeploys(n, main!));
   const separate = chutes.filter(n => n !== main && !coDeployedMains.includes(n));
   const mainSetting = setting(main!);
   const mainEvent = flownDeployEvent(mainSetting.deployEvent);
   const earlierCanopies: ComponentNode[] = [];
+  const earlierUncountedMainCanopies: ComponentNode[] = [];
   const uncertainCanopies: ComponentNode[] = [];
   const unconfirmedAltitudeCanopies: ComponentNode[] = [];
   const knownApogee = apogeeM !== undefined && Number.isFinite(apogeeM);
@@ -402,16 +411,20 @@ export function classifyRecoveryDevices(
       if (earlierAltitude && own.deployAltitude > mainSetting.deployAltitude
         && (!knownApogee || own.deployAltitude >= apogeeM)) unconfirmedAltitudeCanopies.push(n);
       else earlierCanopies.push(n);
-    } else uncertainCanopies.push(n);
+    } else if (shorterDelayOnSameTrigger(n, main!)) earlierUncountedMainCanopies.push(n);
+    else uncertainCanopies.push(n);
   }
   const provisionalOrder = uncertainCanopies.some(n =>
     effectiveDeploymentDelay(setting(n).deployDelay) > effectiveDeploymentDelay(mainSetting.deployDelay));
   const drogue = biggest(separate);
   const coDeployedDrogues = drogue ? separate.filter(n => coDeploys(n, drogue)) : [];
+  const earlierUncountedDrogueCanopies = drogue ? separate.filter(n => shorterDelayOnSameTrigger(n, drogue)) : [];
   return { main, drogue, ...(coDeployedMains.length ? { coDeployedMains } : {}),
     ...(coDeployedDrogues.length ? { coDeployedDrogues } : {}),
     ...(provisionalOrder ? { provisionalOrder: true } : {}),
     ...(earlierCanopies.length ? { earlierCanopies } : {}), ...(uncertainCanopies.length ? { uncertainCanopies } : {}),
+    ...(earlierUncountedMainCanopies.length ? { earlierUncountedMainCanopies } : {}),
+    ...(earlierUncountedDrogueCanopies.length ? { earlierUncountedDrogueCanopies } : {}),
     ...(unconfirmedAltitudeCanopies.length ? { unconfirmedAltitudeCanopies } : {}) };
 }
 
@@ -1034,6 +1047,8 @@ export type RecoverySizing =
     drogue: BandAdvice;
     coDeployedMainCount?: number;
     drogueCompanions?: string[];
+    excludedDrogueCanopies?: string[];
+    excludedEarlierMainCanopies?: string[];
     earlierMainCanopies?: string[];
     uncertainMainCanopies?: string[];
     unconfirmedAltitudeMainCanopies?: { names: string[]; knownApogee: boolean };
@@ -1451,7 +1466,8 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
   // sustainer's group; the per-stage panel passes each booster group in turn.
   const scope = input.scope ?? sustainerScope(tree);
   const { main, drogue, coDeployedMains, coDeployedDrogues, earlierCanopies, uncertainCanopies, unconfirmedAltitudeCanopies,
-    recordedOrder, provisionalOrder, streamerOnly } = classifyRecoveryDevices(tree, scope, input.apogeeM, input.deployments);
+    earlierUncountedMainCanopies, earlierUncountedDrogueCanopies, recordedOrder, provisionalOrder, streamerOnly } =
+    classifyRecoveryDevices(tree, scope, input.apogeeM, input.deployments);
   if (streamerOnly) {
     return { state: 'unavailable', reason: 'this recovery group has no parachute set to deploy' };
   }
@@ -1491,6 +1507,8 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     massPinned: slotMassPinned(tree, main, scope), instances: deviceInstances(tree, main), canopies,
     otherCdA: companionCdA([...(coDeployedMains ?? []), ...(earlierCanopies ?? [])]),
   });
+  const excludedDrogueCanopies = drogue ? [...new Set([...(earlierCanopies ?? []), ...(earlierUncountedDrogueCanopies ?? [])])]
+    .filter(canopy => canopy !== drogue && !coDeployedDrogues?.includes(canopy)) : [];
   const drogueAdvice = bandAdvice('drogue', drogueBand, {
     massKg: recovery.mass, rho, boreM: drogueBoreM, device: drogue, otherDevice: main,
     fitFor: recoveryFitFor(tree, drogue, scope),
@@ -1519,6 +1537,8 @@ export function recoverySizing(input: RecoverySizingInput): RecoverySizing {
     ...(coDeployedMains ? { coDeployedMainCount: [main!, ...coDeployedMains]
       .reduce((total, device) => total + deviceInstances(tree, device), 0) } : {}),
     ...(earlierCanopies ? { earlierMainCanopies: earlierCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
+    ...(excludedDrogueCanopies.length ? { excludedDrogueCanopies: excludedDrogueCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
+    ...(earlierUncountedMainCanopies ? { excludedEarlierMainCanopies: earlierUncountedMainCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
     ...(coDeployedDrogues ? { drogueCompanions: coDeployedDrogues.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
     ...(uncertainCanopies ? { uncertainMainCanopies: uncertainCanopies.map(n => noteField(nameOr(n, 'Parachute'))) } : {}),
     ...(unconfirmedAltitudeCanopies ? { unconfirmedAltitudeMainCanopies: {

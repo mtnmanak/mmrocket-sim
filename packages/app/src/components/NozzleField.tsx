@@ -56,6 +56,13 @@ import { useCatalogue } from './useCatalogue.js';
 type NozzleFieldMotor = { motorId: string; count: number; label?: string; statedNozzleExitM?: number };
 type NozzleFieldEntry = NozzleEntry & { fromDesignFile?: true };
 
+function nozzleSources(entry: NozzleEntry): string {
+  if (entry.exitSource === 'measured') return ` ${entry.drawings[0] || entry.exitFrom || 'Measured from the hardware'}.`;
+  const exit = entry.exitFrom ? ` Exit source: ${entry.exitFrom}.` : '';
+  const assembly = entry.drawings[0] ? ` Nozzle assembly: ${entry.drawings[0]}.` : '';
+  return exit + assembly;
+}
+
 export function NozzleField({
   stageName, exitDiameterM, motors: firingMotors, unlitMotors = [], motorLabel, clearedFor, onCommit,
   parallel = false, inputId: givenId, nozzleFor = nozzleForMotorId, numericEdit,
@@ -196,6 +203,7 @@ export function NozzleField({
           max={siToUi('motorDimensions', sym, MAX_DIMENSION_M)}
           clampToMax
           nullable
+          autoValue={automatic === null ? undefined : siToUi('motorDimensions', sym, automatic)}
           placeholder={published !== null ? fmtSi('motorDimensions', sym, published) : 'automatic'}
           restore={{ value: exitDiameterM, apply: before => onCommit(before) }}
           onCommit={(v, editing) => {
@@ -216,10 +224,10 @@ export function NozzleField({
       {mixed && published !== null && entries && (
         <ul className="comp-stats" data-nozzle="sources">
           {entries.map((source, i) => source && <li key={i}>
-            {motors[i]?.label ?? `Motor ${i + 1}`}: {motors[i]?.count} × {ui(source.exitDiameterM)} — {source.fromDesignFile ? 'stated in the design file' : source.fromImportedFile
+            {noteField(motors[i]?.label ?? `Motor ${i + 1}`)}: {motors[i]?.count} × {ui(source.exitDiameterM)} — {source.fromDesignFile ? 'stated in the design file' : source.fromImportedFile
               ? 'imported motor file' : source.exitSource === 'measured' ? 'nozzle measurement' : source.manufacturer}
             {source.nozzlePartNo ? `, nozzle ${source.nozzlePartNo}` : ''}
-            {source.drawings.length > 0 ? `. Source: ${source.drawings[0]!}` : ''}.
+            {'.'}{nozzleSources(source)}
             {source.confidence !== 'high' && ' Read at lower confidence.'}
             {source.note && ` ${source.note}`}
             {source.customExitNote && ` ${source.customExitNote}`}
@@ -230,14 +238,14 @@ export function NozzleField({
         <p className="comp-stats" style={{ margin: '3px 0 0' }} data-nozzle="published">
           {exitDiameterM === null && 'Automatic: '}{ui(published)} — {clustered ? `equivalent exit from ${usesMotorSources ? 'the motor sources' : fromDesignFile ? 'the design file' : fromFile ? 'the imported motor file' : `${maker} data`}` : fromDesignFile
             ? `stated in the design file${statedFor ? ` for “${noteField(statedFor)}”` : ''}` : fromFile
-            ? `from the motor file you imported${motorLabel ? ` for ${motorLabel}` : ''}`
+            ? `from the motor file you imported${motorLabel ? ` for ${noteField(motorLabel)}` : ''}`
             : measured ? `a measurement of the nozzle itself for ${measuredMotor}, not a published figure`
-              : `${entry.exitSource === 'assembly-drawing' ? `read from ${maker}\u2019s drawing` : `${maker}\u2019s published figure`}${motorLabel ? ` for ${motorLabel}` : ''}`}
+              : `${entry.exitSource === 'assembly-drawing' ? `read from ${maker}\u2019s drawing` : `${maker}\u2019s published figure`}${motorLabel ? ` for ${noteField(motorLabel)}` : ''}`}
           {!mixed && entry.nozzlePartNo ? `, nozzle ${entry.nozzlePartNo}` : ''}.
           {clustered && !mixed && ` One motor's exit: ${ui(entry.exitDiameterM)}.`}
           {clustered && ` Exit areas summed over the ${motors.reduce((n, m) => n + m.count, 0)} ${hasUnlitMotors ? exitDiameterM === null ? 'motors that can ignite' : 'installed motors' : 'motors'} ${parallel ? 'in one strap-on' : 'in this stage'}.`}
           {!mixed && entry.confidence !== 'high' && ' Read at lower confidence.'}
-          {!mixed && entry.drawings.length > 0 && ` Source: ${entry.drawings[0]!}.`}
+          {!mixed && nozzleSources(entry)}
         </p>
       )}
       {differs && entry && (
@@ -245,11 +253,10 @@ export function NozzleField({
           <strong>This design says {ui(exitDiameterM)}; {clustered ? `the equivalent from the motor sources is ${ui(published)}` : fromDesignFile ? `the design file states ${ui(published)}` : fromFile
             ? `the motor file you imported says ${ui(published)}`
             : measured ? `a measurement of the nozzle says ${ui(published)}` : `${maker} publish ${ui(published)}`}</strong>
-          {!mixed && motorLabel ? ` for ${motorLabel}` : ''}
+          {!mixed && motorLabel ? ` for ${noteField(motorLabel)}` : ''}
           {!mixed && entry.nozzlePartNo ? ` (nozzle ${entry.nozzlePartNo})` : ''}.
-          {firingMotors.length > 0 && ' The exit area affects base drag and the pressure correction. That correction can raise thrust below standard sea-level pressure or lower it above, so the difference can change apogee.'}
-          {' '}Yours is kept — a value that came in with your own file is not
-          overwritten. Change the motor and it will follow the new one.
+          {firingMotors.length > 0 && ' Under Rogers Kbf, Auto, Supersonic and Hybrid, the exit area affects base drag and the pressure correction. That correction can raise thrust below standard sea-level pressure or lower it above, so the difference can change apogee.'}
+          {' '}Yours is kept until you change the motor.
           {' '}
           {/* Credited the way the sentence above credits it: the button used to
               say "Use Klima's" for a figure from the user's own .rse while the

@@ -51,12 +51,12 @@ it('J4 r3 names a whitespace-only blocking stage consistently', () => {
   expect(host.textContent).toContain('Pin “Stage” to my measured mass & CG');
 });
 
-const show = (measured: MeasuredFigures, block?: { blockedBy: { name?: string; kind?: 'mass' | 'cg' }; onPinStage?: () => void }, bareMassKg = 1) =>
+const show = (measured: MeasuredFigures, block?: { blockedBy: { name?: string; kind?: 'mass' | 'cg' }; onPinStage?: () => void }, bareMassKg = 1, bareCgM = 0.5) =>
   act(() => root.render(
     <PrefsProvider>
       <MeasuredMassBox
         bareMassKg={bareMassKg}
-        bareCgM={0.5}
+        bareCgM={bareCgM}
         rocketLengthM={1}
         hasAllowance={false}
         onRemove={() => {}}
@@ -427,4 +427,13 @@ it('shows zero deltas when a typed measurement matches a summed model mass and C
   expect([...host.querySelectorAll('.measured-delta')].map(el => el.textContent?.trim()))
     .toEqual(['+0 g (+0 oz)', '+0 mm (+0 in)']);
   expect(host.textContent).toContain('Your build matches the model. Nothing to add.');
+});
+
+it('S3d-b5 increments the full computed mass and CG in kg and m', () => {
+  localStorage.setItem(PREFS_KEY, JSON.stringify({ units: { mass: 'kg', length: 'm' } }));
+  show({ massKg: null, cgM: null }, undefined, 10.34, 0.43246);
+  act(() => host.querySelector<HTMLButtonElement>('#measured-mass ~ .numfield-spin button[aria-label="Increment"]')!.click());
+  expect(changes.at(-1)?.massKg).toBeCloseTo(10.345, 9);
+  act(() => host.querySelector<HTMLButtonElement>('#measured-cg ~ .numfield-spin button[aria-label="Increment"]')!.click());
+  expect(changes.at(-1)?.cgM).toBeCloseTo(0.43746, 9);
 });
