@@ -468,6 +468,15 @@ it('ADV r2 prints unavailable fixed advice with the same reason as the screen', 
   expect(body.textContent).toContain('before apogee');
 });
 
+it('S13a-3-1 prints the factory-plugged exception when no other mount needs the evidence explanation', () => {
+  const base = testResolution([['fixed', testMotor(false, Infinity)]], [Infinity]);
+  const delayResolution = { ...base, policy: 'carrier-ballistic-v3' as const,
+    mounts: [{ ...base.mounts[0]!, mode: 'plugged' as const, pluggedOnly: true as const }] };
+  const body = doc(designPrintHtml({ ...input, run: { ...run, delayResolution } }));
+  expect(body.textContent).toContain('A motor sold only plugged has no charge to time, so it gets no delay advice.');
+  expect(body.textContent).not.toContain('Fixed-delay advice needs an established ballistic optimum');
+});
+
 it('J10 prints static fallback provenance beside the flight values', () => {
   const body = doc(designPrintHtml({ ...input, run: { ...run, launchCG: 0.26, launchCP: 0.29,
     launchStaticMarginCal: 1.3, launchGuideDesignValues: ['cg', 'cp', 'stability'] } }));

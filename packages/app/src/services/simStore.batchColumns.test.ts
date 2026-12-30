@@ -163,6 +163,24 @@ it('r2 distinguishes same-named booster branches by their recorded stage', () =>
   expect(rows.map(r => r[headers.indexOf('All booster landings OK')])).toEqual(['', '']);
 });
 
+it('exports the first booster ending and leaves it blank when unrecorded', () => {
+  const branch = { name: 'Booster', apogee: 80, landingRate: null, safeLandingRate: null, tumbles: false, deployments: [] };
+  const records = [
+    row('ground', { branches: [{ ...branch, flightEnd: 'ground-separation' }] }),
+    row('airborne', { branches: [{ ...branch, flightEnd: 'airborne' }] }),
+    row('landed', { branches: [{ ...branch, landingRate: 4 }] }),
+    row('legacy', { branches: [branch] }),
+  ];
+  const { headers, rows } = runsToTable(records);
+  const i = headers.indexOf('First booster ending');
+  expect(i).toBeGreaterThan(headers.indexOf('First booster branch'));
+  expect(rows.map(r => r[i])).toEqual(['separated on the ground', 'recording ended before landing', 'landed', '']);
+  expect(runsToCsv(records)).toContain(',recording ended before landing');
+  const sheet = strFromU8(unzipSync(tableToXlsx(headers, rows))['xl/worksheets/sheet1.xml']!);
+  expect(sheet).toContain('>First booster ending<');
+  expect(sheet).toContain('>separated on the ground<');
+});
+
 it('labels the count of two single-motor stages without calling them a cluster', () => {
   const launch = row('two-stages', { motorCount: 2, batchMounts: mounts });
   const { headers, rows } = runsToTable([launch]);

@@ -365,7 +365,7 @@ function partProfile(node: ComponentNode, ctx: SolidContext, rocketName: string,
           ? ` | TTW tab ${dim(tabDepth)} ${U} deep x ${dim(tabX1 - tabX0)} ${U} long`
             + ` at x ${dim(tabX0)}-${dim(tabX1)} ${U}`
           : '');
-      const cutNote = finTabCutNote(node, tabDepth > EPS ? { x0: tabX0, x1: tabX1 } : null, U);
+      const cutNote = finTabCutNote(node, tabDepth > EPS ? { x0: tabX0, x1: tabX1, depth: tabDepth } : null, U, ctx.tabMaxDepth);
       return { label, ents: [...geom, ...labelEnts(geom, [head(label, count), dims, ...(cutNote ? [cutNote] : []), foot])] };
     }
 

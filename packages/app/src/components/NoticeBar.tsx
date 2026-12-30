@@ -121,6 +121,17 @@ const groupSummary = (n: Notice): string | null => {
  * never hear the second.
  */
 const noticeKey = (n: Notice): string => `${n.id}\u0000${n.severity}\u0000${n.text}`;
+const justRetiredGroupLines = (before: Notice, after: Notice): boolean => {
+  if (before.id !== after.id || before.severity !== after.severity || !before.group || !after.group
+    || before.group.heading !== after.group.heading || before.group.lines.length <= after.group.lines.length) return false;
+  const lines = before.group.lines.slice();
+  return after.group.lines.every(line => {
+    const index = lines.findIndex(old => old.kind === line.kind && old.tier === line.tier && old.text === line.text);
+    if (index < 0) return false;
+    lines.splice(index, 1);
+    return true;
+  });
+};
 const noticeCount = (count: number): string => `${count} notice${count === 1 ? '' : 's'}`;
 
 type NoticeView = 'closed' | 'all' | ReadonlySet<string>;
@@ -205,13 +216,14 @@ export function NoticeBar({ notices: all }: { notices: Notice[] }) {
    * which would announce nothing anyway and would wipe it under StrictMode's
    * double-run of this effect.
    */
-  const onBar = useRef<ReadonlySet<string>>(new Set());
+  const onBar = useRef<readonly Notice[]>([]);
   const [said, setSaid] = useState({ seq: 0, polite: '', assertive: '' });
   const spokenKey = all.map(noticeKey).join('\u0001');
   useEffect(() => {
     const before = onBar.current;
-    onBar.current = new Set(all.map(noticeKey));
-    const fresh = all.filter((n) => !before.has(noticeKey(n)));
+    onBar.current = all;
+    const keys = new Set(before.map(noticeKey));
+    const fresh = all.filter(n => !keys.has(noticeKey(n)) && !before.some(old => justRetiredGroupLines(old, n)));
     if (fresh.length === 0) return;
     const say = (want: (n: Notice) => boolean) => fresh.filter(want).map(spoken).join(' ');
     setSaid((prev) => ({

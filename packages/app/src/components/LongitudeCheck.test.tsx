@@ -10,6 +10,7 @@ import type { LongitudeReview } from './LongitudeCheck.js';
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const evidence = checkFileLongitude({ latitudeDeg: 26.380273, longitudeDeg: 80.126879 }, [
   { latitudeDeg: 28.1, longitudeDeg: -80.63 },
+  { latitudeDeg: 28.1, longitudeDeg: 80.63 },
 ])!;
 let host: HTMLDivElement;
 let root: Root;
@@ -38,6 +39,12 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 describe('Launch panel file longitude row', () => {
+  it('names only the supporting simulation when sibling sites disagree', () => {
+    render();
+    expect([...host.querySelectorAll('[role="status"]')].map(el => el.textContent))
+      .toContain('Longitude 80.126879° E — 1 other simulation in this file puts the site 80.63° W.');
+  });
+
   it('keeps a silent status owner before opening and through edits away and back', () => {
     review = null;
     render();
@@ -57,7 +64,7 @@ describe('Launch panel file longitude row', () => {
   });
   it('S3c-g13 makes no write on render and restores focus after Keep', () => {
     render();
-    expect(host.textContent).toContain('Longitude 80.126879° E — this file’s other simulations put the site 80.63° W.');
+    expect(host.textContent).toContain('Longitude 80.126879° E — 1 other simulation in this file puts the site 80.63° W.');
     expect(value.longitudeDeg).toBe(80.126879);
     const longitude = [...host.querySelectorAll('label')].find(label => label.textContent?.startsWith('Longitude'))!.control;
     expect(longitude).not.toBeNull();

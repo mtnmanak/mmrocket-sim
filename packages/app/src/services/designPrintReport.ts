@@ -284,7 +284,10 @@ export function designPrintHtml(input: DesignPrintInput): string {
         `<table aria-label="Per-mount ejection delays"><caption>Ejection delays by mount — selected flight</caption>
 <thead><tr><th scope="col">Mount</th><th scope="col">Motor</th><th scope="col">Recorded motor identity</th><th scope="col">Branch</th><th scope="col">Mode</th>
 <th scope="col">Ballistic optimum</th><th scope="col">Recommended</th><th scope="col">Flown delay</th>${anyPublished ? '<th scope="col">Published test delays</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>`);
-      if (run.delayResolution.mounts.some(m => m.mode !== 'auto' && m.rawOptimum === null)) {
+      if (run.delayResolution.mounts.some(m => m.pluggedOnly)) {
+        body.push(p('A motor sold only plugged has no charge to time, so it gets no delay advice.'));
+      }
+      if (run.delayResolution.mounts.some(m => !m.pluggedOnly && m.mode !== 'auto' && m.rawOptimum === null)) {
         body.push(p('Fixed-delay advice needs an established ballistic optimum and one known burnout on the main carrier. A single-mount flight can keep this advice without landing. Multi-mount advice also needs a completed flight with burnout before apogee. A separated carrier or an ambiguous burnout needs its own ballistic flight; the main carrier’s optimum cannot set its charge.'));
       }
       if (anyBand) body.push(p('Published test delays: the shortest and longest delay measured when that motor was fired at that delay setting in its certification tests, and how many motors were fired. The flight fires the charge at exactly the flown delay. A real charge can fire anywhere in that range, and the tests are a small sample of motors, not a guarantee: it can fire outside it too.'));

@@ -945,6 +945,34 @@ it('retires warning severity after the last other-maker caution is answered', as
   expect(notice.textContent).not.toContain('Warning:');
   expect(host.querySelector('.notice-announce[role="alert"]')?.textContent ?? '').not.toContain('Loaded');
 }, 20000);
+
+it('CR-13 removes a file nozzle caution after the motor question is answered with Leave empty', async () => {
+  const { tooWideExitNote } = await import('./services/exitWidth.js');
+  const warning = tooWideExitNote('F67', 0.031, 0.029)!;
+  const real = await vi.importActual<typeof import('./services/importApply.js')>('./services/importApply.js');
+  // A parser caution concerns the file itself. The caution under test rides
+  // on the provisional motor and must leave when the question replaces it.
+  vi.mocked(resolveImportMotors).mockImplementationOnce(async imported => {
+    const resolved = await real.resolveImportMotors(imported);
+    for (const results of [resolved.working, ...Object.values(resolved.configResults ?? {})]) {
+      for (const match of Object.values(results)) {
+        if (match.motor && match.otherMaker) match.openNote = [match.openNote, warning].filter(Boolean).join('\n');
+      }
+    }
+    return resolved;
+  });
+  await open('Nozzle choice');
+  const notice = () => host.querySelector('[aria-label="Notices"]')?.textContent ?? '';
+  expect(notice()).toContain(warning);
+  const dialog = host.querySelector('[aria-label="Choose motors for this file"]')!;
+  const empty = [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+    .find(input => input.closest('label')?.textContent?.match(/empty/i))!;
+  await act(async () => empty.click());
+  await act(async () => button('Apply').click());
+  await waitFor(() => !host.querySelector('[aria-label="Choose motors for this file"]'));
+  expect(notice()).toContain('Loaded');
+  expect(notice()).not.toContain(warning);
+}, 20000);
 it('keeps the retained-launch caution after the last other-maker caution is answered', async () => {
   await open();
   await act(async () => button('Apply').click());

@@ -20,13 +20,14 @@ export function LongitudeCheck({ value, onChange, review, onReview }: {
   const flipped = -original;
   if (value.longitudeDeg !== (applied ? flipped : original)) return silent;
   const side = original < 0 ? 'west' : 'east';
+  const count = evidence.siblingCount;
   // A full-precision label, using the same hemisphere helper as the fields.
   const label = (n: number) => coordinateLabel(n, 'longitude', (String(n).split('.')[1] ?? '').length);
   return (
     <div className="gust-estimate">
       <span id={lineId} role="status">
         {applied ? <>Set to {flipped} (the file said {original > 0 ? '+' : ''}{original})</>
-          : <>Longitude {label(original)} — this file’s other simulations put the site {label(evidence.sibling.longitudeDeg)}.</>}
+          : <>Longitude {label(original)} — {count} other {count === 1 ? 'simulation in this file puts' : 'simulations in this file put'} the site {label(evidence.sibling.longitudeDeg)}.</>}
       </span>
       <button type="button" className="file-btn" aria-describedby={lineId} onClick={() => {
         onChange({ ...value, longitudeDeg: applied ? original : flipped });

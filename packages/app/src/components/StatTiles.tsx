@@ -219,14 +219,14 @@ function fmtInertia(v: number): string {
  *  remembered so it stays where the user put it (batch 08-21e). */
 const CHIP_KEY = 'online-openrocket.chip.v1';
 
-function loadChipState(): { x: number; y: number; folded: boolean } {
+function loadChipState(): { x: number; y: number; folded: boolean; positioned: boolean } {
   try {
     const raw = localStorage.getItem(CHIP_KEY);
     if (raw) {
-      const p = JSON.parse(raw) as Partial<{ x: number; y: number; folded: boolean }>;
+      const p = JSON.parse(raw) as Partial<ReturnType<typeof loadChipState>>;
       // eslint-disable-next-line mmr/compound-number-guard -- the chip’s screen coordinates come from JSON
       if (typeof p.x === 'number' && typeof p.y === 'number') {
-        return { x: p.x, y: p.y, folded: p.folded === true };
+        return { x: p.x, y: p.y, folded: p.folded === true, positioned: p.positioned !== false };
       }
     }
   } catch { /* fall through */ }
@@ -235,7 +235,7 @@ function loadChipState(): { x: number; y: number; folded: boolean } {
   // exactly where the rulers now meet. (v0.076 moved the 3D view's buttons
   // out from under this chip for the same reason.) A position the user has
   // dragged to is stored and wins; this is only where it starts.
-  return { x: ROLL_COL + RULER_LEFT + 8, y: RULER_TOP + 8, folded: false };
+  return { x: ROLL_COL + RULER_LEFT + 8, y: RULER_TOP + 8, folded: false, positioned: false };
 }
 
 /**
@@ -303,9 +303,10 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
    * (audit 2026-09-22).
    */
   const placed = useRef(chip);
-  const persist = (next: { x: number; y: number; folded: boolean }) => {
+  const persist = (next: ReturnType<typeof loadChipState>) => {
     placed.current = next;
-    try { localStorage.setItem(CHIP_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    const { positioned, ...position } = next;
+    try { localStorage.setItem(CHIP_KEY, JSON.stringify(positioned ? position : next)); } catch { /* ignore */ }
   };
 
   /**
@@ -345,9 +346,12 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
     const el = ref.current;
     const host = el?.offsetParent as HTMLElement | null;
     if (!el || !host) return;
+    const toolbar = host.querySelector('.schematic-controls');
     const reclamp = () => setChip((c) => {
       const from = dragFrom.current ? c : placed.current;
-      const { x, y } = clamp(from.x, from.y);
+      const belowToolbar = toolbar && !dragFrom.current && !from.positioned
+        ? toolbar.getBoundingClientRect().bottom - host.getBoundingClientRect().top + 8 : 0;
+      const { x, y } = clamp(from.x, Math.max(from.y, belowToolbar));
       return x === c.x && y === c.y ? c : { ...c, x, y };
     });
     reclamp();
@@ -357,6 +361,7 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
     // that grows where it stands — a label wrapping after a unit change, the
     // display font arriving — runs past the edge with nothing else moving.
     ro.observe(el);
+    if (toolbar) ro.observe(toolbar);
     window.addEventListener('resize', reclamp);
     return () => {
       ro.disconnect();
@@ -466,7 +471,7 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
         return;
       }
       setChip((c) => ({ ...c, x, y }));
-      persist({ ...placed.current, x, y });
+      persist({ ...placed.current, x, y, positioned: true });
     };
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
@@ -503,7 +508,7 @@ export function StatsChip({ info, drawerOpen = false, tight = false, unresolvedL
     e.preventDefault();
     const { x, y } = clamp(chip.x + d[0], chip.y + d[1]);
     setChip((c) => ({ ...c, x, y }));
-    persist({ ...placed.current, x, y });
+    persist({ ...placed.current, x, y, positioned: true });
   };
 
   const row = (label: string, value: ReactNode, cls2?: string) => (

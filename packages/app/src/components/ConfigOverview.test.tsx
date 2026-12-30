@@ -21,6 +21,25 @@ const showGrid = (host: HTMLElement, open = true) => act(() => {
   }
 });
 
+it('S3c-4 distinguishes same-named recovery parts in column headers and cell button names', () => {
+  const host = document.createElement('div'), root = createRoot(host);
+  const tree: FlightTree = { components: [{ type: 'stage', children: [
+    { type: 'parachute', name: 'Main', id: 'a' },
+    { type: 'parachute', name: 'Main', id: 'b' },
+  ] }] };
+  try {
+    act(() => root.render(<ConfigOverview tree={tree} configs={[{ id: 'cfg', name: 'Flight', isDefault: false, motors: {} }]}
+      activeConfigId={null} onApply={noop} onShowPart={noop} />));
+    showGrid(host);
+    const headers = [...host.querySelectorAll('thead th[scope="col"]')].map(el => el.textContent);
+    const buttons = [...host.querySelectorAll('tbody td button')].map(el => el.getAttribute('aria-label'));
+    for (const name of ['Main (device 1)', 'Main (device 2)']) {
+      expect(headers).toContain(`${name}Recovery`);
+      expect(buttons.some(label => label?.includes(`${name}:`))).toBe(true);
+    }
+  } finally { act(() => root.unmount()); }
+});
+
 it('S3c-b3 mounts one page per axis only while All configurations is open', () => {
   const host = document.createElement('div'), root = createRoot(host);
   const tree: FlightTree = { components: [{ type: 'stage', children: Array.from({ length: 1000 }, (_, i) => ({
@@ -454,7 +473,8 @@ describe('CFG-1 comparison and summary', () => {
       showGrid(host);
       expect(host.querySelector('[role="region"]')!.getAttribute('tabindex')).toBe('0');
       const headers = [...host.querySelectorAll('thead th')].map(th => th.textContent);
-      expect(headers).toEqual(['Configuration', 'MountMotor · ignition', 'MainRecovery', 'StreamerRecovery', 'BoostersSeparation', 'LowerSeparation']);
+      expect(headers).toEqual(['Configuration', 'MountMotor · ignition', 'Main (in Sustainer)Recovery',
+        'Streamer (in Sustainer)Recovery', 'BoostersSeparation', 'LowerSeparation']);
       const rows = host.querySelectorAll('tbody tr');
       expect(rows[0]!.textContent).toContain('file default — active');
       expect(rows[1]!.textContent).not.toContain('active');
@@ -472,7 +492,7 @@ describe('CFG-1 comparison and summary', () => {
       expect(rows[0]!.querySelector('th button')).toBeNull();
       expect(rows[0]!.querySelector('th')!.textContent).toContain('Flight A');
       const cells = rows[0]!.querySelectorAll<HTMLButtonElement>('td button');
-      expect(cells[1]!.getAttribute('aria-label')).toBe('Show Main: Motor ejection charge — override — Flight A, the active configuration');
+      expect(cells[1]!.getAttribute('aria-label')).toBe('Show Main (in Sustainer): Motor ejection charge — override — Flight A, the active configuration');
       act(() => cells[1]!.click());
       expect(onApply).not.toHaveBeenCalled(); expect(onShowPart).toHaveBeenLastCalledWith('chute', 'recovery');
       act(() => cells[0]!.click()); expect(onShowPart).toHaveBeenLastCalledWith('mount', 'ignition');

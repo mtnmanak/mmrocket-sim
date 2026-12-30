@@ -1080,7 +1080,16 @@ function motorIdScopeColumn(runs: SimRun[]): [string, (run: SimRun) => string][]
 
 /** What both downloads end with, in one order. The scope of the identity cells is always the last column. */
 function endColumns(runs: SimRun[], units?: UnitSelection, partialSweep?: string): [string, (run: SimRun) => number | string][] {
-  const columns = [...trailingRunColumns(units), ...safetyLimitColumns(runs, units)];
+  const columns = trailingRunColumns(units);
+  if (runs.some(run => run.branches?.length)) {
+    columns.push(['First booster ending', run => {
+      const branch = run.branches?.[0];
+      if (branch?.flightEnd === 'ground-separation') return 'separated on the ground';
+      if (branch?.flightEnd === 'airborne') return 'recording ended before landing';
+      return Number.isFinite(branch?.landingRate) ? 'landed' : '';
+    }]);
+  }
+  columns.push(...safetyLimitColumns(runs, units));
   if (partialSweep) columns.push(['Sweep status', () => partialSweep]);
   if (runs.some(run => run.cantedFins === true)) {
     columns.push(['Roll rate note', run => run.cantedFins === true ? 'rough estimate for canted fins' : '']);

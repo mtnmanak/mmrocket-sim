@@ -101,6 +101,23 @@ describe('StatsChip — the floating readout', () => {
     expect(chip().textContent).toContain('1.52 cal');
   });
 
+  it.each([false, true])('starts below the schematic controls unless placed by the user (%s)', placed => {
+    if (placed) localStorage.setItem(CHIP_KEY, JSON.stringify({ x: 240, y: 36, folded: true }));
+    Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => host });
+    Object.defineProperties(host, { clientWidth: { value: 700 }, clientHeight: { value: 480 } });
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('schematic-controls') ? new DOMRect(0, 26, 400, 52) : new DOMRect(0, 12, 700, 480);
+    });
+    try {
+      act(() => root.render(<PrefsProvider><div className="schematic-controls"><button>Walls</button></div>
+        <StatsChip info={INFO} /></PrefsProvider>));
+      expect(chip().style.top).toBe(placed ? '36px' : '74px');
+    } finally {
+      delete (HTMLElement.prototype as { offsetParent?: unknown }).offsetParent;
+      bounds.mockRestore();
+    }
+  });
+
   it('the fold button collapses, persists, and expands again', () => {
     mount();
     const fold = () => host.querySelector('.stats-chip-fold') as HTMLButtonElement;

@@ -11,6 +11,7 @@ import { describeFlownDeployment, describeFlownIgnition, describeFlownSeparation
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { overrideFor } from '../services/flightState.js';
 import { noteText } from '../services/noteField.js';
+import { recoveryDeviceNames } from '../tree/deploymentCharges.js';
 
 type Part = { node: ComponentNode; family: 'recovery' | 'separation' | 'ignition' };
 
@@ -77,7 +78,12 @@ export function ConfigOverview(props: ConfigOverviewProps) {
 function ConfigOverviewTable({ configs, activeConfigId, tree, onApply, onShowPart, configurationLoading = false }: ConfigOverviewProps) {
   const { prefs } = usePrefs();
   const mountNames = useMemo(() => mountNamesOf(motorMounts(tree)), [tree]);
-  const partName = (part: Part) => part.family === 'ignition' ? mountNames[part.node.id!] ?? 'a removed mount' : nameOr(part.node, DISPLAY_NAME[part.node.type]);
+  const recoveryNames = useMemo(() => recoveryDeviceNames(tree), [tree]);
+  const partName = (part: Part) => {
+    if (part.family === 'ignition') return mountNames[part.node.id!] ?? 'a removed mount';
+    const recovery = part.family === 'recovery' ? recoveryNames.get(part.node.id!) : undefined;
+    return recovery ?? nameOr(part.node, DISPLAY_NAME[part.node.type]);
+  };
   const parts = useMemo(() => configurationParts(tree), [tree]);
   const sort = prefs.configurationSort;
   const sortByName = sort === 'name' || sort === 'name-desc';

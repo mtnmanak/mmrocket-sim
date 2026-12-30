@@ -36,7 +36,10 @@ export function MountDelayReport({ resolution, run, mountOrder }: {
   const motorNames = delayReportMotorNames(resolution.mounts, run, mountOrder);
   return <section aria-label="Per-mount ejection delays">
     <p className="simdet-delay">Auto targets each mount's recovery-free branch apogee and uses the delay policy of that motor. With an unknown policy it rounds to a whole second.</p>
-    {resolution.mounts.some(m => m.mode !== 'auto' && m.rawOptimum === null) && <p className="simdet-delay">
+    {resolution.mounts.some(m => m.pluggedOnly) && <p className="simdet-delay">
+      A motor sold only plugged has no charge to time, so it gets no delay advice.
+    </p>}
+    {resolution.mounts.some(m => !m.pluggedOnly && m.mode !== 'auto' && m.rawOptimum === null) && <p className="simdet-delay">
       Fixed-delay advice needs an established ballistic optimum and one known burnout on the main carrier.
       A single-mount flight can keep this advice without landing. Multi-mount advice also needs a completed flight with burnout before apogee.
       A separated carrier or an ambiguous burnout needs its own ballistic flight; the main carrier’s optimum cannot set its charge.

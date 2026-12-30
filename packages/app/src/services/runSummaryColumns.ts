@@ -1,4 +1,4 @@
-import { fmtSi, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
+import { fmtSig, fmtSi, siToUi, type Quantity, type UnitSelection } from '../prefs/units.js';
 import { formatRunStability, mainFlightStoppedClimbing, reachedApogeeAt, runStabilityState, type SimRun } from './simReport.js';
 import { stabilityReadout } from '../components/stabilityWording.js';
 import { candidateDelayText } from './batchLoadout.js';
@@ -78,7 +78,12 @@ export function summaryCell(column: RunColumn, run: SimRun, units: UnitSelection
   if (mixed) return mixed;
   const value = column.value(run);
   if (typeof value !== 'number' || !Number.isFinite(value)) return '';
-  if (column.id === 'maxQAlpha') return fmtSi('pressure', units.pressure, siToUi('angle', units.angle, value));
+  if (column.id === 'maxQAlpha') {
+    const load = siToUi('angle', units.angle, value);
+    return units.pressure === 'bar' || units.pressure === 'atm'
+      ? fmtSig(siToUi('pressure', units.pressure, load), 4, 3)
+      : fmtSi('pressure', units.pressure, load);
+  }
   const text = column.quantity ? fmtSi(column.quantity, units[column.quantity], value)
     : column.id === 'optimumDelayS' ? `${value.toFixed(1)}s` : roundedUnitless(value);
   if (column.id === 'maxAltitude' && mainFlightStoppedClimbing(run)) return `${text} (highest recorded, stopped before apogee)`;

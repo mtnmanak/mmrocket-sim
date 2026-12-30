@@ -29,8 +29,12 @@ it('reports the shipped motor census through the app and engine guards', async (
     } catch (e) { refused.push(`${motor.manufacturerAbbrev} ${motor.designation}: ${e}`); }
   }
   console.log(JSON.stringify({ catalogue: MOTOR_DB.length, checked, noFiles, refused }));
-  // Upstream files can be unflyable; report them without blocking a refresh.
+  // Individual upstream files can be unflyable. Check coverage of the
+  // shipped files so a guard regression cannot silently refuse many motors.
   expect(checked + noFiles + refused.length).toBe(MOTOR_DB.length);
+  const withFiles = MOTOR_DB.length - noFiles;
+  expect(withFiles).toBeGreaterThan(0);
+  expect(checked / withFiles).toBeGreaterThanOrEqual(0.95);
 }, 60_000);
 
 const userFiles = userMotorCorpusPath(join(dirname(fileURLToPath(import.meta.url)), '../../../..'));

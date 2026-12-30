@@ -23,8 +23,8 @@ import { flightDataCsv } from '../services/flightDataCsv.js';
 import type { BarometricAtmosphere } from '../services/barometricAltitude.js';
 import { exportLayoutLabels, FULL_EXPORT_LABEL } from '../services/flightExportLayouts.js';
 import { flightXlsx } from '../services/flightXlsx.js';
-import { CSV_BOM, downloadBlob, timedName } from '../services/fileName.js';
-import { captureExportDownloadFallback } from '../services/saveFile.js';
+import { CSV_BOM, timedName } from '../services/fileName.js';
+import { captureExportDownloadFallback, downloadBlobWithOutcome } from '../services/saveFile.js';
 import { XLSX_MIME } from '../services/xlsx.js';
 import { FlightExportLayoutDialog } from './FlightExportLayoutDialog.js';
 import { SavedFlightPlots } from './SavedFlightPlots.js';
@@ -309,6 +309,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   const [plotError, setPlotError] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState<null | 'csv' | 'xlsx' | 'plots'>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [operationMessage, setOperationMessage] = useState('');
   const currentResult = useRef(result);
   useLayoutEffect(() => { currentResult.current = result; }, [result]);
   const [comparisonNote, setComparisonNote] = useState('');
@@ -335,7 +336,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
   if (branchChoice.result !== result) {
     setBranchChoice({ result, index: 0, generation: branchChoice.generation + 1 });
     setZoomed(false); setZoomPct(100);
-    setExportError(null); setPlotError(null); setExportBusy(null);
+    setExportError(null); setPlotError(null); setExportBusy(null); setOperationMessage('');
   }
   const boosters = boosterBranches(recording);
   const branchIndex = branchChoice.result === result ? branchChoice.index : 0;
@@ -438,12 +439,17 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
     focusFlightPlots(from);
     setExportBusy(kind);
     setExportError(null);
+    setOperationMessage('');
     try {
       const full = await onFullSeries();
       const blob = kind === 'csv'
         ? new Blob([CSV_BOM, flightDataCsv(full, prefs.units, exportLayout, atmosphere)], { type: 'text/csv;charset=utf-8' })
         : new Blob([flightXlsx(full, prefs.units, exportLayout, atmosphere, cantedFins) as BlobPart], { type: XLSX_MIME });
-      await downloadBlob(blob, timedName(designName, 'flight-data', kind), 'File', receiveFallback);
+      const outcome = await downloadBlobWithOutcome(blob, timedName(designName, 'flight-data', kind), 'File', receiveFallback);
+      if (mounted.current && currentResult.current === result && outcome.kind !== 'cancelled') {
+        const format = kind.toUpperCase();
+        setOperationMessage(outcome.kind === 'saved' ? `${format} file saved.` : `The browser started the ${format} download.`);
+      }
     } catch (e) {
       if (mounted.current && currentResult.current === result) setExportError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -494,6 +500,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       </div>
       {/* Downloads cover the whole flight; branch identity belongs to each chart. */}
       <p className="flight-identity chart-comparison-note">{flightName}</p>
+      <div role="status" className="sr-only">{exportBusy ? 'Re-flying…' : operationMessage}</div>
       {onFullSeries && <div className="comparison-controls">
         <label>Export layout <select ref={exportLayoutChooser} aria-label="Export layout" value={exportLayout?.id ?? ''}
           onChange={e => {
@@ -644,8 +651,13 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
           aria-describedby={staleReason || flightRunning ? 'flight-data-stale' : undefined}
           onClick={event => {
             focusFlightPlots(event.currentTarget);
-            setExportBusy('plots'); setPlotError(null);
-            onFullSeries().then(full => { if (mounted.current && currentResult.current === result) setFullRecording({ original: result, full }); })
+            setExportBusy('plots'); setPlotError(null); setOperationMessage('');
+            onFullSeries().then(full => {
+              if (mounted.current && currentResult.current === result) {
+                setFullRecording({ original: result, full });
+                setOperationMessage('More series are available in Custom X axis and Custom Y axis.');
+              }
+            })
               .catch((e: unknown) => { if (mounted.current && currentResult.current === result) setPlotError(e instanceof Error ? e.message : String(e)); })
               .finally(() => { if (mounted.current && currentResult.current === result) setExportBusy(null); });
           }}>{exportBusy === 'plots' ? 'Re-flying…' : 'Load all plot series'}</button>}

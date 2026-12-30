@@ -18,7 +18,7 @@ import { PAD_GUST_SETTING_LABEL, windProfileSummary } from '../services/windProf
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, fmtAltitude, fmtSi } from '../prefs/units.js';
-import { clickable } from './clickable.js';
+import { useRovingRows } from './useRovingRows.js';
 import { Modal } from './Modal.js';
 import { UnitChip } from './UnitChip.js';
 import {
@@ -63,7 +63,7 @@ function Row({ label, value, quantity, unit, bad, warn, good }: {
 }) {
   return (
     <tr>
-      <td className="simdet-label">{label}</td>
+      <th scope="row" className="simdet-label">{label}</th>
       <td className={bad ? 'stability-bad' : warn ? 'stability-warn' : good ? 'stability-good' : undefined}>
         {value}
         {quantity ? <> <UnitChip quantity={quantity} /></> : unit ? ` ${unit}` : ''}
@@ -308,7 +308,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
           <p>{windReserveHelp(windReserveUsesKbf(run), run, prefs.units)}</p>
         </details>
       </>}
-      {finishComparison && <p className="comp-stats">{finishComparisonText(finishComparison, alt)}</p>}
+      <div role="status">{finishComparison && <p className="comp-stats">{finishComparisonText(finishComparison, alt)}</p>}</div>
       <div role="status">{impulseBand !== undefined && <p className="comp-stats">
         Impulse band{' '}
         {impulseBand === 'pending' ? 'calculating…' : impulseBand === null ? 'unavailable' : <>
@@ -433,7 +433,7 @@ export function SimRunDetails({ run, hasSeries, changedSince, mountOrder, impuls
                     + (run.cantedFins === true ? ' — rough estimate for canted fins, which can be off by a factor of two or more' : '')} />
               )}
               {run.guidedLengthM != null && run.enteredRodLengthM != null && <tr>
-                <td className="simdet-label">Guided length</td>
+                <th scope="row" className="simdet-label">Guided length</th>
                 <td>{fmtSi('length', len, run.guidedLengthM)} <UnitChip quantity="length" />
                   {' of '}{fmtSi('length', len, run.enteredRodLengthM)} <UnitChip quantity="length" />
                   {run.launchGuideReason && <> — {launchGuideExplanation(run.launchGuideReason, run.launchGuideIgnoredButtons)}</>}
@@ -640,6 +640,8 @@ export function SimHistory({
   const { prefs, editPrefs } = usePrefs();
   const [open, setOpen] = useState(false);
   const columnIds = prefs.runColumns ?? DEFAULT_RUN_COLUMNS;
+  const runIds = useMemo(() => runs.map(run => run.id), [runs]);
+  const { bodyRef, rove } = useRovingRows(runIds, selectedId);
   const columns = columnIds.flatMap(id => {
     const column = RUN_SUMMARY_COLUMNS.find(c => c.id === id);
     return column ? [column] : [];
@@ -834,8 +836,8 @@ export function SimHistory({
                 <th scope="col"></th>
               </tr>
             </thead>
-            <tbody>
-              {runs.map((r) => {
+            <tbody ref={bodyRef}>
+              {runs.map((r, index) => {
                 const status = statuses!.get(r)!;
                 // The Safe cell marks any caution or failure. A flight the kernel
                 // stopped early is one whatever its verdicts say: they describe
@@ -864,23 +866,16 @@ export function SimHistory({
                 const missingChecks = invalidChecks.size > 0 || r.simWarnings?.some(w => w.key === 'StoredWarningsUnavailable');
                 const checksUnavailable = r.importedSummary || (missingChecks && !unsafe && !caution);
                 const partialChecks = missingChecks && (unsafe || caution);
-                // A tab stop and Enter/Space, not a bare onClick. `onSelect` is
-                // the ONLY path that loads a stored run into the launch report,
-                // so with a mouse-only row a keyboard user could reach the ✕
-                // Delete and 📈 Charts buttons INSIDE each row but never open
-                // one — the whole run-comparison workflow this table exists for
-                // needed a pointer. The `title` is no affordance either: titles
-                // never surface to keyboard or touch. clickable() ignores keys
-                // aimed at a nested control, so those two buttons keep working,
-                // and it leaves the element's role alone so the <tr> stays a
-                // table row. No onSelect = nothing to activate, so no tab stop.
+                // Only the current row and its actions take Tab. Arrows move
+                // between rows, while Enter or Space opens the focused report.
+                const rowControls = rove(index, () => onSelect?.(r));
                 return (
                   <tr
                     key={r.id}
                     className={`motor-row ${selectedId === r.id ? 'motor-row-picked' : ''}`}
                     aria-current={selectedId === r.id ? 'true' : undefined}
                     title="Click to open this run in the launch report"
-                    {...(onSelect ? clickable(() => onSelect(r)) : {})}
+                    {...rowControls}
                   >
                     <td>{r.rocket || '—'}</td>
                     <td>{historyMotorLabel(r)}</td>
@@ -914,7 +909,7 @@ export function SimHistory({
                           are in memory. stopPropagation so it does not also
                           fire the row's own select. */}
                       {onShowCharts && !hasChartsFor?.(r) && canShowCharts?.(r) && (
-                        <button className="file-btn" style={{ marginRight: 6, fontSize: 11, padding: '2px 6px' }}
+                        <button className="file-btn" tabIndex={rowControls.tabIndex} style={{ marginRight: 6, fontSize: 11, padding: '2px 6px' }}
                           aria-label={`${reflyingId === r.id ? 'Re-flying charts for' : 'Show charts for'} ${[r.rocket, runMotorName(r)].filter(Boolean).join(' ')}`.trim()}
                           disabled={reflyingId != null || flightRunning}
                           title="Re-fly the design at this run's conditions to draw its plots. Deterministic — the same flight, not a new one — and it does not add a row here."
@@ -934,7 +929,7 @@ export function SimHistory({
                           Naming the RUN as well, because a history table has
                           many of these and "Delete run" alone does not say
                           which. */}
-                      <button className="fin-row-del" title="Delete run"
+                      <button className="fin-row-del" title="Delete run" tabIndex={rowControls.tabIndex}
                         aria-label={`Delete run ${[r.rocket, runMotorName(r)].filter(Boolean).join(' ')}`.trim()}
                         onClick={(e) => { e.stopPropagation(); removeRun(r); }}>✕</button>
                     </td>

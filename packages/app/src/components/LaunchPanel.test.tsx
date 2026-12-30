@@ -1709,6 +1709,14 @@ describe('guide allowance controls', () => {
 
 
 describe('OR #2731 model-selected pad displays', () => {
+  it.each([false, true])('includes pressure thrust in the pad caution only with Kbf (%s)', effectiveKbf => {
+    const text = renderConditions({ launchAltitudeM: 1200, pressureHPa: 1013 },
+      { aeroMode: 'classic', effectiveKbf })?.textContent;
+    expect(text).toContain('more drag');
+    expect(text?.includes('extra thrust')).toBe(effectiveKbf);
+    expect(DENSITY_ALTITUDE_HELP).toContain('Models that include motor pressure thrust use the actual pressure.');
+  });
+
   it('keeps Classic placeholders and density altitude, while Kbf uses geopotential ISA', () => {
     for (const [model, pressure] of [
       [{ aeroMode: 'classic', effectiveKbf: false }, '264'],

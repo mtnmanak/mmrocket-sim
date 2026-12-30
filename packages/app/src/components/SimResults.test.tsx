@@ -42,6 +42,15 @@ it('Dec21:S3a-b10 exposes the current report on its saved-flight table row', () 
   expect(host.querySelectorAll('tr[aria-current="true"]')).toHaveLength(1);
 });
 
+it('S3b-g1 announces a finish comparison in an established status region', () => {
+  const flight = run();
+  render(<SimRunDetails run={flight} />);
+  const regions = [...host.querySelectorAll('[role="status"]')];
+  render(<SimRunDetails run={flight} finishComparison={{ smoother: null, rougher: { apogeeM: 90 } }} />);
+  const status = regions.find(el => el.textContent?.includes('rougher finish'));
+  expect(status?.isConnected).toBe(true);
+});
+
 it('shows the flown curve, missing exit and unweighed mass alongside the altimeter comparison', () => {
   render(<SimRunDetails run={{ ...run(), maxAltitude: 100, barometricApogeeM: 93, unweighed: 'pad',
     flownCurves: [{ mount: 'Centre mount', motor: 'C6', impulseNs: 9.6, catalogueImpulseNs: 10, catalogueRatio: 0.96,
@@ -450,7 +459,7 @@ it.each(['windAvg', 'motorCount'])('does not coerce the saved detail sibling %s'
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   if (field === 'windAvg') expect(host.textContent).not.toContain('downwind');
   else {
-    const row = [...host.querySelectorAll('tr')].find(r => r.querySelector('td')?.textContent === 'Motors')!;
+    const row = [...host.querySelectorAll('tr')].find(r => r.querySelector('th[scope="row"]')?.textContent === 'Motors')!;
     expect(row.textContent).toContain('—');
   }
 });
@@ -458,8 +467,8 @@ it('keeps an unreadable stored motor count unavailable after loading', () => {
   localStorage.setItem('online-openrocket.sim-runs.v1', JSON.stringify([{ ...run(), motorCount: { toString: 0, valueOf: 0 } }]));
   render(<SimRunDetails run={loadRuns()[0]!} />);
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
-  const row = [...host.querySelectorAll('tr')].find(r => r.querySelector('td')?.textContent === 'Motors')!;
-  expect(row.querySelectorAll('td')[1]!.textContent).toBe('—');
+  const row = [...host.querySelectorAll('tr')].find(r => r.querySelector('th[scope="row"]')?.textContent === 'Motors')!;
+  expect(row.cells[1]!.textContent).toBe('—');
 });
 it.each([true, '0x10'])('does not coerce stored load peaks in the report: %j', bad => {
   const saved = { ...run(), loads: { maxQAlpha: { value: bad, aoa: bad, time: 1, altitude: 100, mach: 0.5 } } };
@@ -468,7 +477,7 @@ it.each([true, '0x10'])('does not coerce stored load peaks in the report: %j', b
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   const rows = [...host.querySelectorAll('tr')].filter(r => r.textContent?.includes('max q·α') || r.textContent?.includes('Max q·α'));
   expect(rows).toHaveLength(2);
-  expect.soft(rows[0]?.querySelectorAll('td')[1]?.textContent).toMatch(/^— [^()]+·° at/);
+  expect.soft(rows[0]?.cells[1]?.textContent).toMatch(/^— [^()]+·° at/);
   expect.soft(rows[1]?.textContent).toContain('α —°');
   expect(rows.every(r => r.textContent?.includes('—'))).toBe(true);
   expect(rows.map(r => r.textContent).join(' ')).not.toMatch(/57\.30|916\.73/);
@@ -479,7 +488,7 @@ it.each([true, '0x10'])('does not coerce corrupt saved detail numbers %j', value
   act(() => [...host.querySelectorAll('button')].find(b => b.textContent === 'Show all details')!.click());
   expect(host.textContent).not.toContain('Max roll rate');
   const row = [...host.querySelectorAll('tr')].find(r => r.textContent?.includes('Angle of attack at first CP sample'))!;
-  expect(row.querySelectorAll('td')[1]!.textContent).toContain('—');
+  expect(row.cells[1]!.textContent).toContain('—');
 });
 it('Dec21:BX-19 shows the canted roll estimate by the maximum value', () => {
   const saved = { ...run(), cantedFins: true, maxRollRateRadS: 2 * Math.PI };
@@ -884,6 +893,29 @@ const openTable = () => act(() => {
     ?.click();
 });
 
+it('A0922:134 moves the saved-run tab stops with arrow focus and selects on Enter', () => {
+  const flights = ['First', 'Second', 'Third'].map(id => ({ ...run(), id, rocket: id }));
+  const select = vi.fn();
+  render(<SimHistory runs={flights} onRunsChange={() => {}} onSelect={select}
+    canShowCharts={() => true} onShowCharts={() => {}} />);
+  openTable();
+  const table = host.querySelector('[role="region"][aria-label="Saved simulations"] table')!;
+  const rows = [...table.querySelectorAll<HTMLTableRowElement>('tbody > tr')];
+  const stops = () => rows.map(row => [row.tabIndex, ...[...row.querySelectorAll('button')].map(b => b.tabIndex)]);
+  expect(stops()).toEqual([[0, 0, 0], [-1, -1, -1], [-1, -1, -1]]);
+  expect(rows[1]!.querySelector('button[aria-label^="Show charts for Second"]')).toBeTruthy();
+  expect(rows[1]!.querySelector('button[aria-label^="Delete run Second"]')).toBeTruthy();
+  act(() => {
+    rows[0]!.focus();
+    rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(rows[1]);
+  expect(stops()).toEqual([[-1, -1, -1], [0, 0, 0], [-1, -1, -1]]);
+  expect(select).not.toHaveBeenCalled();
+  act(() => { rows[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  expect(select).toHaveBeenCalledWith(flights[1]);
+});
+
 it('S3b-b3 qualifies stored deployment speeds in Saved simulations', () => {
   const saved = { ...run(), velocityAtDeployment: 25 };
   localStorage.setItem('online-openrocket.prefs.v1', JSON.stringify({ runColumns: ['velocityAtDeployment'] }));
@@ -1204,7 +1236,7 @@ describe('SimRunDetails — where the raw flight data went', () => {
     expect(host.textContent).toContain('unknown delay');
     expect(host.textContent).toContain('Unknown motor');
     const cell = (label: string) => [...host.querySelectorAll('tr')]
-      .find((r) => r.querySelector('td')?.textContent === label)!.querySelectorAll('td')[1]!.textContent;
+      .find((r) => r.querySelector('th[scope="row"]')?.textContent === label)!.cells[1]!.textContent;
     expect(cell('Landing descent rate')).toMatch(/^—/);
     expect(cell('Ground-hit speed')).toMatch(/^13\.0/);
     expect(cell('Wind average')).toMatch(/^—/);
@@ -1216,8 +1248,8 @@ describe('SimRunDetails — where the raw flight data went', () => {
     expect(host.textContent).not.toContain('Re-fly this design to download its raw flight data');
     expect(host.textContent).not.toContain('NaN');
     for (const label of ['Winds aloft', 'Motors', 'Execution time', 'Motor diameter']) {
-      const row = [...host.querySelectorAll('tr')].find((r) => r.querySelector('td')?.textContent === label)!;
-      expect(row.querySelectorAll('td')[1]!.textContent).toBe('—');
+      const row = [...host.querySelectorAll('tr')].find((r) => r.querySelector('th[scope="row"]')?.textContent === label)!;
+      expect(row.cells[1]!.textContent).toBe('—');
     }
     render(<SimHistory runs={[imported]} onRunsChange={() => {}} />);
     openTable();
@@ -1255,7 +1287,7 @@ describe('SimRunDetails — where the raw flight data went', () => {
 describe('SimRunDetails — the Motors row (audit 2026-09-22, row 351)', () => {
   const motorsCell = () => Array.from(host.querySelectorAll('tr'))
     .find((tr) => tr.querySelector('.simdet-label')?.textContent === 'Motors')
-    ?.querySelectorAll('td')[1]?.textContent;
+    ?.cells[1]?.textContent;
   const showAll = () => {
     const btn = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === 'Show all details')!;
     act(() => { btn.click(); });
@@ -1293,7 +1325,7 @@ describe('SimRunDetails — the Motors row (audit 2026-09-22, row 351)', () => {
     showAll();
     const reported = [...host.querySelectorAll('tr')].find(r => r.cells[0]?.textContent === 'Reported motor');
     expect(reported?.cells[1]?.textContent).toBe(attribution);
-    expect(reported?.nextElementSibling?.querySelector('td')?.textContent).toBe('Motor diameter');
+    expect(reported?.nextElementSibling?.querySelector('th[scope="row"]')?.textContent).toBe('Motor diameter');
     expect(motorsCell()).toBe('2 installed in complete flight');
   });
 
@@ -1349,7 +1381,7 @@ describe('SimRunDetails — the landing bearing (audit 2026-09-30)', () => {
     act(() => { btn.click(); });
     const bearing = Array.from(host.querySelectorAll('tr'))
       .find((tr) => tr.querySelector('.simdet-label')?.textContent === 'Landing bearing')
-      ?.querySelectorAll('td')[1]?.textContent;
+      ?.cells[1]?.textContent;
     expect(bearing).toBe('331° (NW)');
     expect(compassPoint(331)).toBe('NNW');
   });
@@ -1951,7 +1983,7 @@ describe('SimRunDetails — the density-altitude row', () => {
         .find((b) => (b.textContent ?? '') === 'Show all details')?.click();
     });
     return Array.from(host.querySelectorAll('tr'))
-      .find((tr) => tr.querySelector('td')?.textContent === 'Density altitude');
+      .find((tr) => tr.querySelector('th[scope="row"]')?.textContent === 'Density altitude');
   };
 
   it('shows the stored figure in the user’s distance unit, with a unit chip', () => {
@@ -1968,7 +2000,7 @@ describe('SimRunDetails — the density-altitude row', () => {
     render(<SimRunDetails run={old} />);
     expect(daRow()).toBeUndefined();
     // The details really are open: the neighbouring row is there.
-    expect(Array.from(host.querySelectorAll('td')).some((td) => td.textContent === 'Wind average')).toBe(true);
+    expect(Array.from(host.querySelectorAll('th[scope="row"]')).some((th) => th.textContent === 'Wind average')).toBe(true);
     render(<SimRunDetails run={{ ...run(), densityAltitudeM: 'x' as unknown as number }} />);
     expect(daRow()).toBeUndefined();
   });
@@ -2104,6 +2136,8 @@ it.each(['none', 'lug', 'buttons', 'single-button', 'mixed-lug', 'mixed-buttons'
   act(() => expand.click());
   const row = [...host.querySelectorAll('tr')].find(tr => tr.textContent?.includes('Guided length'))!;
   expect(row).toBeDefined();
+  expect(row.querySelector('th[scope="row"]')?.textContent).toBe('Guided length');
+  expect([...host.querySelectorAll('.simdet-grid th[scope="row"]')].map(th => th.textContent)).toContain('Motors');
   expect(row.textContent).toContain(' of ');
   expect(row.querySelectorAll('select.unit-chip').length).toBe(2);
   const unit = row.querySelector<HTMLSelectElement>('select.unit-chip')!.value;

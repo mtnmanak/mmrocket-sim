@@ -117,6 +117,13 @@ describe('saved-run summary columns (N058)', () => {
     expect.soft(summaryUnitSuffix(column, INITIAL_UNITS)).toBe('·°');
     expect.soft(summaryUnitSuffix(column, { ...INITIAL_UNITS, angle: 'rad' })).toBe('·rad');
   });
+  it.each([['bar', 0.00025], ['atm', 25 / 101325]])('keeps a small q·alpha visible in %s', (pressure, expected) => {
+    const column = RUN_SUMMARY_COLUMNS.find(c => c.id === 'maxQAlpha')!;
+    const run = { loads: { maxQAlpha: { value: 25 } } } as SimRun;
+    const displayed = Number(summaryCell(column, run, { ...INITIAL_UNITS, pressure, angle: 'rad' }));
+    expect(displayed).toBeCloseTo(expected, 7);
+  });
+
   it.each([0.05, 5, 50, 12345.678])('uses the adjacent pressure ladder for q·alpha at %s', pressure => {
     const q = RUN_SUMMARY_COLUMNS.find(c => c.id === 'maxQ')!;
     const qa = RUN_SUMMARY_COLUMNS.find(c => c.id === 'maxQAlpha')!;

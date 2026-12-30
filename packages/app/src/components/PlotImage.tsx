@@ -20,6 +20,22 @@ export interface PlotLegend {
   strokeWidth: number;
 }
 
+function wrapText(text: string, width: number, ctx: CanvasRenderingContext2D): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(next).width > width) { lines.push(line); line = ''; }
+    // A component or series name may be one long token.
+    for (const char of (line ? ` ${word}` : word)) {
+      if (line && ctx.measureText(line + char).width > width) { lines.push(line); line = ''; }
+      line += char;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 /**
  * C-E7: include identity and units in the file itself, with an opaque surface.
  * The live legend is DOM, not canvas, so the image draws its own: one row of
@@ -33,21 +49,8 @@ export function plotPng(source: HTMLCanvasElement, captions: string[], backgroun
   const ctx = canvas.getContext('2d');
   if (!ctx || !source.width || !source.height) return Promise.reject(new Error('The plot canvas is unavailable.'));
   const fontSize = 14 * Math.max(1, source.width / Math.max(1, source.clientWidth || source.width));
-  const lines: string[] = [];
   ctx.font = `${fontSize}px ${CAPTION_FONT}`;
-  for (const caption of captions) {
-    let line = '';
-    for (const word of caption.split(' ')) {
-      const next = line ? `${line} ${word}` : word;
-      if (line && ctx.measureText(next).width > canvas.width - 24) { lines.push(line); line = ''; }
-      // A component name can be one long token; keep all its characters.
-      for (const char of (line ? ` ${word}` : word)) {
-        if (line && ctx.measureText(line + char).width > canvas.width - 24) { lines.push(line); line = ''; }
-        line += char;
-      }
-    }
-    if (line) lines.push(line);
-  }
+  const lines = captions.flatMap(caption => wrapText(caption, canvas.width - 24, ctx));
   // Lay the legend out in rows that fit the width: sample, gap, name, gap.
   const scale = fontSize / 14;
   // The ratio the plot canvas was drawn at (uPlot: CSS size × pxRatio). The
@@ -55,34 +58,36 @@ export function plotPng(source: HTMLCanvasElement, captions: string[], backgroun
   // pattern in the key is the pattern on the plot at any screen ratio.
   const ratio = source.clientWidth ? source.width / source.clientWidth : scale;
   const sample = SAMPLE_WIDTH * scale;
+  const labelOffset = sample + 6 * scale;
   const legendFont = `${fontSize * 0.9}px ${LEGEND_FONT}`;
-  const legendRows: { x: number; entry: LegendEntry }[][] = [];
+  const legendItems: { x: number; row: number; entry: LegendEntry; labelLines: string[] }[] = [];
+  let legendHeight = 0;
   if (legend?.entries.length) {
     ctx.font = legendFont;
-    let row: { x: number; entry: LegendEntry }[] = [];
     let x = 12;
+    legendHeight = 1;
     for (const entry of legend.entries) {
-      const w = sample + 6 * scale + ctx.measureText(entry.label).width;
-      if (row.length && x + w > canvas.width - 12) { legendRows.push(row); row = []; x = 12; }
-      row.push({ x, entry });
+      const w = labelOffset + ctx.measureText(entry.label).width;
+      if (x > 12 && x + w > canvas.width - 12) { legendHeight++; x = 12; }
+      const labelLines = wrapText(entry.label, canvas.width - x - labelOffset - 12, ctx);
+      legendItems.push({ x, row: legendHeight, entry, labelLines });
+      legendHeight += Math.max(0, labelLines.length - 1);
       x += w + 18 * scale;
     }
-    legendRows.push(row);
   }
-  const top = (lines.length + legendRows.length + 1) * fontSize * 1.5;
+  const lineHeight = fontSize * 1.5;
+  const top = (lines.length + legendHeight + 1) * lineHeight;
   canvas.height = source.height + Math.ceil(top);
   ctx.fillStyle = background; ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = ink; ctx.font = `${fontSize}px ${CAPTION_FONT}`;
   lines.forEach((line, i) => ctx.fillText(line, 12, (i + 1) * fontSize * 1.5));
   ctx.font = legendFont;
-  legendRows.forEach((row, r) => {
-    const y = (lines.length + r + 1) * fontSize * 1.5;
-    for (const { x, entry } of row) {
-      drawLineSample(ctx, x, y - fontSize * 0.35, entry, legend!.strokeWidth, scale, ratio);
-      ctx.fillStyle = ink;
-      ctx.fillText(entry.label, x + sample + 6 * scale, y);
-    }
-  });
+  for (const { x, row, entry, labelLines } of legendItems) {
+    const y = (lines.length + row) * lineHeight;
+    drawLineSample(ctx, x, y - fontSize * 0.35, entry, legend!.strokeWidth, scale, ratio);
+    ctx.fillStyle = ink;
+    labelLines.forEach((line, i) => ctx.fillText(line, x + labelOffset, y + i * lineHeight));
+  }
   ctx.drawImage(source, 0, Math.ceil(top));
   return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob)
     : reject(new Error('The browser could not create a PNG.')), 'image/png'));

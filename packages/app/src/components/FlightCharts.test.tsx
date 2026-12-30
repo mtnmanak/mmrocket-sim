@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FlightResult } from '@online-openrocket/engine';
 import { FlightCharts } from './FlightCharts.js';
 import { PrefsProvider, usePrefs } from '../prefs/PrefsContext.js';
-import { onExportDownloadFallback } from '../services/saveFile.js';
+import * as saving from '../services/saveFile.js';
 import { LEGACY_RUN_MATCH_UNCHECKED } from '../services/simReport.js';
 
 /**
@@ -91,7 +91,7 @@ it.each(['Flight data (.csv)', 'Flight data + charts (.xlsx)'])('O1 keeps the %s
   let generation = 0;
   const earlier = vi.fn();
   let notice = 'Replacement import notice';
-  const unsubscribe = onExportDownloadFallback(() => {
+  const unsubscribe = saving.onExportDownloadFallback(() => {
     const owner = generation;
     return message => { if (generation === owner) notice = message; else earlier(message); };
   });
@@ -547,4 +547,38 @@ it('the plot-series alert is sr-only while empty, and the same region shows the 
   expect(host.querySelector('.plot-series-alert')).toBe(region);
   expect(region.classList.contains('sr-only')).toBe(false);
   expect(region.textContent).toBe('Plot series could not be loaded: Re-fly refused (test).');
+});
+
+it.each([
+  ['Load all plot series', 'More series are available in Custom X axis and Custom Y axis.'],
+  ['Flight data (.csv)', 'The browser started the CSV download.'],
+  ['Flight data + charts (.xlsx)', 'The browser started the XLSX download.'],
+])('announces progress and success for %s', async (label, complete) => {
+  let resolve!: (result: FlightResult) => void;
+  mount(() => new Promise(done => { resolve = done; }));
+  const comparison = [...host.querySelectorAll('select')].find(el => [...el.options].some(o => o.value === 'custom'))!;
+  act(() => { comparison.value = 'custom'; comparison.dispatchEvent(new Event('change', { bubbles: true })); });
+  const regions = [...host.querySelectorAll('[role="status"]')];
+  const button = labelled(label)!;
+  act(() => { button.focus(); button.click(); });
+  const status = regions.find(el => el.textContent?.startsWith('Re-flying'));
+  expect(status?.isConnected).toBe(true);
+  expect(document.activeElement).toBe(host.querySelector('h2'));
+  await act(async () => resolve(fakeResult()));
+  expect(status?.textContent).toBe(complete);
+});
+
+it.each([
+  [{ kind: 'saved', name: 'flight.csv' }, 'CSV file saved.'],
+  [{ kind: 'cancelled' }, ''],
+] as const)('announces the actual Flight data save outcome: %j', async (outcome, text) => {
+  vi.spyOn(saving, 'downloadBlobWithOutcome').mockResolvedValue(outcome);
+  let resolve!: (result: FlightResult) => void;
+  mount(() => new Promise(done => { resolve = done; }));
+  const regions = [...host.querySelectorAll('[role="status"]')];
+  act(() => { labelled('Flight data (.csv)')!.click(); });
+  const status = regions.find(el => el.textContent === 'Re-flying…');
+  expect(status).toBeDefined();
+  await act(async () => resolve(fakeResult()));
+  expect(status?.textContent).toBe(text);
 });

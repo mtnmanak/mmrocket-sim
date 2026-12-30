@@ -358,7 +358,8 @@ describe('FlyScreen', () => {
   it('K1 marks an unflown recovery weight as an estimate', () => {
     mount({ recovery: { state: 'ok', mass: 1, multiStage: true, estimate: true, note: 'Separation is assumed; confirm with a flight.' } });
     expect(host.textContent).toContain('Recovery weight (estimate)');
-    expect(host.innerHTML).toContain('Separation is assumed; confirm with a flight.');
+    expect(host.querySelector('.fly-stats + .download-caption')?.textContent)
+      .toBe('Separation is assumed; confirm with a flight.');
   });
 
   it.each(['Hybrid', 'none'])('RES-1b does not name an unverified imported configuration %s on Fly', flightConfig => {
@@ -759,6 +760,26 @@ describe('FlyScreen', () => {
       expect(host.querySelector<HTMLButtonElement>('.weather-btn')!.disabled).toBe(false);
     });
 
+    it('drops the forecast credit after editing away the only applied value with imported winds aloft', () => {
+      const weather: WeatherSnapshot = {
+        v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
+        place: { label: 'Launch site', latitudeDeg: 40, longitudeDeg: -119, method: 'coordinates' },
+        grid: { latitudeDeg: 40, longitudeDeg: -119 }, demElevationM: null,
+        forAltitudeM: 0, timezone: 'UTC', validUnix: 0, retrievedAt: new Date(0).toISOString(),
+        fetched: { temperatureC: 20, pressureHPa: null, windSpeedMs: null, windGustMs: null, windFromDeg: null },
+        applied: { temperatureC: 20 }, before: { temperatureC: null },
+      };
+      const launch = {
+        ...DEFAULT_CONDITIONS, temperatureC: 20,
+        windLevels: [{ altitude: 0, speed: 5, direction: 0 }],
+        windProfileSource: { kind: 'ork' as const },
+      };
+      mount({ launch, weather });
+      expect(host.querySelector('a[href="https://open-meteo.com/"]')).toBeTruthy();
+      mount({ launch: { ...launch, temperatureC: 22 }, weather });
+      expect(host.querySelector('a[href="https://open-meteo.com/"]')).toBeNull();
+    });
+
     it('credits Open-Meteo once weather is applied (GeoNames too for a searched place), and offers no σ or gust estimate', () => {
       const weather: WeatherSnapshot = {
         v: 1, provider: 'open-meteo', endpoint: 'forecast', model: 'best_match',
@@ -768,9 +789,10 @@ describe('FlyScreen', () => {
         fetched: { temperatureC: null, pressureHPa: null, windSpeedMs: 5, windGustMs: null, windFromDeg: null },
         applied: { windAverage: 5 }, before: { windAverage: 0 },
       };
+      const launch = { ...DEFAULT_CONDITIONS, windAverage: 5 };
       mount({
         onGetWeather: () => {},
-        weather,
+        launch, weather,
       });
       const links = () => Array.from(host.querySelectorAll('.fly-weather a')).map((a) => a.getAttribute('href'));
       expect(host.querySelector('.fly-weather')!.textContent).toContain('40.870° N, 119.060° W');
@@ -778,6 +800,7 @@ describe('FlyScreen', () => {
       // A place a search found is GeoNames data on screen: their credit joins.
       mount({
         onGetWeather: () => {},
+        launch,
         weather: { ...weather, place: { ...weather.place, label: 'Gerlach, Nevada, US', method: 'search' } },
       });
       expect(links()).toEqual([

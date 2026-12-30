@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { railNeeded, railNeededLine } from './railNeeded.js';
 import type { ComponentNode, MotorSpec, RocketTree } from '@online-openrocket/engine';
 import type { FlightSeries } from '@online-openrocket/engine';
-import { buildSimRun, extractLandingDrift, kernelGravity, rodExitFromSeries, WIND_BLOWS_TOWARD_DEG } from './simReport.js';
+import { buildSimRun, extractLandingDrift, flightStoppedEarly, kernelGravity, rodExitFromSeries, WIND_BLOWS_TOWARD_DEG } from './simReport.js';
 import { runsToCsv } from './simStore.js';
 import { formatWarning } from './simWarnings.js';
 import { DEFAULT_CONDITIONS, kernelSimOptions } from '../components/LaunchPanel.js';
@@ -172,7 +172,7 @@ it('Dec21:S7a-b1 scales each ignited mount, including after touchdown, and skips
   }
 });
 
-it('Dec21:S7a-g1 rejects main and comparison flights that abort after apogee', async () => {
+it.each(['SIM_ABORT', 'SIMULATION_END'] as const)('rejects an impulse probe with %s before main touchdown', async end => {
   const { OrkRocket } = await import('@online-openrocket/engine');
   const assigned: [string, MountMotor][] = [['mount', { label: 'C6', spec: C6,
     meta: { label: 'C6', propellant: 'Black Powder' }, ignition: { event: 'automatic', delay: 0 } }]];
@@ -181,18 +181,24 @@ it('Dec21:S7a-g1 rejects main and comparison flights that abort after apogee', a
     { type: 'APOGEE' as const, time: 6 },
     { type: 'GROUND_HIT' as const, time: 12 },
   ] };
-  const aborted = { ...completed, events: [...completed.events.slice(0, 2), { type: 'SIM_ABORT' as const, time: 8 }] };
+  const early = [...completed.events.slice(0, 2), { type: end, time: 8 }];
+  const stopped = { ...completed, events: early };
+  const boosterStopped = { ...completed, branches: [
+    { name: 'Sustainer', events: completed.events, series: completed.series },
+    { name: 'Booster', events: early, series: completed.series },
+  ] };
+  expect(flightStoppedEarly(boosterStopped)).toBe(true);
   const input = { tree: tree(true), assigned, hardware: undefined, refusedMountIds: [], launch: DEFAULT_CONDITIONS,
     primaryMountId: 'mount', run: { aeroModel: 'classic' as const, rogersKbf: false },
     flight: { result: completed, delayResolution: testResolution(assigned, [5]), usedSupersonic: false,
       execMs: 0, flownDelayS: C6.ejectionDelay } };
   const simulate = vi.spyOn(OrkRocket.prototype, 'simulate')
-    .mockReturnValueOnce(aborted).mockReturnValueOnce(completed);
+    .mockReturnValueOnce(stopped).mockReturnValueOnce(boosterStopped);
   try {
     expect(flyImpulseBand(input)).toMatchObject({
       lowerThrustApogeeM: null, higherThrustApogeeM: completed.summary.maxAltitude,
     });
-    expect(flyImpulseBand({ ...input, flight: { ...input.flight, result: aborted } })).toBeNull();
+    if (end === 'SIM_ABORT') expect(flyImpulseBand({ ...input, flight: { ...input.flight, result: stopped } })).toBeNull();
     expect(simulate).toHaveBeenCalledTimes(2);
   } finally {
     simulate.mockRestore();

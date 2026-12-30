@@ -39,11 +39,11 @@ export function FlightLoadStats({ run, currentDesignChanges }: { run: SimRun; cu
       The loads describe the recorded flight, and {describeRunChanges(currentDesignChanges, 'since that flight')}. Press Launch to fly the current design.
     </Note>}
     <table className="fin-table"><tbody>
-      <tr><td className="simdet-label">Max dynamic pressure (max Q)</td>
+      <tr><th scope="row" className="simdet-label">Max dynamic pressure (max Q)</th>
         <td>{q ? `${pressure(q.value)} ${u.pressure} at ${at(q)}` : unavailable}</td></tr>
-      <tr><td className="simdet-label">Max q·α</td>
+      <tr><th scope="row" className="simdet-label">Max q·α</th>
         <td>{qa ? `${pressure(Number.isFinite(qa.value) ? siToUi('angle', u.angle, qa.value) : NaN)} ${u.pressure}·${u.angle} at ${at(qa)}` : unavailable}</td></tr>
-      {qa && <tr><td className="simdet-label">At max q·α</td>
+      {qa && <tr><th scope="row" className="simdet-label">At max q·α</th>
         <td>Mach {digits(qa.mach, 3)}; α {alpha(qa.aoa)}{u.angle === '°' ? '' : ' '}{u.angle}</td></tr>}
     </tbody></table>
     <p className="simdet-comments">Normal force on the airframe scales with q·α at small angles of attack.</p>
