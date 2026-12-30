@@ -40,6 +40,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.292",
+    "date": "2026-12-30",
+    "title": "The TSP D20 flies the maker’s curve again",
+    "summary": [
+      "Since v0.286 the app flew the TSP D20 with too little thrust. The corrected file for this motor was itself wrong; it is repaired on thrustcurve.org, and the app has the good curve again.",
+      "The D20 now has a total impulse of 22.8 N·s instead of 20 and a peak thrust of 35.1 N instead of 30.8, so rockets fly higher than v0.286 to v0.291 showed.",
+      "If a D20 is already loaded in an open design, pick it again and press Launch. No other motor changed."
+    ],
+    "items": [
+      "TSP D20 CORRECTED. v0.286 brought a file for this motor that was scaled down to the listed total impulse of 20 N·s. That was a mistake: 20 N·s is only the listed average thrust times the listed burn time, and the file before it was the curve that TSP publishes. Total impulse 22.8 N·s (was 20), peak thrust 35.1 N (30.8); burn time and masses stay the same. The app does not scale this curve, and a note says that it has 14 % more impulse than the listing.",
+      "YOUR DESIGNS. A D20 that is already loaded keeps the weaker curve, also after a reload of the page. Pick it again to fly the good one. A design that you saved in the app takes the good curve when you open the file. If you chose a delay for a D20 with v0.286 to v0.291, check it again.",
+      "MOTOR DATA REFRESHED (30 December). The catalogue still has 1,157 motors, none added or removed, and no listed figure changed. The curve of the D20 is the only one that differs."
+    ]
+  },
+  {
     "version": "0.291",
     "date": "2026-12-30",
     "title": "Repairs from the December audit, second part",
@@ -169,7 +184,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     "items": [
       "MOTOR DATA REFRESHED (29 December). The catalogue still has 1,157 motors, none added or removed, and no listed figure changed. New are 27 corrected thrust-curve files for 24 motors, which Mountain Man Rockets uploaded to thrustcurve.org. For 11 of the 24 motors the app flies the same file as before.",
       "CLEARLY DIFFERENT. Quest C6: total impulse 8.8 N·s (was 9.2), peak 15.5 N (23.2), burn 2.54 s (2.25), loaded 25 g (21.6), propellant 12.5 g (8.3); the thrust curve is the one that NAR prints on its data sheet, from a test in August 2007, so older Quest C6 motors can differ. AeroTech F62T: 51.4 N·s (50.1), peak 73.3 N (59.5), burn 0.91 s (1.00), traced from AeroTech’s kit label. Ellis J228: propellant 569 g (270) at the same loaded weight and thrust, so the rocket is lighter after burnout. KBA L1000S: 2,593 N·s (2,557), peak 1,310 N (1,250), burn 2.70 s (3.07), propellant 1,301 g (1,232).",
-      "SCALED CURVES. For three motors the old file did not match the listed total impulse, and no published curve was found. Their thrust is scaled down to the listed total: Gorilla H225BL 226 N·s (was 313.5), Ellis E12 35.8 N·s (41.3) and TSP D20 20 N·s (22.8). The totals now match the listing; the shape of the curve is a best guess. All three give less thrust than before, as does the Quest C6, so the rocket leaves the rod more slowly and flies lower. Leave some margin.",
+      "SCALED CURVES. For three motors the old file did not match the listed total impulse, and no published curve was found. Their thrust is scaled down to the listed total: Gorilla H225BL 226 N·s (was 313.5), Ellis E12 35.8 N·s (41.3) and TSP D20 20 N·s (22.8). The totals now match the listing; the shape of the curve is a best guess. (Corrected in v0.292: for the TSP D20 the old file was right.) All three give less thrust than before, as does the Quest C6, so the rocket leaves the rod more slowly and flies lower. Leave some margin.",
       "HARDLY DIFFERENT. AeroTech J1299N, AMW SK-38-640, Cesaroni 2372K1440-17A, 2440K1620-P and 29990O5100-P, and Hypertek 2800CC300M-L970 fly a corrected file, for example with repeated or unordered points put right. Total impulse changes by 0.3 % at most.",
       "YOUR DESIGNS. A motor that is already loaded keeps the curve it was loaded with, also after a reload of the page. Pick it again to fly the new one. A design that you saved in the app takes the new curve when you open the file, unless the motor came from an OpenRocket file that names the old curve. Such a design, like the OpenRocket file itself, still flies the old curve, and a note says so. Pick the motor again to change it."
     ]

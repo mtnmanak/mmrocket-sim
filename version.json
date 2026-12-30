@@ -1,5 +1,5 @@
 {
-  "version": "0.291",
+  "version": "0.292",
   "released": "2026-12-30",
-  "note": "More repairs from the December audit: Undo, launch of staged rockets, drogue descent rate, keyboard use, offline updates."
+  "note": "The TSP D20 flies the maker’s thrust curve again."
 }
