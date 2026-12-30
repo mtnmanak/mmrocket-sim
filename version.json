@@ -1,5 +1,5 @@
 {
   "version": "0.288",
   "released": "2026-12-30",
-  "note": "New in Results: compare a real flight with its simulation. Enter what your altimeter reported, or choose the files of a Blue Raven; from a good log the app works out top speed and coast drag."
+  "note": "New in Results: compare a real flight with its simulation. Enter what your altimeter reported, or choose the files of a Blue Raven to see top speed and coast drag as well."
 }
