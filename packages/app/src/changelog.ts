@@ -45,15 +45,15 @@ export const CHANGELOG: ChangelogEntry[] = [
     "title": "A shared flight-data bundle can still show the latitude",
     "summary": [
       "If you share a flight-data bundle without the launch site coordinates, someone who knows the physics can still calculate the latitude of the site from the flight data. The app did not say so. It does now, in the dialog where you decide.",
-      "This is also true of bundles that you have already shared. The longitude is not in the flight data.",
-      "The figures that depend directly on the latitude are now left out or rounded. That makes it less obvious, but does not prevent it. If a site must stay private, do not share the bundle.",
+      "This is also true of bundles that you have already shared. Without the coordinates, the longitude is not in the flight data, but weather details in the bundle can narrow down the place.",
+      "Without the coordinates, the columns for gravity, thrust-to-weight ratio and Coriolis acceleration are now left out, and one more figure is rounded. That makes the latitude less obvious, but does not hide it. If a site must stay private, do not share the bundle.",
       "No simulation result changes."
     ],
     "items": [
       "WHY. Gravity changes a little with the latitude, and the simulation uses the gravity at your site. With Include launch site coordinates off, the bundle left out the latitude and the longitude, but flight-data.csv still had a column for gravity. Together with the site altitude, that gave the distance from the equator almost exactly.",
       "WHAT CHANGED. Without the coordinates, the columns for gravitational acceleration, thrust-to-weight ratio and Coriolis acceleration are left out of flight-data.csv, and the thrust-to-weight ratio at the end of the guide is rounded to one decimal in run.json.",
-      "WHAT REMAINS. Gravity can still be calculated from the thrust, drag, mass and acceleration in flight-data.csv, in calm air almost exactly, and less exactly from the landing speed in run.json with the design. A weather time zone and the weather readings can narrow down the place further. The dialog and the user guide now say this.",
-      "REAL FLIGHTS. The files with your real flights, new in v0.288, stored the gravity at the site with all its digits. They now store it with one decimal, in every bundle and in Export real flights. The records in your browser are unchanged. If you import such a file in another browser and choose the log files again there, the drag is worked out with the rounded gravity."
+      "WHAT REMAINS. Gravity can still be calculated from the thrust, drag, mass and acceleration in flight-data.csv, often almost exactly, with or without wind, and less exactly from the landing speed in run.json with the design. This also applies to bundles that you have already shared. The longitude is not in the flight data, but a weather time zone and the weather readings can narrow down the place. If a site must stay private, do not share the bundle. The dialog and the user guide now say this.",
+      "REAL FLIGHTS. The files with your real flights, new in v0.288, stored the gravity at the site with all its digits. They now store it with one decimal, in every bundle and in Export real flights. The records in your browser are unchanged. If you import such a file in another browser and choose the log files again for that flight, the top speed and the drag are worked out with the rounded gravity. The simulation itself is unchanged."
     ]
   },
   {

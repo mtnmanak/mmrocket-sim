@@ -92,7 +92,8 @@ function withoutCoordinates(value: unknown): unknown {
 
 /** Columns that state the latitude in other words: gravity depends on it (and thrust-to-weight on gravity,
  * with thrust and mass in the columns beside it), and so does the Coriolis acceleration. This does not hide
- * the latitude: (thrust - drag) / mass - acceleration still gives gravity. The dialog and the guide say so. */
+ * the latitude: in a vertical climb (thrust - drag) / mass - acceleration still gives gravity, and similar sums
+ * work on a tilted guide and under a parachute. The dialog and the guide say so. */
 const LATITUDE_COLUMNS = new Set(['g', 'Twr', 'Ac']);
 function withoutLatitudeColumns(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutLatitudeColumns);
