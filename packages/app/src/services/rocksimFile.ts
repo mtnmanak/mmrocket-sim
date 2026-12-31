@@ -4415,7 +4415,7 @@ const BULK_MATERIAL_TYPES = new Set(['nosecone', 'transition', 'bodytube', 'inne
   'bulkhead', 'engineblock', 'trapezoidfinset', 'ellipticalfinset', 'freeformfinset', 'tubefinset', 'launchlug']);
 
 // The kernel weighs a shoulder longer than Transition.MINFEATURE. If one shoulder of
-// a part has that length, it also counts the cap of a shorter one.
+// a part has that length, it also counts the cap of a shorter one, even of length 0.
 const SHOULDER_MIN_FEATURE_M = 0.001;
 /**
  * Does the shoulder come back with another wall, or without its cap? This compares the
@@ -4425,12 +4425,12 @@ const SHOULDER_MIN_FEATURE_M = 0.001;
  */
 function rktShoulderRebuilt(node: ComponentNode, key: string, bodyWall: number, hasSleeve: boolean): boolean {
   const radius = nnum(node, `${key}Radius`, 0);
-  if (radius <= 0 || nnum(node, `${key}Length`, 0) <= 0 || !hasSleeve) return false;
+  if (radius <= 0 || !hasSleeve) return false;
   const wall = Math.min(nnum(node, `${key}Thickness`, 0), radius);
   const reopened = Math.min(rktShoulderWall(node['filled'] === true, bodyWall, radius), radius);
   // A cap without a wall has no thickness, and a solid shoulder has no bore to close.
   const capped = node[`${key}Capped`] === true && wall > 0 && wall < radius;
-  return capped || Math.abs(wall - reopened) > 1e-9;
+  return capped || (nnum(node, `${key}Length`, 0) > 0 && Math.abs(wall - reopened) > 1e-9);
 }
 
 /**

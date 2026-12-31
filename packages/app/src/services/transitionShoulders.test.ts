@@ -248,7 +248,7 @@ describe('K15 transition shoulder thickness', () => {
 
   it.each([
     [0.0005, [expect.stringContaining('The front shoulder on “Reducer”')]],
-    [0, []],
+    [0, [expect.stringContaining('The front shoulder on “Reducer”')]],
   ] as const)('checks a shoulder cap with length %s m when the other shoulder has a sleeve', (length, expected) => {
     const notes: string[] = [];
     const node = { ...transition, foreShoulderLength: length, foreShoulderThickness: 0.001,

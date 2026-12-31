@@ -6537,11 +6537,11 @@ describe('what a Save .ork hands the writer for each motor', () => {
     // No flight yet, so the Auto mount goes out at its provisional delay, and says so.
     const autoOut = {
       designation: 'C6', manufacturer: 'Estes', type: 'single', ...size, delay: 5,
-      autoDelay: true, autoDelayFrom: 'provisional', ...ignition,
+      autoDelay: true, autoDelayFrom: 'provisional', ...ignition, nozzleMotorId: c6.meta.motorId,
     };
     // Loki's, by the pinned library id; no digest, which is over desktop's own file.
     const exOut = { designation: 'X99', manufacturer: 'Loki', ...size, delay: 4, exDelays: '4', ...ignition,
-      exMotorId: 'ex:loki-x99', exMotorSpec: ex.spec };
+      exMotorId: 'ex:loki-x99', nozzleMotorId: 'ex:loki-x99', exMotorSpec: ex.spec };
     expect(written.motors).toEqual({ [core]: autoOut, 'pod-mmt': exOut });
     expect(written.configs).toEqual([
       { id: 'A', name: null, isDefault: true, motors: { [core]: autoOut, 'pod-mmt': exOut },
@@ -6551,7 +6551,7 @@ describe('what a Save .ork hands the writer for each motor', () => {
         motors: {
           [core]: {
             designation: 'C6', manufacturer: 'Estes Industries', type: 'single', digest: 'abc123', ...size, delay: 3,
-            ...ignition, padMassKg: 0.25,
+            ...ignition, padMassKg: 0.25, nozzleMotorId: c6.meta.motorId,
           },
           'pod-mmt': { designation: 'ZQ9999X', manufacturer: 'AeroTech', diameter: 0.018, length: 0.07, delay: 6,
             unresolvedReference: true },

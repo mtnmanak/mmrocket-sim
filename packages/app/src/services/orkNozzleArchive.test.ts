@@ -225,6 +225,23 @@ it('matches live Launch for both captured curves and keeps only matching stored 
   expect(recovered.storedSimulations?.map(sim => [sim.configId, sim.status])).toEqual([['B', 'outdated'], ['C', 'outdated']]);
 });
 
+it('does not hand the exit to a configuration that only matches after it lost an extra motor', () => {
+  const { snapshot, variedMount } = fixture('two mounts');
+  const design = save(snapshot);
+  const only = (motors: NonNullable<OrkTreeExportInput['motors']>) =>
+    Object.fromEntries(Object.entries(motors).filter(([mount]) => mount !== variedMount));
+  const extra = { ...design.motors![variedMount]!, exMotorMissing: true as const, exMotorSpec: undefined, exDefinition: undefined };
+  const configs = design.configs!.filter(cfg => cfg.id === 'A' || cfg.id === 'B').map(cfg => ({ ...cfg,
+    motors: cfg.id === 'A' ? only(cfg.motors) : { ...only(cfg.motors), [variedMount]: extra } }));
+  const reopened = importOrk(exportOrk({ ...design, motors: only(design.motors!), configs }));
+  const row = (id: string) => reopened.configs.find(cfg => cfg.id === id)!;
+  const stageId = reopened.tree.components[0]!.id!;
+  expect(Object.keys(row('A').motors)).toHaveLength(1);
+  expect(Object.keys(row('B').motors)).toHaveLength(1);
+  expect(row('A').nozzles?.[stageId]).toBe(EXIT);
+  expect(row('B').nozzles?.[stageId]).toBeNull();
+});
+
 it('does not hand an inherited exit to a configuration that loses a motor in the archive', () => {
   const { snapshot, variedMount } = fixture('two mounts');
   const design = save(snapshot);

@@ -4672,9 +4672,11 @@ export function exportOrk({
       const exits = writeConfigs.map(c => {
         if (c.id === active?.id) return nozzle;
         if (c.nozzles && Object.hasOwn(c.nozzles, stageId)) return boundedNozzleDiameter(c.nozzles[stageId]);
-        // A motor that could not be embedded is gone when the file is reopened, and an
-        // exit inherited for the whole loadout would no longer fit what is left.
-        return inherited(Object.fromEntries(Object.entries(c.motors).filter(([, motor]) => exArchive?.ids.get(motor) !== null)));
+        // A motor that could not be embedded is gone when the file is reopened. The exit must fit
+        // the loadout as installed and also what is left of it.
+        const kept = Object.entries(c.motors).filter(([, motor]) => exArchive?.ids.get(motor) !== null);
+        const exit = inherited(c.motors);
+        return exit === null || kept.length === Object.keys(c.motors).length ? exit : inherited(Object.fromEntries(kept));
       });
       // Desktop warns about this extension. Automatic everywhere needs no entry.
       if (exits.some(exit => exit !== null)) configNozzleExits.set(stage, exits);
