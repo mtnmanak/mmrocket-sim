@@ -1416,10 +1416,10 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
       const minimumFlightLength = 0.001;
       const otherLength = node.type === 'transition'
         ? num(node, end === 'fore' ? 'aftShoulderLength' : 'foreShoulderLength', 0) : 0;
-      // ComponentFactory clamps shoulders before attaching the part, when an
-      // automatic transition end still uses the default radius. The printable STL
-      // resolves the neighbours before applying its own clamp.
-      const flightLimit = node.type === 'nosecone' ? kernelNum(node, 'aftRadius') : displayTransitionEnds(node)[end];
+      // ComponentFactory clamps shoulders once every part has its place, so an
+      // automatic transition end has its neighbour's radius, as in the printable STL.
+      const flightLimit = node.type === 'nosecone' ? kernelNum(node, 'aftRadius')
+        : displayTransitionEnds({ ...node, ...automaticShoulderEnds })[end];
       const capUsesRadius = otherLength > minimumFlightLength && shoulderWall < Math.min(raw, flightLimit)
         && node[f.key.replace('Radius', 'Capped')] === true;
       const usesFlightRadius = shoulderWall > 0 && (length > minimumFlightLength || capUsesRadius);

@@ -40,6 +40,21 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.297",
+    "date": "2026-12-31",
+    "title": "Couplers and rings inside a nose cone get their real weight",
+    "summary": [
+      "A coupler, an engine block or a centering ring inside a nose cone could weigh nothing in the simulation. It now has its real weight.",
+      "The 50 mm limit on some transition shoulders, listed as a known limit in v0.296, is gone.",
+      "Both are rare: in 1,069 design files that were checked with the old and the new version, no weight changes."
+    ],
+    "items": [
+      "PARTS INSIDE A NOSE CONE. If the position of a coupler, an engine block or a centering ring in a nose cone was given from the bottom of the nose cone, the app could measure the space for the part at the tip. It then found no room, and the part weighed 0 g without a message. This could happen when the part takes its outer diameter from the nose cone, which some imported files do. The same was possible in a transition, and there a fin tab could also come out too short. The app now puts every part in its place first and then works out these sizes. In 15 of 16 test designs the weight of the part is the same as in OpenRocket 24.12. In the last one a shoulder is wider than its own transition, and the app limits it on purpose.",
+      "TRANSITION SHOULDERS. The notes of v0.296 listed a known limit: if the end of a transition takes its diameter from the neighboring tube, its shoulder was weighed as if it were no wider than 50 mm. That is fixed, and so is the wall thickness of such a transition, which was limited in the same way. The note in the editor about a shoulder that is too wide now names the right size. This is rarer than the v0.296 notes made it sound: the editor always stores a diameter for both ends, and none of the 1,069 files leaves one out.",
+      "WHO SEES A DIFFERENCE. The dry weight, the balance point and the weight of each part were compared between v0.296 and this version in 1,069 design files from RockSim, OpenRocket, RASAero and the app, about 18,900 parts. None of them changes. If you have a design with such a part in a nose cone, open it and check its weight and stability before you fly: it can be heavier now, and the balance point can move forward."
+    ]
+  },
+  {
     "version": "0.296",
     "date": "2026-12-31",
     "title": "Nozzle exits for 15 retired motors; Save no longer drops a typed nozzle exit",

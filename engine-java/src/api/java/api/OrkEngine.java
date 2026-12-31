@@ -297,8 +297,11 @@ public final class OrkEngine {
         // The first event puts every part at its real station. Then the dimensions that
         // depend on stations and neighbours are set, silently, parents first, and a second
         // event tells the configurations. One event per setter would be quadratic in parts.
+        // The placing itself can take two rounds: a clipped transition keeps the profile that
+        // it worked out in the first one, when a pod behind it had not reached its place yet.
         rocket.enableEvents();
         if (!settle.isEmpty()) {
+            rocket.fireComponentChangeEvent(info.openrocket.core.rocketcomponent.ComponentChangeEvent.AEROMASS_CHANGE);
             rocket.enableEvents(false);
             for (Runnable dimension : settle) {
                 dimension.run();

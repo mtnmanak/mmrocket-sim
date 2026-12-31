@@ -63,6 +63,36 @@ describe('dimensions set once every part has its place', () => {
     expect(massG([stage(host(fins({ ...at('bottom', -0.01), tabOffsetMethod: 'top' })))])).toBeCloseTo(top, 9);
   });
 
+  it('weighs a transition with automatic ends like one with the same ends typed, wall and filled flag included', () => {
+    const between = (n: Record<string, unknown>) => massG([stage(tube(0.078), transition(n), tube(0.078))]);
+    for (const n of [{ thickness: 0.04 }, { thickness: 0.04, filled: true }, { ...shoulder('fore', 0.076), ...shoulder('aft', 0.07) }]) {
+      expect(between(n)).toBeCloseTo(between({ ...n, foreRadius: 0.078, aftRadius: 0.078 }), 9);
+    }
+  });
+
+  it('keeps the 25 mm limit for two automatic ends that face each other', () => {
+    // The kernel gives such ends no size (-1). Only the shoulder is looked at: the body itself has no valid shape.
+    const facing = (n: Record<string, unknown>) => massG([stage(tube(0.05), transition(n),
+      node({ type: 'transition', shape: 'conical', length: 0.05, thickness: 0.002 }), tube(0.05))]);
+    const added = facing(shoulder('aft', 0.076)) - facing({});
+    const limited = massG([stage(tube(0.025), transition({ foreRadius: 0.025, aftRadius: 0.025, ...shoulder('aft', 0.025) }))])
+      - massG([stage(tube(0.025), transition({ foreRadius: 0.025, aftRadius: 0.025 }))]);
+    expect(added).toBeCloseTo(limited, 6);
+  });
+
+  it('cuts a tab on a clipped transition by the final size of its automatic end', () => {
+    // "Bottom -0.3 m" puts the 10 cm pod ahead of the tube, so the transition ends at the tube's 40 mm. In the first
+    // round of placing it still counts as flush, at 78 mm, and the transition kept that profile (review, 31 December 2026).
+    const design = (aft: Record<string, unknown>) => massG([stage(
+      node({ type: 'transition', shape: 'power', shapeParameter: 0.5, clipped: true, length: 0.1, thickness: 0.002,
+        foreRadius: 0.025, ...aft, children: [part({ type: 'freeformfinset', finCount: 3, thickness: 0.003,
+          points: [[0, 0], [0.01, 0.04], [0.04, 0.04], [0.05, 0]], tabHeight: 0.023, tabLength: 0.02, tabOffset: 0,
+          tabOffsetMethod: 'top', ...at('top', 0.005) })] }),
+      tube(0.04, [node({ type: 'podset', instanceCount: 1, radiusMethod: 'coaxial', ...at('bottom', -0.3),
+        children: [node({ type: 'bodytube', length: 0.1, outerRadius: 0.078, thickness: 0.001 })] })]))]);
+    expect(design({})).toBeCloseTo(design({ aftRadius: 0.04 }), 9);
+  });
+
   it('gives a ring inside a coupler the coupler\'s own bore, without stages in the tree', () => {
     const coupler = (thickness: number) => [nose(node({ type: 'tubecoupler', length: 0.1, thickness, ...at('bottom', 0),
       children: [part({ type: 'centeringring', length: 0.003, innerRadius: 0.012, ...at('bottom', 0) })] }))];

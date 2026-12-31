@@ -407,14 +407,14 @@ it.each([
   expect(host.textContent?.match(/to calculate this shoulder’s mass and balance/g)).toHaveLength(1);
 });
 
-it('S5-12 distinguishes the limits on an automatic transition end', () => {
+it('S5-12 names the neighbour\'s size as the limit on an automatic transition end', () => {
   const tree = stageOf([
     { id: 'sleeve', type: 'bodytube', length: 0.2, outerRadius: 0.02 },
     { id: 'transition', type: 'transition', length: 0.1, foreShoulderRadius: 0.03, foreShoulderLength: 0.01, foreShoulderThickness: 0.001 },
   ]);
   render(tree, find(tree, 'transition'));
-  expect.soft(host.textContent).toContain('The simulation uses a 50 mm diameter to calculate this shoulder’s mass and balance.');
-  expect(host.textContent).toContain('The STL for printing export limits the shoulder’s diameter to 40 mm.');
+  expect.soft(host.textContent).toContain('The simulation uses a 40 mm diameter to calculate this shoulder’s mass and balance.');
+  expect(host.textContent).toContain('The STL for printing export uses the same limit.');
 });
 
 it('S5-12 uses the clipped power transition profile when disclosing a shoulder limit', () => {
@@ -458,10 +458,10 @@ it.each([
   }
 });
 
-it('S5-12 names the shoulder when only STL for printing limits its size', () => {
+it('S5-12 names the shoulder when only STL for printing limits its size and the simulation does not weigh it', () => {
   const tree = stageOf([
     { id: 'sleeve', type: 'bodytube', length: 0.2, outerRadius: 0.015 },
-    { id: 'transition', type: 'transition', length: 0.1, foreShoulderRadius: 0.02, foreShoulderLength: 0.01, foreShoulderThickness: 0.001 },
+    { id: 'transition', type: 'transition', length: 0.1, foreShoulderRadius: 0.02, foreShoulderLength: 0.001, foreShoulderThickness: 0.001 },
   ]);
   render(tree, find(tree, 'transition'));
   const notice = host.querySelector('[id$="foreShoulderRadius-shoulder-limit"]')?.textContent;

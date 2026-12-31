@@ -32492,10 +32492,12 @@ a_OrkEngine_buildRocket = $treeJson => {
     }
     $rocket.$enableEvents0();
     if (!$settle.$isEmpty()) {
+        iocr_ComponentChangeEvent_$callClinit();
+        $rocket.$fireComponentChangeEvent(iocr_ComponentChangeEvent_AEROMASS_CHANGE);
         $rocket.$enableEvents(0);
-        var$15 = $settle.$iterator();
-        while (var$15.$hasNext()) {
-            $dimension = var$15.$next();
+        var$14 = $settle.$iterator();
+        while (var$14.$hasNext()) {
+            $dimension = var$14.$next();
             $dimension.$run();
         }
         $rocket.$enableEvents0();
@@ -56147,15 +56149,27 @@ a_ComponentFactory_applySettledDimensions = ($child, $node) => {
             break b;
         }
         $t = $child;
+        if (jl_Math_max($t.$getForeRadius(), $t.$getAftRadius()) > 0.0) {
+            $t.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 0.002));
+            $t.$setFilled(a_JsonLite_bool($node, $rt_s(2085), 0));
+        }
         $fShR = a_JsonLite_dbl($node, $rt_s(2177), NaN);
-        if (!(isNaN($fShR) ? 1 : 0))
-            $t.$setForeShoulderRadius0($fShR);
+        if (!(isNaN($fShR) ? 1 : 0)) {
+            if ($t.$getForeRadius() >= 0.0)
+                $t.$setForeShoulderRadius0($fShR);
+            else
+                $t.$setForeShoulderRadius(jl_Math_min($fShR, 0.025), 0);
+        }
         $fShT = a_JsonLite_dbl($node, $rt_s(2178), NaN);
         if (!(isNaN($fShT) ? 1 : 0))
             $t.$setForeShoulderThickness($fShT);
         $aShR = a_JsonLite_dbl($node, $rt_s(2179), NaN);
-        if (!(isNaN($aShR) ? 1 : 0))
-            $t.$setAftShoulderRadius($aShR);
+        if (!(isNaN($aShR) ? 1 : 0)) {
+            if ($t.$getAftRadius() >= 0.0)
+                $t.$setAftShoulderRadius($aShR);
+            else
+                $t.$setAftShoulderRadius0(jl_Math_min($aShR, 0.025), 0);
+        }
         $aShT = a_JsonLite_dbl($node, $rt_s(2180), NaN);
         if (!(isNaN($aShT) ? 1 : 0))
             $t.$setAftShoulderThickness($aShT);

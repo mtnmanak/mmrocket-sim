@@ -1,5 +1,5 @@
 {
-  "version": "0.296",
+  "version": "0.297",
   "released": "2026-12-31",
-  "note": "Nozzle exits for 15 retired motors from Tripoli Motor Testing; a typed nozzle exit stays with every configuration that uses it."
+  "note": "Couplers, engine blocks and rings inside a nose cone get their real weight, and the 50 mm limit on some transition shoulders is gone."
 }
