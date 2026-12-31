@@ -5,7 +5,7 @@ import { rocketDisplayName, rocketFileStem } from './fileName.js';
 import { memoizeExLibrary, orkMotorSet, type ExLibrary, type OrkMotorSetInput } from './orkExportMotors.js';
 import { autoDelaySaveNote, exportOrk, ORK_MACH_ALT_LOSS, type OrkExportMotor, type OrkMotorRef } from './orkFile.js';
 import { preserveImportedFlightSummaries } from './orkFlightData.js';
-import { flushSession, heldSession, peekSession, sessionPayload, type SessionState } from './session.js';
+import { flushSession, heldSession, peekSession, sessionPayload, SESSION_VERSIONS, type SessionState } from './session.js';
 import { noteFlags } from './importNotes.js';
 import { stableJson } from './dirtyState.js';
 import { conditionsKeyOf, shortHash } from './simReport.js';
@@ -201,7 +201,9 @@ export function autosavedDesignFile(): AutosaveFile | null {
   flushSession();
   // While another tab holds the slot, this tab's design is the write the
   // conflict is holding back — that is the one to hand over, not the slot's.
-  const held = heldSession();
+  // It was made by this build, like an autosave: without the same version stamps it reads as a design of an old one.
+  const pending = heldSession();
+  const held = pending && { ...pending, ...SESSION_VERSIONS };
   let raw = sessionPayload();
   try {
     // Keep plugged delays legible just as the autosave does (audit 2026-10-11, S1d-7).

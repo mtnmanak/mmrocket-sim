@@ -2,16 +2,17 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import type { RocketTree } from '@online-openrocket/engine';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SavedConfig } from '../model/design.js';
-import { autosaveToOrk } from './autosaveBackup.js';
+import { autosavedDesignFile, autosaveToOrk } from './autosaveBackup.js';
 import { cdx1StagingNotes } from './cdx1StagingCheck.js';
 import { headlessNoteText } from './importApply.js';
 import { noteFlags } from './importNotes.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
 import { exportOrk, importOrk } from './orkFile.js';
 import { importCdx1 } from './rasaeroFile.js';
-import { flushSession, loadSession, saveSessionDebounced, type SessionState } from './session.js';
+import { discardSession, flushSession, heldSession, loadSession, saveSessionDebounced, SESSION_VERSIONS, type SessionState } from './session.js';
 import { designStateFromSession } from './sessionRestore.js';
 
 const fixture = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', name), 'utf8');
@@ -129,5 +130,31 @@ describe('designs an older version opened from a RASAero file (CDX1-STAGE-1)', (
     const { xml, notes } = autosaveToOrk(session(old(2, 0)));
     expect(said(notes)).toHaveLength(1);
     expect(said(importOrk(xml).notes)).toEqual(said(notes));
+  });
+
+  it('D30 S4c-1 a held design is one of this build: its recovery file blames no older version', () => {
+    const { savedAt: _at, ...design } = session(old(0.9, 20));
+    const storage = localStorage;
+    vi.stubGlobal('localStorage', { getItem: (key: string) => storage.getItem(key),
+      setItem: () => { throw new Error('quota'); }, length: 0 });
+    try {
+      saveSessionDebounced(design);
+      flushSession();
+      expect(heldSession()).not.toBeNull();
+      const file = autosavedDesignFile()!;
+      expect(file.ork).toBe(true);
+      expect(said(file.notes)).toEqual([]);
+      // Wrong for certain is still said.
+      const { savedAt: _then, ...wrong } = session(old(2, 0));
+      saveSessionDebounced(wrong);
+      flushSession();
+      expect(said(autosavedDesignFile()!.notes)).toHaveLength(1);
+      // The raw fallback carries the same stamps.
+      saveSessionDebounced({ ...design, tree: { name: 'Broken', components: null } as unknown as RocketTree });
+      flushSession();
+      const raw = autosavedDesignFile()!;
+      expect(raw.extension).toBe('.json');
+      expect(JSON.parse(raw.data)).toMatchObject(SESSION_VERSIONS);
+    } finally { vi.unstubAllGlobals(); discardSession(); }
   });
 });

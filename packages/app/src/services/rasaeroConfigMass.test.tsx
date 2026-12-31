@@ -381,3 +381,45 @@ it('switch resets undo and redo so neither restores previous overrides under the
     expectStated({ ...a, ...plan, tree: h!.tree }, 10, 43);
   } finally { act(() => root.unmount()); }
 });
+
+const applied = (s: State, index: number) => planConfigSwitch(s, s.savedConfigs[index]!, TEXT).note;
+
+it('D30 F6-1 says on a switch that the simulation states no weight or CG, once and only there', async () => {
+  const imported = importCdx1(cdx(A, sim('L1000  (AT)', 0, 0)));
+  expect(imported.notes.join('\n')).not.toContain('states no usable launch weight');
+  const a = await open(imported);
+  const note = applied(a, 1);
+  expect(note.severity).toBe('warn');
+  expect(note.text.match(/RASAero simulation 2 states no usable launch weight or CG for “Sustainer”\./g)).toHaveLength(1);
+  expect(note.text).toContain('That mass can be far too low.');
+  expect(applied(switchTo(a, 1), 0).text).not.toContain('states no usable');
+});
+
+it.each([['CG', 9, 0, false], ['launch weight', 0, 40, true]] as const)('D30 F6-1 names only the missing %s', async (figure, weight, cg, low) => {
+  const text = applied(await open(importCdx1(cdx(A, sim('L1000  (AT)', weight, cg)))), 1).text;
+  expect(text).toContain(`states no usable ${figure} for “Sustainer”.`);
+  expect(text.includes('far too low')).toBe(low);
+});
+
+it('D30 F6-1 leaves a refused figure to its own sentence', async () => {
+  const text = applied(await open(importCdx1(cdx(A, sim('L1000  (AT)', 10, -5)))), 1).text;
+  expect(text).toContain('NOT applied from the RASAero simulation');
+  expect(text).not.toContain('states no usable');
+});
+
+it('D30 F6-1 the opened simulation keeps its one open-time caution about default walls', async () => {
+  const notes = importCdx1(cdx(sim('L1000  (AT)', 0, 0), A)).notes.join('\n');
+  expect(notes).toContain('review masses before trusting the numbers');
+  expect(notes).not.toContain('states no usable launch weight');
+});
+
+it('D30 F6-2 repeats on a switch that a weight without a named motor can include one', async () => {
+  const two = (weight: number) => sim('', 9, 40).replace('</Simulation>', `<IncludeBooster1>True</IncludeBooster1>
+    <Booster1Engine>K250W  (AT)</Booster1Engine><Booster1LaunchWt>${weight}</Booster1LaunchWt><Booster1CG>60</Booster1CG></Simulation>`);
+  const file = cdx(two(20), two(21)).replace('</RocketDesign>', '<Booster><PartType>Booster</PartType><Length>30</Length><Diameter>3</Diameter></Booster></RocketDesign>');
+  const imported = importCdx1(file);
+  expect(imported.notes.join('\n').match(/counts twice/g)).toHaveLength(1);
+  const text = applied(await open(imported), 1).text;
+  expect(text.match(/RASAero simulation 2 names no motor for “Sustainer”.*counts twice/g)).toHaveLength(1);
+  expect(text).not.toContain('states no usable');
+});

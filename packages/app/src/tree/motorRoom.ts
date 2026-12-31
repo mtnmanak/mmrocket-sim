@@ -479,7 +479,7 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
     }
     return shellStop(bandFore, bandAft, exposedReach, boreAt);
   };
-  const tubeMotor = { centres, r: loadedRadius ?? Math.min(mountRadius, nearestCommonClass(mountRadius * 2000) / 2000) };
+  const tubeMotor = { centres, r: Math.min(mountRadius, nearestCommonClass(mountRadius * 2000) / 2000) };
   for (const { start, end, node } of stations.values()) {
     if (node.id === mountId || !frame.has(node.id)) continue;
     const ahead = end - mine.start <= STATION_TOLERANCE_M;
@@ -566,7 +566,11 @@ function measureRoom(tree: RocketTree, resolved: RocketTree, mountId: string, lo
       if (mountAncestors.has(node.id) || end >= Math.min(mountAft, motorAft) - STATION_TOLERANCE_M) continue;
       const { radii, centres: tubeCentres } = blockerGeometry(node);
       if (!radii) continue;
-      contact = stockContact(start, end, tubeMotor, radii, tubeCentres);
+      // As for a body tube ahead: a loaded case counts as no wider than its mount, unless the
+      // mount's bore is a guess and this tube's is measured.
+      const section = loadedRadius === undefined ? tubeMotor
+        : assumedMount && !hasAssumedMotorBore(node) ? exposedMotor : forwardMotor;
+      contact = stockContact(start, end, section, radii, tubeCentres);
     } else if (bulkhead || node.type === 'engineblock') {
       contact = -Infinity;
       // The station map holds instance zero. Preserve the flush bulkhead

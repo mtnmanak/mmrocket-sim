@@ -1226,6 +1226,10 @@ function evictDisposableCache(): number {
   return removed;
 }
 
+/** What this build says about a design it writes itself, so that no later open migrates it as an old one. */
+export const SESSION_VERSIONS = { nozzleModeVersion: 1, emptyConfigVersion: 1, fileMotorProvenanceVersion: 1,
+  cdx1StagingVersion: 1, timeStepMigrationVersion: 1, curveImpulsePolicyVersion: CURVE_IMPULSE_POLICY } as const;
+
 function writeNow(): boolean {
   if (pending === null) return false;
   if (unreadableSession) { setSaveFailing(true); return false; }
@@ -1234,8 +1238,7 @@ function writeNow(): boolean {
     // silently turn that into null, so round-trip it as a string.
     const { stamp: _stale, over: _staleOver, ...state } = pending;
     const content = JSON.stringify(
-      { appVersion: APP_VERSION, ...state, nozzleModeVersion: 1, emptyConfigVersion: 1, fileMotorProvenanceVersion: 1,
-        cdx1StagingVersion: 1, timeStepMigrationVersion: 1, curveImpulsePolicyVersion: CURVE_IMPULSE_POLICY }, (key, v) =>
+      { appVersion: APP_VERSION, ...state, ...SESSION_VERSIONS }, (key, v) =>
       key === 'simWarnings' ? restoredWarnings(v)
         : typeof v === 'number' && v === Infinity ? 'Infinity' : v);
     // The stamp covers everything but the timestamp (and a takeover's `over`),

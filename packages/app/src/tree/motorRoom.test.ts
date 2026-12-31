@@ -1579,6 +1579,36 @@ it('Dec26 S4a-1 checks a measured reducer against the loaded case at an assumed 
   expect(motorFitWarnings(t, [['mount', motor]]).some(w => w.key === 'MOTOR_TOO_LONG')).toBe(true);
 });
 
+describe('D30 S6-1 a tube of the mount\'s own size ahead of a snug mount', () => {
+  // LOC MMT-1.14: 28.956 mm bore. A 29.0 mm case fits it by the 1 mm rule.
+  const tube = (id: string, bore: number, length: number, method: string, extra: Partial<ComponentNode> = {}): ComponentNode => ({
+    type: 'innertube', id, length, outerRadius: bore / 2 + 0.0008, thickness: 0.0008, position: { method, offset: 0 }, ...extra } as ComponentNode);
+  const rocket = (mountBoreM: number, aheadBoreM: number): RocketTree => ({ components: [{ type: 'stage', children: [{ type: 'bodytube',
+    id: 'body', length: 0.3, outerRadius: 0.05, thickness: 0.002, children: [
+      tube('ahead', aheadBoreM, 0.09, 'top'), tube('mount', mountBoreM, 0.2, 'bottom', { motorMount: true })] }] }] });
+  const tooLong = (t: RocketTree, id = 'mount') => {
+    const motor = balanceMotor();
+    Object.assign(motor.spec, { diameter: 0.029, length: 0.24 });
+    return motorFitWarnings(t, [[id, motor]]).some(w => w.key === 'MOTOR_TOO_LONG');
+  };
+  it('gives the loaded motor the room that Estimate gives', () => {
+    const t = rocket(0.028956, 0.028956);
+    expect(estimateMotorRoom(t, 'mount')?.lengthM).toBeCloseTo(0.3, 9);
+    expect(measureMotorRoom(t, 'mount', 0.029)?.lengthM).toBeCloseTo(0.3, 9);
+    expect(tooLong(t)).toBe(false);
+  });
+  it('still stops at a tube that is really narrower', () => {
+    const t = rocket(0.028956, 0.024);
+    expect(measureMotorRoom(t, 'mount', 0.029)?.lengthM).toBeCloseTo(0.21, 9);
+    expect(tooLong(t)).toBe(true);
+  });
+  it.each([[false, 0.21], [true, 0.3]])('at a mount with a guessed bore, a tube ahead with boreAssumed %s gives %s m', (boreAssumed, room) => {
+    const t: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', id: 'mount', motorMount: true, boreAssumed: true,
+      length: 0.3, outerRadius: 0.0155, thickness: 0.0011, children: [tube('ahead', 0.0288, 0.09, 'top', { boreAssumed })] }] }] };
+    expect(measureMotorRoom(t, 'mount', 0.029)?.lengthM).toBeCloseTo(room, 9);
+  });
+});
+
 describe('round 2 motor room', () => {
   const mount: ComponentNode = { type: 'innertube', id: 'mt', motorMount: true, length: 0.2,
     outerRadius: 0.016, thickness: 0.0013, position: { method: 'bottom', offset: 0 } };

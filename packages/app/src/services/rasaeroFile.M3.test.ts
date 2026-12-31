@@ -237,7 +237,8 @@ describe('M3 RASAero regressions', () => {
       expect(r.configs[i]!.stageMassNotes!.join('\n')).toMatch(/Booster.*unpowered.*drag and mass/);
       expect(r.configs[i]!.stageMassNotes!.join('\n')).toMatch(/copy of the design.*delete that stage/);
       expect(r.configNotes![r.configs[i]!.id]).toEqual(expect.arrayContaining([
-        ...r.configs[i]!.stageMassNotes!,
+        // The open says a missing weight in its own words ("review masses"), so that note waits for a switch (D30 F6-1).
+        ...r.configs[i]!.stageMassNotes!.filter((_, n) => r.configs[i]!.stageMassNoteKinds![n] !== 'I17.computed-stage'),
         expect.stringContaining(`Simulation ${i + 1} was opened`),
         expect.stringContaining('review masses before trusting the numbers'),
       ]));

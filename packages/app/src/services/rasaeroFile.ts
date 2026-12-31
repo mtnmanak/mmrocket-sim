@@ -1868,6 +1868,9 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
      *  the user has to know it is not a dry airframe mass. */
     const motorless: string[] = [];
     const noMotorNamed: number[] = [];
+    /** Stages the simulation gives no usable weight or CG for, and that no line of `skipped` names. */
+    const unstated: { stage: number; figures: string }[] = [];
+    const refused = new Set<string>();
     const catalogueStandIns = new Map<string, number>();
     let backedOut = false;
     /** The overridden stage mass the CG pass divides by; undefined = not overridden. */
@@ -1929,7 +1932,10 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
         const badWeightAbove = i === 0 || above > 0 ? undefined : invalidCell(weightAboveCell, above, lbTxt);
         const badStackWeight = badWeight ?? badWeightAbove;
         const hasWt = badStackWeight === undefined;
-        const refusal = (figures: string, why: string) => `${stageName(i)} keeps its computed ${figures}: ${why}`;
+        const refusal = (figures: string, why: string) => {
+          for (const figure of ['mass', 'CG']) if (figures.includes(figure)) refused.add(`${i} ${figure}`);
+          return `${stageName(i)} keeps its computed ${figures}: ${why}`;
+        };
         const statedWeight = `<${weightCell}>`;
         const statedCg = `<${cgCell}> of ${inTxt(cg[i])}`;
         const stackCg = `${statedCg} gives the CG of the whole stack down to this stage.`;
@@ -2120,6 +2126,13 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       }
     }
 
+    for (const i of [0, 1, 2]) {
+      if (!overrideSim || !stages[i] || (i > 0 && !boosterIncluded(overrideSim, i))) continue;
+      const missing = [...(overrideMassKg[i] === undefined && !refused.has(`${i} mass`) ? ['mass'] : []),
+        ...(overrideCgM[i] === undefined && !refused.has(`${i} CG`) ? ['CG'] : [])];
+      if (missing.length) unstated.push({ stage: i, figures: missing.join(' and ') });
+    }
+
     for (const stage of overrideStages) {
       const figures = includedMotorFigures(stage);
       if (figures) stage[STATED_STAGE_FIGURES] = { ...figures, mountId: aftTube(stage)?.id };
@@ -2134,7 +2147,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       }
       return [s.id!, snapshot];
     }));
-    return { values, massDetail, cgDetail, skipped, motorless, noMotorNamed, overrideMassKg, overrideCgM, backedOut, catalogueStandIns };
+    return { values, massDetail, cgDetail, skipped, motorless, noMotorNamed, unstated, overrideMassKg, overrideCgM, backedOut, catalogueStandIns };
   };
   // Keep each simulation's cautions beside its figures, so a later switch
   // cannot silently install a rejected weight (audit 2026-10-11, S1c-3).
@@ -2147,20 +2160,37 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       + 'an .eng, .rse or .txt file — the app first takes it back out of the stage mass and CG, or clears a figure '
       + 'it cannot correct, so it is never counted twice.'] : []),
   ];
-  const excludedStageNotes = new Set<string>();
-  const stageNoteCode = (text: string) => excludedStageNotes.has(text) ? 'I12.booster-excluded' : 'I17.override-not-applied';
+  const stageNoteCodes = new Map<string, string>();
+  const stageNoteCode = (text: string) => stageNoteCodes.get(text) ?? 'I17.override-not-applied';
+  const quotedStages = (list: readonly number[]) => new Intl.ListFormat('en')
+    .format(list.map(i => `“${noteField(nameOr(stages[i]!, `Stage ${i + 1}`))}”`));
+  const canIncludeMotor = 'can already include one. If it does, take that weight out of the stage mass when you load a motor there, or it counts twice.';
+  // The open says these two in its own words for the simulation it opens (configurationNotes), so only a switch shows them.
+  const SWITCH_ONLY = new Set(['I17.computed-stage', 'I17.can-include-motor']);
+  const switchNotes = ({ unstated, noMotorNamed }: Pick<ReturnType<typeof deriveOverrides>, 'unstated' | 'noMotorNamed'>, simNr: number) => [
+    ...(unstated.length ? [{ code: 'I17.computed-stage', text: `RASAero simulation ${simNr} states ${new Intl.ListFormat('en').format(unstated.map(({ stage, figures }) =>
+      `no usable ${figures.replace('mass', 'launch weight').replace(' and ', ' or ')} for ${quotedStages([stage])}`))}. `
+      + `The app computes what is missing with ${noticeQuantity('length', 0.002, units, { preserveSmall: false })} walls. `
+      + `${unstated.some(({ figures }) => figures.includes('mass')) ? 'That mass can be far too low. ' : ''}Check the mass and CG before you fly this configuration.` }] : []),
+    ...(noMotorNamed.length ? [{ code: 'I17.can-include-motor',
+      text: `RASAero simulation ${simNr} names no motor for ${quotedStages(noMotorNamed)}, so the stage weight it states ${canIncludeMotor}` }] : []),
+  ];
   const derived = new Map(configs.map(c => {
     const sim = sims[simNumbers.get(c.id)! - 1]!;
     const result = deriveOverrides(c, sim);
     c.stageMassOverrides = result.values;
     c.stageMassNotes = overrideNotes(result);
+    for (const { code, text: note } of switchNotes(result, simNumbers.get(c.id)!)) {
+      stageNoteCodes.set(note, code);
+      c.stageMassNotes.push(note);
+    }
     for (const [i, stage] of stages.entries()) {
       if (i === 0 || boosterIncluded(sim, i)) continue;
       if (stage.id) c.stageActiveness = { ...c.stageActiveness, [stage.id]: false };
       const note = `${noteField(nameOr(stage, `Stage ${i + 1}`))} is excluded in RASAero simulation ${simNumbers.get(c.id)!}. `
         + 'In the app it flies along unpowered, adding drag and mass, so the flight differs from RASAero. '
         + 'To match RASAero, save a separate copy of the design, then delete that stage in the Design tab of the copy. Deleting it in this design removes it from every flight configuration.';
-      excludedStageNotes.add(note);
+      stageNoteCodes.set(note, 'I12.booster-excluded');
       c.stageMassNotes.push(note);
     }
     c.stageMassNoteKinds = c.stageMassNotes.map(stageNoteCode);
@@ -2267,8 +2297,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
         + `uses this method when it can import the file; hand-edited numeric fields can prevent that): ${appliedParts.join('; ')}. Each replaces the computed mass or CG for that whole `
         + `stage — clear it under Overrides to go back to the ${noticeQuantity('length', 0.002, units)}-wall geometry.`
         // CDX1-NAMES-1: RASAero's launch weight is a loaded weight, and this app writes it so for a motor that RASAero does not list.
-        + (figures.noMotorNamed.length > 0 ? ` The file names no motor for ${new Intl.ListFormat('en').format(figures.noMotorNamed.map(i => `“${noteField(nameOr(stages[i]!, `Stage ${i + 1}`))}”`))}, `
-          + 'so this weight can already include one. If it does, take that weight out of the stage mass when you load a motor there, or it counts twice.' : ''));
+        + (figures.noMotorNamed.length > 0 ? ` The file names no motor for ${quotedStages(figures.noMotorNamed)}, so this weight ${canIncludeMotor}` : ''));
     }
     if (catalogueStandIns.size > 0) {
       const list = [...catalogueStandIns].map(([d, kg]) => `${noteField(d)} (${lbTxt(kg, true)})`).join(', ');
@@ -2277,7 +2306,9 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
         + 'own, which is what the flight carries; the two can differ by tens of grams on some motors. When '
         + 'that motor loads, the app backs it out again with its curve’s own weight.');
     }
-    for (const t of candidate?.stageMassNotes ?? overrideNotes(figures)) cautionNote(configNotes, stageNoteCode(t), t);
+    for (const t of candidate?.stageMassNotes ?? overrideNotes(figures)) {
+      if (!SWITCH_ONLY.has(stageNoteCode(t))) cautionNote(configNotes, stageNoteCode(t), t);
+    }
     const sources = nozzleSource.get(candidate?.id ?? 'design') ?? [];
     const nozzles = candidate?.nozzles ?? openingNozzles;
     const fromSim: string[] = [];
