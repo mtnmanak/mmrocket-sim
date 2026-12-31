@@ -40,6 +40,24 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.296",
+    "date": "2026-12-31",
+    "title": "Nozzle exits for 15 retired motors; a typed nozzle exit no longer gets lost on Save",
+    "summary": [
+      "15 retired motors from AeroTech, Cesaroni and RATT now have a nozzle exit diameter, from the certification sheets of Tripoli Motor Testing of 1999 and 2000, kept by Sue McMurray. If you leave the nozzle exit blank, flights with these motors change a little, mostly up. On two test rockets per motor the apogee rose by 0.1 to 1.6 %.",
+      "If a design held two versions of the same imported motor, saving it could drop a nozzle exit that you had typed from the other flight configurations. It now stays.",
+      "Saving as RockSim (.rkt) now tells you when the shoulder of a nose cone will come back with another wall. Its weight and the balance point can change."
+    ],
+    "items": [
+      "NOZZLE EXITS FOR 15 RETIRED MOTORS. AeroTech H45W, H55W, H70W, H125W, I65W, I132W, J145H (2 jets), J350W (the old one) and K485H (3 jets), Cesaroni I240, J300 and J360, and RATT I80, I90L and K240H. The exit and throat diameters come from the certification sheets of Tripoli Motor Testing of 1999 and 2000. Thanks to Sue McMurray, who kept these sheets. The note under the nozzle field names this source. The app marks the figures as lower confidence, because they do not come from the maker.",
+      "WHAT CHANGES IN A FLIGHT. A stage with one of these motors and a blank nozzle exit now gets the pressure thrust and the lower base drag while the motor burns, in every aerodynamics model except Classic Extended Barrowman. On two test rockets for each motor, a slim one and a sport-size one, the apogee rose by 0.1 to 1.6 %, most with the K240H and the K485H. A stage with several motors needs an exit for each motor that fires. To fly as before, enter 0 as the nozzle exit diameter. A value that you typed, or that a file states, stays as it is.",
+      "TWO OF THE SHEETS DIFFER FROM THE CATALOGUE. For the I65W the sheet lists 665.2 N·s, and thrustcurve.org has 630.5 N·s. For the H125W it is 321.8 and 299.4 N·s. The name and the size match, so the app uses the nozzle and says so in the note. The thrust curves are the same as before.",
+      "A TYPED NOZZLE EXIT STAYS WITH EVERY CONFIGURATION. Flight configurations with the same motor share a nozzle exit that you type. If you had imported a changed file for one of your own motors, a design could hold both versions of it. Saving such a design set the nozzle exit of the other configurations to automatic, without a message. This also affected share links, flight-data bundles and the recovery file after a crash. The exit now stays. If you saved such a design with an earlier version, open it and check the nozzle exit of each configuration.",
+      "NOSE CONE SHOULDERS IN ROCKSIM FILES. A .rkt file has one wall thickness for the whole nose cone, and no end cap for the shoulder. In the app a shoulder without a wall thickness weighs nothing. Saved as .rkt and opened again, it has the wall of the nose cone, or it is solid if the nose cone is filled. For a cardboard shoulder 50 mm wide and 75 mm long that adds 15 g with a 2 mm wall, and 100 g if it is solid. The app now says so before you save, and names the part. Transitions already had such a note. It no longer appears for a shoulder with a diameter of 0. The .rkt file itself is the same as before.",
+      "KNOWN LIMIT, NOT FIXED YET. If the end of a transition takes its diameter from the neighboring tube (automatic), the app weighs the shoulder at that end as if it were no wider than 50 mm. With a wider tube the shoulder is too light. Type the diameter of that end to get the right weight."
+    ]
+  },
+  {
     "version": "0.295",
     "date": "2026-12-31",
     "title": "RASAero: applying a simulation without a weight now says so; two false cautions are gone",
