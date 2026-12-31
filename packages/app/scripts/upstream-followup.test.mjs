@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { aerotechDocumentLinks, rowsByPart, materialDensityIn, checkHead, checkThrustCurve, checkMotorCorrections, main, checkOpenMeteoTerms, DEFAULT_CHECKS } from '../../../scripts/check-upstream.mjs';
 import { parseOrc } from './fetch-component-presets.mjs';
+import { retired } from './motor-corrections.testSupport.mjs';
 
 // check-upstream sends thrustcurve.org requests through the paced client, one
 // per 5 s. These tests stub globalThis.fetch and judge what the script does
@@ -15,6 +16,7 @@ vi.mock('./thrustcurve-client.mjs', async (importOriginal) => ({
 
 const noPublishedCatalogue = async () => { throw new Error('offline catalogue fixture'); };
 const offlineSection4 = () => checkThrustCurve(undefined, noPublishedCatalogue);
+const motorCorrections = [retired('F52C')];
 beforeEach(() => vi.stubGlobal('fetch', () => { throw new Error('unexpected network request'); }));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -61,7 +63,7 @@ it.each(['page', 'catalogue population'])('stops thrustcurve.org checks, and onl
   const fetcher = vi.fn(async () => ({ ok: false, status: 403 }));
   vi.stubGlobal('fetch', fetcher);
   try {
-    const check = source === 'page' ? () => checkMotorCorrections() : offlineSection4;
+    const check = source === 'page' ? () => checkMotorCorrections(undefined, motorCorrections) : offlineSection4;
     expect(await main([check, later, unrelated], () => {})).toBe(2);
     expect(later).not.toHaveBeenCalled();
     expect(unrelated).toHaveBeenCalledOnce();
@@ -122,7 +124,7 @@ it.each(['BodyTube', 'Material'])('refuses unclosed ORC %s records in one forwar
 it.each([null, {}, { results: null }, { results: [null] }])('reports changed motor search shape without claiming corrections were withdrawn: %j', async body => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-  expect(await main([() => checkMotorCorrections(async () => body)], () => {})).toBe(2);
+  expect(await main([() => checkMotorCorrections(async () => body, motorCorrections)], () => {})).toBe(2);
   expect(error.mock.calls.flat().join('\n')).toMatch(/search.*shape/i);
   expect(log.mock.calls.flat().join('\n')).not.toMatch(/withdrawn|retire or re-key/i);
 });

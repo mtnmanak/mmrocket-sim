@@ -1,6 +1,6 @@
 /**
- * Two corrections as motor-corrections.mjs held them until 30 December 2026, when thrustcurve.org fixed both rows. The
- * rules of the table are tested on them, so that retiring an entry never leaves a rule without a real example.
+ * Corrections retired from motor-corrections.mjs after thrustcurve.org fixed the rows on 30 and 31 December 2026.
+ * The rules of the table are tested on these fixtures even when there are no active corrections.
  */
 export const RETIRED_CORRECTIONS = [
   {
@@ -72,6 +72,44 @@ export const RETIRED_CORRECTIONS = [
         says: 'FIBERGLASS CASE, THIN (2.125" O.D. X 14.104"); 54MM PHENOLIC LINER, 1.982" O.D. X 12.832" LONG; PROP '
           + 'GRAIN (1.87" O.D. X 12.362" CAP TUBE) 8223AL',
         read: '2026-10-01',
+      },
+    ],
+  },
+  {
+    motorId: '5f5e57811e865c0004c955d8',
+    manufacturer: 'AeroTech',
+    designation: 'F52C',
+    fields: { maxThrustN: { bad: 74.57, good: 64.33 } },
+    restores: 'On 30 December 2026 thrustcurve.org entered 74.57 N because we had asked for it, from an undated draft of the '
+      + 'letter. This puts back what it listed before. Retire the entry when thrustcurve.org has done the same.',
+    why: 'Tripoli\'s final certification letter, dated September 14, 2020, gives 64.33 N. Every thrust figure in the draft '
+      + 'is 1.159 times the final one. The flown samples are unchanged.',
+    sources: [
+      {
+        by: 'Tripoli Motor Testing Division, certification letter F52C, dated September 14, 2020, signed Alan C. Whitmore',
+        url: 'https://www.thrustcurve.org/motors/cert/6b22bb214a5c9f5ec110b810/F52C_cert_letter.pdf',
+        says: 'Total Impulse 66.20 N.s; Max Impulse 64.33 N; Average Impulse 52.65 N',
+        states: { maxThrustN: '64.33' },
+        read: '2026-12-30',
+      },
+    ],
+  },
+  {
+    motorId: '5f5e58171e865c0004c955f8',
+    manufacturer: 'AeroTech',
+    designation: 'H13ST',
+    fields: { maxThrustN: { bad: 50.42, good: 43.51 } },
+    restores: 'On 30 December 2026 thrustcurve.org entered 50.42 N because we had asked for it, from an undated draft of the '
+      + 'letter. This puts back what it listed before. Retire the entry when thrustcurve.org has done the same.',
+    why: 'Tripoli\'s final certification letter, dated September 14, 2020, gives 43.51 N. Every thrust figure in the draft '
+      + 'is 1.159 times the final one. The flown samples are unchanged.',
+    sources: [
+      {
+        by: 'Tripoli Motor Testing Division, certification letter H13ST, dated September 14, 2020, signed Alan C. Whitmore',
+        url: 'https://www.thrustcurve.org/motors/cert/6b22bb224a5c9f5ec110b816/H13ST_cert_letter.pdf',
+        says: 'Total Impulse 211.19 N.s; Max Impulse 43.51 N; Average Impulse 13.89 N',
+        states: { maxThrustN: '43.51' },
+        read: '2026-12-30',
       },
     ],
   },

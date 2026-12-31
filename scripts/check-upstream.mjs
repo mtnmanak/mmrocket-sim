@@ -603,10 +603,10 @@ export function motorCorrectionVerdicts(c, live) {
  * Each field is watched independently, including partial upstream fixes.
  * `getJson` is the network, injectable for the test.
  */
-export async function checkMotorCorrections(getJson = json) {
+export async function checkMotorCorrections(getJson = json, corrections = MOTOR_CORRECTIONS) {
   say('');
   say('4b. thrustcurve.org rows this app corrects (packages/app/scripts/motor-corrections.mjs)');
-  for (const c of MOTOR_CORRECTIONS) {
+  for (const c of corrections) {
     const qs = new URLSearchParams({ manufacturer: c.manufacturer, designation: c.designation, availability: 'all' });
     const body = await getJson(`${TC_API}/search.json?${qs}`);
     if (!body || !Array.isArray(body.results) || !body.results.every(m => m && typeof m === 'object'

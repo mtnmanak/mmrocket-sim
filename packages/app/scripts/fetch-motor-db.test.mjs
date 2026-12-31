@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CAP, FIELDS, FULL_FIELDS, cli, catalogueDocument, catalogueIdHash, fetchCatalogue, main } from './fetch-motor-db.mjs';
-import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
+import { retired } from './motor-corrections.testSupport.mjs';
 import { contentHash } from './catalogue-publish.mjs';
 import { isHighPower } from '../src/services/motorDb.ts';
 
@@ -61,12 +61,11 @@ function fakeApi({ motors = catalogue(), manufacturers = ['Small', 'Big'], class
 const quiet = () => {};
 
 /**
- * Every row motor-corrections.mjs corrects, as thrustcurve.org serves it (each
- * known-bad figure), under the synthetic small maker. A refresh refuses a
- * catalogue that no longer holds one of them, so a catalogue main() is to write
- * must carry them, as the real one does.
+ * Fixture corrections with the known-bad figures, under the synthetic small
+ * maker. A refresh using these entries expects both motors to be present.
  */
-const correctedRows = () => MOTOR_CORRECTIONS.map((c) => ({
+const corrections = [retired('J234-BG'), retired('K62N')];
+const correctedRows = () => corrections.map((c) => ({
   ...required, motorId: c.motorId, manufacturerAbbrev: 'Small', designation: c.designation, impulseClass: 'J', avgThrustN: 180,
   ...Object.fromEntries(Object.entries(c.fields).map(([field, { bad }]) => [field, bad])),
 }));
@@ -202,9 +201,9 @@ describe('main', () => {
       }));
       const without = fakeApi({ motors }), withFull = fakeApi({ motors });
       const outPath = join(dir, 'motors.json'), fullOutPath = join(dir, 'nested', 'full.json');
-      expect(await main({ outPath, fetchImpl: without.fetchImpl, log: quiet })).toBe(0);
+      expect(await main({ outPath, fetchImpl: without.fetchImpl, log: quiet, corrections })).toBe(0);
       const baseline = readFileSync(outPath, 'utf8');
-      expect(await main({ outPath, fullOutPath, fetchImpl: withFull.fetchImpl, log: quiet })).toBe(0);
+      expect(await main({ outPath, fullOutPath, fetchImpl: withFull.fetchImpl, log: quiet, corrections })).toBe(0);
       expect(readFileSync(outPath, 'utf8')).toBe(baseline);
       const full = JSON.parse(readFileSync(fullOutPath, 'utf8'));
       const app = JSON.parse(baseline);
@@ -221,7 +220,7 @@ describe('main', () => {
       expect(full.motors.every((m) => Object.entries(extras).every(([k, v]) => m[k] === v))).toBe(true);
       expect(full.motors.map((m) => Object.fromEntries(FIELDS.filter((f) => f in m).map((f) => [f, m[f]]))))
         .toEqual(app.motors);
-      for (const correction of MOTOR_CORRECTIONS) {
+      for (const correction of corrections) {
         for (const doc of [full, app]) {
           const row = doc.motors.find((m) => m.motorId === correction.motorId);
           for (const [field, { good }] of Object.entries(correction.fields)) expect(row[field]).toBe(good);
@@ -230,7 +229,7 @@ describe('main', () => {
       expect(withFull.calls.map((c) => c.url)).toEqual(without.calls.map((c) => c.url));
       // Check both the projection and the refresh metadata shared with the curve fetch.
       const expectedRows = motors.map((m) => {
-        const correction = MOTOR_CORRECTIONS.find((c) => c.motorId === m.motorId);
+        const correction = corrections.find((c) => c.motorId === m.motorId);
         const corrected = { ...m, ...Object.fromEntries(Object.entries(correction?.fields ?? {}).map(([f, c]) => [f, c.good])) };
         return Object.fromEntries(FIELDS.map((f) => [f, corrected[f]]));
       }).sort((a, b) => String(a.manufacturerAbbrev).localeCompare(String(b.manufacturerAbbrev), 'en')
@@ -250,13 +249,14 @@ describe('main', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const motors = [...catalogue(), ...correctedRows()];
-      delete motors[0].burnTimeS;
-      motors[0].designation += '\u202e';
+      const corrected = motors.find((m) => m.motorId === corrections[0].motorId);
+      delete corrected.burnTimeS;
+      corrected.designation += '\u202e';
       const outPath = join(dir, 'app.json'), fullOutPath = join(dir, 'full.json');
       writeFileSync(outPath, 'old app');
       writeFileSync(fullOutPath, 'old full');
-      expect(await main({ outPath, fullOutPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet })).toBe(1);
-      expect(error).toHaveBeenCalledWith(expect.stringMatching(/Small F00\[U\+202E\].*burnTimeS/));
+      expect(await main({ outPath, fullOutPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet, corrections })).toBe(1);
+      expect(error).toHaveBeenCalledWith(expect.stringMatching(/Small J234-BG\[U\+202E\].*burnTimeS/));
       expect(readFileSync(outPath, 'utf8')).toBe('old app');
       expect(readFileSync(fullOutPath, 'utf8')).toBe('old full');
     } finally {
@@ -272,7 +272,7 @@ describe('main', () => {
       mkdirSync(fullOutPath);
       writeFileSync(outPath, 'old app');
       const motors = [...catalogue(), ...correctedRows()];
-      await expect(main({ outPath, fullOutPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet })).rejects.toThrow();
+      await expect(main({ outPath, fullOutPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet, corrections })).rejects.toThrow();
       expect(readFileSync(outPath, 'utf8')).toBe('old app');
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -284,7 +284,7 @@ describe('main', () => {
     try {
       for (const motors of [catalogue(), [...catalogue(), ...correctedRows().map((m) => ({ ...m, length: -123 }))]]) {
         const outPath = join(dir, 'app.json'), fullOutPath = join(dir, 'full.json');
-        expect(await main({ outPath, fullOutPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet })).toBe(1);
+        expect(await main({ outPath, fullOutPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet, corrections })).toBe(1);
         expect(existsSync(outPath)).toBe(false);
         expect(existsSync(fullOutPath)).toBe(false);
       }
@@ -299,14 +299,14 @@ describe('main', () => {
     }
   });
 
-  it('writes motors.json only when the catalogue is complete', async () => {
+  it('writes a complete catalogue with an empty corrections table', async () => {
     const dir = tmp();
     try {
       const outPath = join(dir, 'motors.json');
-      const motors = [...catalogue(), ...correctedRows()];
-      expect(await main({ outPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet })).toBe(0);
+      const motors = catalogue();
+      expect(await main({ outPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet, corrections: [] })).toBe(0);
       const doc = JSON.parse(readFileSync(outPath, 'utf8'));
-      expect(doc.count).toBe(3 + CAP + 20 + MOTOR_CORRECTIONS.length);
+      expect(doc.count).toBe(3 + CAP + 20);
       expect(doc.motors).toHaveLength(doc.count);
       expect(doc.generated).toMatch(/^\d{4}-\d\d-\d\d$/);
     } finally {
@@ -337,7 +337,7 @@ describe('main', () => {
  */
 describe('main, with the rows motor-corrections.mjs corrects', () => {
   const tmp = () => mkdtempSync(join(tmpdir(), 'motor-db-'));
-  const [FIRST] = MOTOR_CORRECTIONS;
+  const [FIRST] = corrections;
   const [FIELD, { bad: BAD, good: GOOD }] = Object.entries(FIRST.fields)[0];
   /** The synthetic catalogue plus the corrected rows, as thrustcurve.org serves them but for the first one's figure. */
   const withFigure = (figure) => [...catalogue(), ...correctedRows().map((r) => (r.motorId === FIRST.motorId ? { ...r, [FIELD]: figure } : r))];
@@ -347,7 +347,7 @@ describe('main, with the rows motor-corrections.mjs corrects', () => {
     const said = [];
     const error = vi.spyOn(console, 'error').mockImplementation((m) => { said.push(String(m)); });
     try {
-      const code = await main({ outPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet });
+      const code = await main({ outPath, fetchImpl: fakeApi({ motors }).fetchImpl, log: quiet, corrections });
       const doc = existsSync(outPath) ? JSON.parse(readFileSync(outPath, 'utf8')) : null;
       return { code, row: doc?.motors.find((m) => m.motorId === FIRST.motorId) ?? null, doc, said: said.join('\n') };
     } finally {
@@ -363,9 +363,10 @@ describe('main, with the rows motor-corrections.mjs corrects', () => {
   });
 
   it('refuses to write when the row holds a third figure, so neither ships unexamined', async () => {
-    const { code, doc } = await run(withFigure(BAD + 1));
+    const { code, doc, said } = await run(withFigure(GOOD + 1));
     expect(code).toBe(1);
     expect(doc).toBeNull();
+    expect(said).toContain(`expected the known-bad ${BAD} or the corrected ${GOOD}`);
   });
 
   it('writes a row thrustcurve.org has fixed as it is', async () => {
