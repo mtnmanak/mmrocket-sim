@@ -40,6 +40,27 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.295",
+    "date": "2026-12-31",
+    "title": "RASAero: a simulation without a weight now says so; two false cautions are gone",
+    "summary": [
+      "A RASAero file can hold several simulations, and some state no launch weight or center of gravity. When you apply such a flight configuration, the app now says which stage has no figure. Until now it calculated the missing figures with 2 mm walls and said nothing, and that mass can be far too low.",
+      "If you opened a .CDX1 file earlier and use one of its other flight configurations, check the mass and the center of gravity before you fly.",
+      "A motor that fits its mount tightly no longer gets a false \"too long\" caution when a piece of the same tube sits ahead of the mount.",
+      "The recovery file after a crash no longer says by mistake that an upper motor may light too early.",
+      "RATT K600TR-P: the app now says that no thrust curve is published. thrustcurve.org deleted the wrong file."
+    ],
+    "items": [
+      "RASAERO SIMULATIONS WITHOUT A WEIGHT. RASAero keeps a launch weight and a center of gravity for each simulation, and 0 means that none was entered. The app uses the stated figures for each flight configuration. For a configuration without them it calculates the mass from the shape with 2 mm walls, because the file holds no materials. It warned about that for the simulation it opened, but not when you applied another one. In one tester’s file a rocket of 416 to 1,273 g without the motor became 229 g that way. Applying such a configuration now shows a caution with the stage and the missing figure. The figures themselves are the same as before.",
+      "A WEIGHT THAT CAN INCLUDE A MOTOR. If a RASAero simulation names no motor for a stage, the stated weight can already include one, and loading a motor there would count it twice. The app said so for the simulation it opened. It now says so for every configuration that you apply.",
+      "KNOWN LIMITS OF THESE TWO NOTES. They belong to the design you opened from the .CDX1 file: a saved .ork or a share link keeps the figures but not the notes. The first note stops when you have entered both the mass and the center of gravity of the stage. The second one stays, also after you have corrected the weight.",
+      "FALSE \"TOO LONG\" CAUTION. Many 29 mm motor tubes have a bore of 28.96 mm, and the app accepts a 29.0 mm motor in them. With a second piece of the same tube ahead of the mount, the app took that piece for an obstacle and said that the motor was too long. This came with v0.290. The flight was not affected. A tube ahead that is narrower than the mount still stops a motor that does not fit through it.",
+      "RECOVERY FILE AFTER A CRASH. If another tab held the autosave, or the browser’s storage was full, the recovery file of a two-stage design from RASAero could say that an earlier version of the app had read the ignition delay wrongly. The delay in the file was right. In the same situation, a design’s only flight configuration was left out of the file when it had no name and no motors.",
+      "RATT K600TR-P. The only thrust curve published for this motor held the data of another motor, so the app did not use it. thrustcurve.org deleted that file on 30 December. The app now says that no curve is published. It still refuses old copies of the wrong curve, in your browser and in design files. To fly the motor, import a correct motor file.",
+      "AEROTECH F52C AND H13ST. thrustcurve.org lists the right maximum thrusts again, 64.33 N and 43.51 N, so the app no longer has to replace them. Nothing changes in the app."
+    ]
+  },
+  {
     "version": "0.294",
     "date": "2026-12-30",
     "title": "A shared flight-data bundle no longer gives the launch latitude away",
