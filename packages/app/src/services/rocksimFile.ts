@@ -4430,7 +4430,7 @@ function rktShoulderRebuilt(node: ComponentNode, key: string, bodyWall: number, 
   const reopened = Math.min(rktShoulderWall(node['filled'] === true, bodyWall, radius), radius);
   // A cap without a wall has no thickness, and a solid shoulder has no bore to close.
   const capped = node[`${key}Capped`] === true && wall > 0 && wall < radius;
-  return capped || (nnum(node, `${key}Length`, 0) > 0 && Math.abs(wall - reopened) > 1e-9);
+  return capped || (nnum(node, `${key}Length`, 0) > SHOULDER_MIN_FEATURE_M && Math.abs(wall - reopened) > 1e-9);
 }
 
 /**

@@ -309,6 +309,15 @@ describe('E4-1 RockSim nose shoulder notes', () => {
     } else expect(warnings).toEqual([]);
   });
 
+  it('does not warn for the wall of a shoulder too short to weigh anything', () => {
+    const node: ComponentNode = { ...nose, type: 'transition', foreRadius: 0.025, foreShoulderRadius: 0.024, foreShoulderLength: 0.0005,
+      foreShoulderThickness: 0.001, aftShoulderRadius: 0.024, aftShoulderLength: 0.03, aftShoulderThickness: 0.002 };
+    const notes: string[] = [];
+    const reopened = part(importRkt(exportRkt({ name: 'E4-1', tree: treeOf(node), notes })).tree);
+    expect(componentInfo(reopened).mass).toBeCloseTo(componentInfo(node).mass, 8);
+    expect(shoulderNotes(notes)).toEqual([]);
+  });
+
   it('warns when a cap and a thicker wall trade the same mass and only the balance point moves', () => {
     const node = { ...nose, aftRadius: 0.044, thickness: 0.023, shoulderRadius: 0.043, shoulderLength: 0.05,
       shoulderThickness: 0.018, shoulderCapped: true };
