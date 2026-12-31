@@ -8,8 +8,7 @@ import {
 import {
   auditFix, checkAdvisories, npmAdvisories, runtimeNodes, wranglerAdvisories, wranglerPins,
 } from '../../../scripts/upstream-advisories.mjs';
-import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
-import { retired } from './motor-corrections.testSupport.mjs';
+import { RETIRED_CORRECTIONS, retired } from './motor-corrections.testSupport.mjs';
 import { CORRECTIONS, MATERIAL_CORRECTIONS, UPSTREAM_WATCH } from './apply-preset-corrections.mjs';
 import { createThrustcurveFetch, ThrustcurveChallengeError, ThrustcurveUnavailableError } from './thrustcurve-client.mjs';
 import * as thrustcurveClient from './thrustcurve-client.mjs';
@@ -33,7 +32,7 @@ vi.mock('node:module', async original => {
 const noPublishedCatalogue = async () => { throw new Error('offline catalogue fixture'); };
 
 it('S5b-b3 refuses a truncated motor correction search', async () => {
-  await expect(checkMotorCorrections(async () => ({ matches: 2, results: [] })))
+  await expect(checkMotorCorrections(async () => ({ matches: 2, results: [] }), [retired('F52C')]))
     .rejects.toThrow(/motor search: .* returned 0 of 2 matches/);
 });
 
@@ -123,6 +122,7 @@ it('Dec21:S5b-b12 keeps the trailing slash of an unquoted href', () => {
     .toEqual(['https://example.com/two.pdf']);
 });
 const offlineSection4 = () => Object.assign(() => checkThrustCurve(undefined, noPublishedCatalogue), checkThrustCurve);
+const fixtureSection4b = Object.assign(() => checkMotorCorrections(undefined, RETIRED_CORRECTIONS), checkMotorCorrections);
 
 const { unexpectedFetch } = vi.hoisted(() => {
   const unexpectedFetch = vi.fn(() => { throw new Error('unexpected network request'); });
@@ -619,8 +619,8 @@ describe('report-only execution, without network', () => {
  * is shared by every check in a run, so nothing here makes it move.
  */
 describe('thrustcurve.org rows this app corrects', () => {
-  it('watches each active correction field independently', () => {
-    for (const c of MOTOR_CORRECTIONS) {
+  it('watches each fixture correction field independently', () => {
+    for (const c of RETIRED_CORRECTIONS) {
       const bad = Object.fromEntries(Object.entries(c.fields).map(([f, v]) => [f, v.bad]));
       expect(motorCorrectionVerdicts(c, bad).every((v) => !v.moved)).toBe(true);
       for (const [field, { good }] of Object.entries(c.fields)) {
@@ -683,21 +683,29 @@ describe('thrustcurve.org rows this app corrects', () => {
     const asked = [];
     const getJson = async (url) => {
       asked.push(url);
-      const c = MOTOR_CORRECTIONS.find((x) => x.designation === new URL(url).searchParams.get('designation'));
+      const c = RETIRED_CORRECTIONS.find((x) => x.designation === new URL(url).searchParams.get('designation'));
       const bad = Object.fromEntries(Object.entries(c.fields).map(([f, { bad }]) => [f, bad]));
-      return { matches: 2, results: [{ motorId: 'someone-else', ...bad }, { motorId: c.motorId, ...bad }] };
+      const good = Object.fromEntries(Object.entries(c.fields).map(([f, { good }]) => [f, good]));
+      return { matches: 2, results: [{ motorId: 'someone-else', ...good }, { motorId: c.motorId, ...bad }] };
     };
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await checkMotorCorrections(getJson);
+    await checkMotorCorrections(getJson, RETIRED_CORRECTIONS);
     const printed = log.mock.calls.flat().join('\n');
-    expect(asked).toHaveLength(MOTOR_CORRECTIONS.length);
-    for (const c of MOTOR_CORRECTIONS) {
+    expect(asked).toHaveLength(RETIRED_CORRECTIONS.length);
+    for (const c of RETIRED_CORRECTIONS) {
       const u = new URL(asked.find((a) => a.includes(encodeURIComponent(c.designation))));
       expect(u.pathname).toBe('/api/v1/search.json');
       expect(Object.fromEntries(u.searchParams)).toMatchObject({ manufacturer: c.manufacturer, designation: c.designation, availability: 'all' });
       expect(printed).toContain(`ok   ${c.manufacturer} ${c.designation}`);
     }
     expect(printed).not.toContain('**');
+  });
+
+  it('makes no network requests when there are no motor corrections to watch', async () => {
+    const getJson = vi.fn();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await checkMotorCorrections(getJson, []);
+    expect(getJson).not.toHaveBeenCalled();
   });
 });
 
@@ -859,7 +867,7 @@ describe('a stop on one service skips only the checks that need it', () => {
     // Run the default ordering, dependencies and real sections 4/4b; unrelated
     // services are stand-ins so this integration test stays entirely offline.
     const checks = DEFAULT_CHECKS.map(check => check === checkThrustCurve ? offlineSection4()
-      : check === checkMotorCorrections ? check : stand(check.section, check.needs));
+      : check === checkMotorCorrections ? fixtureSection4b : stand(check.section, check.needs));
     const execute = async failedPath => {
       const asked = [];
       const client = createThrustcurveFetch({ intervalMs: 0, fetchImpl: async url => {
@@ -870,7 +878,7 @@ describe('a stop on one service skips only the checks that need it', () => {
           if (phase === 'headers') throw cause;
           return { status: 200, ok: true, json: async () => { throw cause; } };
         }
-        const correction = MOTOR_CORRECTIONS.find(c => url.includes(encodeURIComponent(c.designation)));
+        const correction = RETIRED_CORRECTIONS.find(c => url.includes(encodeURIComponent(c.designation)));
         const body = path === 'metadata' ? { manufacturers: [{ abbrev: 'A', name: 'A' }] }
           : path === '4b' ? { matches: 1, results: [{ ...correction, ...Object.fromEntries(
             Object.entries(correction.fields).map(([key, value]) => [key, value.bad]),
@@ -887,7 +895,7 @@ describe('a stop on one service skips only the checks that need it', () => {
     expect(probe.out).toContain('partly run: catalogue population probe failed');
     expect(probe.out).toContain(`${phase} deadline exceeded`);
     expect(probe.out).toContain('metadata.json: 1 manufacturers live');
-    expect(probe.asked.length).toBe(2 + MOTOR_CORRECTIONS.length);
+    expect(probe.asked.length).toBe(2 + RETIRED_CORRECTIONS.length);
     expect(probe.out).not.toContain('Some checks could not run');
     for (const required of ['metadata', '4b']) {
       const result = await execute(required);
@@ -902,7 +910,7 @@ describe('a stop on one service skips only the checks that need it', () => {
 
   it.each([503, 429])('default sequence treats a probe-only HTTP %s as a note and runs metadata and 4b', async probeStatus => {
     const checks = DEFAULT_CHECKS.map(check => check === checkThrustCurve ? offlineSection4()
-      : check === checkMotorCorrections ? check : stand(check.section, check.needs));
+      : check === checkMotorCorrections ? fixtureSection4b : stand(check.section, check.needs));
     const execute = async (status, failMetadata = false) => {
       let clock = 0;
       const asked = [];
@@ -915,7 +923,7 @@ describe('a stop on one service skips only the checks that need it', () => {
           });
           if (url.includes('metadata.json')) return new Response(JSON.stringify({ manufacturers: [{ abbrev: 'A', name: 'A' }] }),
             { status: failMetadata ? 503 : 200 });
-          const correction = MOTOR_CORRECTIONS.find(c => url.includes(encodeURIComponent(c.designation)));
+          const correction = RETIRED_CORRECTIONS.find(c => url.includes(encodeURIComponent(c.designation)));
           return new Response(JSON.stringify({ matches: 1, results: [{ ...correction, ...Object.fromEntries(
             Object.entries(correction.fields).map(([key, value]) => [key, value.bad]),
           ) }] }));
@@ -933,7 +941,7 @@ describe('a stop on one service skips only the checks that need it', () => {
     expect(probe.out.slice(probe.out.indexOf('Coverage notes:'))).toContain('partly run: catalogue population probe failed');
     expect(probe.out.indexOf('Coverage notes:')).toBeGreaterThan(probe.out.indexOf('metadata.json: 1 manufacturers live'));
     expect(probe.out).toContain('metadata.json: 1 manufacturers live');
-    expect(probe.asked).toHaveLength(2 + MOTOR_CORRECTIONS.length);
+    expect(probe.asked).toHaveLength(2 + RETIRED_CORRECTIONS.length);
     expect(probe.asked[1].at - probe.asked[0].at).toBe(45_000);
     expect(probe.out).not.toContain('Some checks could not run');
     const requiredFailure = await execute(probeStatus, true);
@@ -947,7 +955,7 @@ describe('a stop on one service skips only the checks that need it', () => {
 
   it('default sequence stops on a plain probe HTTP 403 (audit S2-1): nothing more is asked and 4b is skipped', async () => {
     const checks = DEFAULT_CHECKS.map(check => check === checkThrustCurve ? offlineSection4()
-      : check === checkMotorCorrections ? check : stand(check.section, check.needs));
+      : check === checkMotorCorrections ? fixtureSection4b : stand(check.section, check.needs));
     let clock = 0;
     const asked = [];
     const client = createThrustcurveFetch({ intervalMs: 0, retries: 0,

@@ -13,7 +13,7 @@ import type { MotorSpec } from '@online-openrocket/engine';
 import type { SavedConfig } from '../model/design.js';
 import { statedWeightTextFor } from './unitText.js';
 import { DEFAULT_PREFS } from '../prefs/preferences.js';
-import { MOTOR_CORRECTIONS } from '../../scripts/motor-corrections.mjs';
+import * as motorCorrections from '../../scripts/motor-corrections.mjs';
 import { DEFAULT_MAX_JSON_BYTES } from './net.js';
 import { resetThrustcurveBackoffForTests, thrustcurveBackoffMessage } from './thrustcurveTraffic.js';
 import { CATALOGUE_BASE, CURATED_CHECK_SINCE } from './catalogueClient.js';
@@ -849,43 +849,45 @@ describe('checkForCatalogueUpdates — the button', () => {
     expect(loadStoredOverlay()?.added).toHaveLength(1);
   });
 
-  it('reads a live row still carrying a figure the shipped catalogue corrects as no change at all', async () => {
-    // Until 2026-10-01 the shipped catalogue itself carried two rows that fail
-    // screenEntry, exactly as thrustcurve.org lists them, and this test held a
-    // live pull returning them unchanged to refusing nothing. They are corrected
-    // now (scripts/motor-corrections.mjs), and while thrustcurve.org still serves
-    // a known-bad figure, a live pull returns that row DIFFERENT from the shipped
-    // one. Without the same corrections on the live side it would arrive as a
-    // change, putting the error back everywhere.
-    const live = MOTOR_DB.map((m) => {
-      const c = MOTOR_CORRECTIONS.find((x) => x.motorId === m.motorId);
-      if (!c) return m;
-      const asUpstream: Record<string, unknown> = { ...m };
-      for (const [f, { bad }] of Object.entries(c.fields)) asUpstream[f] = bad;
-      return asUpstream as unknown as MotorDbEntry;
+  describe('with active correction fixtures', () => {
+    let corrections: readonly motorCorrections.MotorCorrection[];
+    beforeEach(async () => {
+      const { RETIRED_CORRECTIONS } = await vi.importActual<{
+        RETIRED_CORRECTIONS: readonly motorCorrections.MotorCorrection[];
+      }>('../../scripts/motor-corrections.testSupport.mjs');
+      corrections = RETIRED_CORRECTIONS.filter((c) => c.restores);
+      const correct = motorCorrections.correctMotorRow;
+      vi.spyOn(motorCorrections, 'correctMotorRow').mockImplementation((row) => correct(row, corrections));
     });
-    // Not vacuous: compared raw, every one of those live rows is a change.
-    expect(diffCatalogue(MOTOR_DB, live).changed.map((c) => c.motorId).sort())
-      .toEqual(MOTOR_CORRECTIONS.map((c) => c.motorId).sort());
-    const spy = stubCatalogue(live);
-    const { overlay } = await checkForCatalogueUpdates({ fetchImpl: spy as unknown as typeof fetch, force: true });
-    expect(overlay.rejected).toEqual([]);
-    expect(overlay.removed).toEqual([]);
-    expect(overlay.added).toEqual([]);
-    expect(overlay.changed).toEqual([]);
-    expect(getCatalogue()).toBe(MOTOR_DB);
-  });
+    afterEach(() => vi.restoreAllMocks());
 
-  it('still reports a corrected row that the catalogue moves to a third figure, as any change', async () => {
-    // The corrections hide only their own known-bad figure, never a real move.
-    const [{ motorId: id, fields }] = MOTOR_CORRECTIONS as unknown as [{ motorId: string; fields: Record<string, { bad: number }> }];
-    const [[field, { bad }]] = Object.entries(fields) as [[string, { bad: number }]];
-    const third = bad + 1;
-    const live = MOTOR_DB.map((m) => (m.motorId === id ? { ...m, [field]: third } : m));
-    const spy = stubCatalogue(live);
-    const { overlay } = await checkForCatalogueUpdates({ fetchImpl: spy as unknown as typeof fetch, force: true });
-    expect(overlay.changed.map((c) => [c.motorId, c.fields])).toEqual([[id, [field]]]);
-    expect(getCatalogue().find((m) => m.motorId === id)).toMatchObject({ [field]: third });
+    it('reads a live row still carrying a figure the shipped catalogue corrects as no change at all', async () => {
+      const live = MOTOR_DB.map((m) => {
+        const c = corrections.find((x) => x.motorId === m.motorId);
+        return c ? { ...m, maxThrustN: c.fields.maxThrustN!.bad } : m;
+      });
+      // Before correction, each fixture produces a real diff against the shipped catalogue.
+      expect(corrections).toHaveLength(2);
+      expect(diffCatalogue(MOTOR_DB, live).changed.map((c) => c.motorId).sort())
+        .toEqual(corrections.map((c) => c.motorId).sort());
+      const fetchImpl = stubCatalogue(live);
+      const { overlay } = await checkForCatalogueUpdates({ fetchImpl: fetchImpl as unknown as typeof fetch, force: true });
+      expect(overlay.rejected).toEqual([]);
+      expect(overlay.removed).toEqual([]);
+      expect(overlay.added).toEqual([]);
+      expect(overlay.changed).toEqual([]);
+      expect(getCatalogue()).toBe(MOTOR_DB);
+    });
+
+    it('still reports a corrected row that the catalogue moves to a third figure, as any change', async () => {
+      const { motorId, fields } = corrections[0]!;
+      const third = fields.maxThrustN!.bad + 1;
+      const live = MOTOR_DB.map((m) => (m.motorId === motorId ? { ...m, maxThrustN: third } : m));
+      const fetchImpl = stubCatalogue(live);
+      const { overlay } = await checkForCatalogueUpdates({ fetchImpl: fetchImpl as unknown as typeof fetch, force: true });
+      expect(overlay.changed.map((c) => [c.motorId, c.fields])).toEqual([[motorId, ['maxThrustN']]]);
+      expect(getCatalogue().find((m) => m.motorId === motorId)).toMatchObject({ maxThrustN: third });
+    });
   });
 
   it('refuses a CHANGE that makes a motor implausible, and keeps the shipped row', async () => {

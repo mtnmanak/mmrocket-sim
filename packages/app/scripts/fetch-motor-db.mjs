@@ -42,7 +42,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { applyMotorCorrections } from './motor-corrections.mjs';
+import { MOTOR_CORRECTIONS, applyMotorCorrections } from './motor-corrections.mjs';
 import { manufacturerAbbreviations } from './thrustcurve-api-shapes.mjs';
 import { thrustcurveFetch } from './thrustcurve-client.mjs';
 import { noteField } from '../src/services/noteField.ts';
@@ -213,7 +213,7 @@ const outputKey = (path) => {
 };
 
 /** Fetch, check, and only then write. Resolves to the process exit code. */
-export async function main({ outPath = OUT, fullOutPath, fetchImpl = thrustcurveFetch, log } = {}) {
+export async function main({ outPath = OUT, fullOutPath, fetchImpl = thrustcurveFetch, log, corrections = MOTOR_CORRECTIONS } = {}) {
   if (fullOutPath !== undefined && !fullOutPath.trim()) throw new Error('--full-out requires a nonempty path');
   if (fullOutPath && outputKey(fullOutPath) === outputKey(outPath)) {
     throw new Error('--full-out must differ from the bundled output path');
@@ -225,7 +225,7 @@ export async function main({ outPath = OUT, fullOutPath, fetchImpl = thrustcurve
     console.error(`${err.message}\nNothing was written; ${outPath} is as it was.`);
     return 1;
   }
-  const corrected = applyMotorCorrections(motors);
+  const corrected = applyMotorCorrections(motors, corrections);
   if (corrected.unexpected.length) {
     console.error('A row motor-corrections.mjs corrects came back holding neither its known-bad figure nor the '
       + `corrected one:\n  ${corrected.unexpected.join('\n  ')}\nRe-read the entry's sources and update or retire `

@@ -29,7 +29,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   DATA, GuideError, OUT, SRC, compileGuide, motorCorrectionsSentence,
 } from '../../../scripts/build-user-guide.mjs';
-import { MOTOR_CORRECTIONS } from './motor-corrections.mjs';
+import { RETIRED_CORRECTIONS } from './motor-corrections.testSupport.mjs';
 
 const committed = () => readFileSync(OUT, 'utf8').replace(/\r\n/g, '\n');
 
@@ -786,23 +786,21 @@ describe('a nozzle-database rebuild the guide has not caught up with', () => {
 
 /**
  * THE CATALOGUE ROWS THE APP CORRECTS (board Tier 1 rows 6 and 37). The guide
- * says the app bundles thrustcurve.org's motors "as pulled", and since 2026-10-01
- * a few rows are not: motor-corrections.mjs replaces figures its sources show
- * the motor cannot have. The sentence
- * that says so is phrased FROM that table, so retiring an entry there retires
- * its words here, and a correction to a field the guide has no wording for stops
- * the build rather than going unmentioned.
+ * describes corrections whenever the table holds entries. A retired correction
+ * leaves the guide as well, and a correction to an unfamiliar field stops the build.
  */
 describe('the motor-catalogue corrections the guide states', () => {
   const motors = JSON.parse(readFileSync(join(DATA, 'motors.json'), 'utf8')).motors;
   const n = (v) => v.toLocaleString('en-US');
 
-  it('names every corrected figure, and the figure thrustcurve.org gives, in the shipped guide', () => {
+  it('names every corrected figure and its upstream value when compiling the guide with corrections', () => {
     expect(readFileSync(SRC, 'utf8')).toContain('{{MOTOR_CORRECTIONS}}');
-    const html = allHtml(compileGuide().ts);
-    const correctionSentence = `In the corrected catalogue, ${motorCorrectionsSentence(MOTOR_CORRECTIONS, motors)}.`;
+    const html = allHtml(compileGuide({ corrections: RETIRED_CORRECTIONS }).ts);
+    const correctionSentence = `In the corrected catalogue, ${motorCorrectionsSentence(RETIRED_CORRECTIONS, motors)}.`;
     expect(html.includes(correctionSentence), 'the generated clauses complete the guide sentence').toBe(true);
-    for (const c of MOTOR_CORRECTIONS) {
+    expect(html).toContain('fly it. The app applies corrections');
+    expect(html).toContain('The catalogue check keeps those corrections. When a motor');
+    for (const c of RETIRED_CORRECTIONS) {
       for (const { bad, good } of Object.values(c.fields)) {
         expect(html).toMatch(new RegExp(`${c.manufacturer} ${c.designation}[^;.]*\\b${n(good).replace('.', '\\.')} [^;]*thrustcurve\\.org lists ${n(bad)}\\b`));
       }
@@ -810,7 +808,7 @@ describe('the motor-catalogue corrections the guide states', () => {
   });
 
   it('is phrased from the table, field by field, and refuses a field it has no words for', () => {
-    const [c] = MOTOR_CORRECTIONS;
+    const [c] = RETIRED_CORRECTIONS;
     expect(motorCorrectionsSentence([c], motors)).toMatch(new RegExp(`^the ${c.manufacturer} ${c.designation} `));
     const unworded = { ...c, fields: { avgThrustN: { bad: 1, good: 2 } } };
     expect(() => motorCorrectionsSentence([unworded], motors)).toThrow(/no wording for .*avgThrustN/);
@@ -818,18 +816,18 @@ describe('the motor-catalogue corrections the guide states', () => {
   });
 
   it('joins several corrections with semicolons, since each carries its own comma', () => {
-    const first = motorCorrectionsSentence(MOTOR_CORRECTIONS.slice(0, 1), motors);
-    const last = motorCorrectionsSentence(MOTOR_CORRECTIONS.slice(-1), motors);
-    const all = motorCorrectionsSentence(MOTOR_CORRECTIONS, motors);
-    expect(MOTOR_CORRECTIONS.length).toBeGreaterThan(1);
+    const first = motorCorrectionsSentence(RETIRED_CORRECTIONS.slice(0, 1), motors);
+    const last = motorCorrectionsSentence(RETIRED_CORRECTIONS.slice(-1), motors);
+    const all = motorCorrectionsSentence(RETIRED_CORRECTIONS, motors);
     expect(all.startsWith(`${first}; `)).toBe(true);
     expect(all.endsWith(`; and ${last}`)).toBe(true);
   });
 
-  it('refuses to print the sentence once the table has nothing in it', () => {
-    const doc = '<a id="s"></a>\n## S\n\nCorrected: {{MOTOR_CORRECTIONS}}.';
-    expect(() => compileGuide({ markdown: doc })).not.toThrow();
-    expect(() => compileGuide({ markdown: doc, corrections: [] })).toThrow(/\{\{MOTOR_CORRECTIONS\}\} renders nothing/);
+  it('omits the whole correction passage when the table is empty', () => {
+    const html = allHtml(compileGuide({ corrections: [] }).ts);
+    expect(html.includes('fly it. When a motor'), 'the surrounding sentences should read together').toBe(true);
+    expect(/The app applies corrections to the thrustcurve\.org catalogue|In the corrected catalogue|The catalogue check keeps those corrections/.test(html),
+      'the correction passage should be absent').toBe(false);
   });
 });
 it('Dec21:S1b-6 documents the exact RockSim every-delay sentinel in both places', () => {

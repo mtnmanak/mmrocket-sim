@@ -34,9 +34,9 @@ export interface MotorCorrection {
 
 export const MOTOR_CORRECTIONS: readonly MotorCorrection[];
 
-export function correctMotorRow<T extends { motorId?: unknown }>(row: T): T;
+export function correctMotorRow<T extends { motorId?: unknown }>(row: T, corrections?: readonly MotorCorrection[]): T;
 
-export function applyMotorCorrections<T extends { motorId?: unknown }>(motors: readonly T[]): {
+export function applyMotorCorrections<T extends { motorId?: unknown }>(motors: readonly T[], corrections?: readonly MotorCorrection[]): {
   motors: T[];
   applied: string[];
   already: string[];

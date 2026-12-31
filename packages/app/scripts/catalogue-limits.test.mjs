@@ -49,7 +49,7 @@ describe('who approves a catalogue publication', () => {
   });
 
   it('lets an unchanged catalogue, new motors, nozzles, other text and rounding noise through', () => {
-    expect(verdict([motor(1)], [motor(1)])).toEqual({ review: false, reasons: [], groups: { gone: [], large: [], small: [], shown: [], added: [] } });
+    expect(verdict([motor(1)], [motor(1)])).toEqual({ review: false, reasons: [], groups: { gone: [], large: [], small: [], renamed: [], shown: [], added: [] } });
     expect(verdict([motor(1)], [motor(1), motor(2)])).toMatchObject({ review: false, groups: { added: ['AeroTech J2W'] } });
     expect(lines(verdict(many(30), many(30, { availability: 'OOP', updatedOn: '2026-12-29', maxThrustN: 5 })))).toEqual([]);
     expect(lines(verdict([motor(1, { propWeightG: 13.000000000000002 })], [motor(1, { propWeightG: 13 })]))).toEqual([]);
@@ -79,6 +79,78 @@ describe('who approves a catalogue publication', () => {
       expect(answer.review).toBe(true);
       expect(answer.reasons.join()).toContain('11 motors would change in a figure that affects a flight');
     });
+
+  it.each([
+    ['designation', 'designation', 'J1W', 'j1w'],
+    ['commonName', 'common name', 'White Lightning', 'White  Lightning'],
+    ['manufacturerAbbrev', 'manufacturer abbreviation', 'AeroTech', 'AT'],
+    ['propInfo', 'propellant description', '', 'White Lightning'],
+    ['propInfo', 'propellant description', 'White Lightning', null],
+  ])('lists a change of %s (%s) from %j to %j in the summary', (key, name, old, next) => {
+    const answer = verdict([motor(1, { [key]: old })], [motor(1, { [key]: next })]);
+    expect(answer.review).toBe(false);
+    expect(answer.groups.renamed).toHaveLength(1);
+    const summary = reviewSummary(answer);
+    expect(summary).toContain('#### Changes to motor names or propellant descriptions: 1');
+    expect(summary).toContain(`${name} "${old || 'none'}" -> "${next || 'none'}"`);
+    expect(answer.groups.small).toEqual([]);
+    expect(answer.groups.shown).toEqual([]);
+  });
+
+  it('an empty value that is stored another way is no change', () => {
+    const answer = verdict([motor(1, { propInfo: '', commonName: null })], [motor(1, { propInfo: null, commonName: undefined })]);
+    expect(answer.groups.renamed).toEqual([]);
+  });
+
+  it('counts motors with renamed fields once each: 10 go out, 11 ask', () => {
+    const renamed = { designation: 'New', commonName: 'Also new', manufacturerAbbrev: 'AT', propInfo: 'White Lightning' };
+    const ten = verdict(many(10), many(10, renamed));
+    expect(ten.review).toBe(false);
+    expect(ten.groups.renamed).toHaveLength(10);
+    expect(ten.groups.renamed[0]).toContain('designation "J0W" -> "New"; common name "none" -> "Also new"');
+    const eleven = verdict(many(11), many(11, renamed));
+    expect(eleven.review).toBe(true);
+    expect(eleven.groups.renamed).toHaveLength(11);
+    expect(eleven.reasons).toEqual([expect.stringContaining('11 motors would change in designation, common name, manufacturer abbreviation or propellant description')]);
+  });
+
+  it('keeps six renames and six small impulse changes below their separate limits', () => {
+    const before = many(12);
+    const after = before.map((row, i) => i < 6 ? { ...row, commonName: 'New' } : { ...row, totImpulseNs: 1010 });
+    const answer = verdict(before, after);
+    expect(answer.review).toBe(false);
+    expect(answer.groups.renamed).toHaveLength(6);
+    expect(answer.groups.small).toHaveLength(6);
+  });
+
+  it('lists a motor with a rename and a large impulse change in both groups', () => {
+    const answer = verdict([motor(1)], [motor(1, { designation: 'New', totImpulseNs: 1100 })]);
+    expect(answer.review).toBe(true);
+    expect(answer.reasons).toEqual([expect.stringContaining('1 motor would change in impulse')]);
+    expect(answer.groups.renamed).toEqual(['AeroTech New: designation "J1W" -> "New"']);
+    expect(answer.groups.large).toEqual(['AeroTech New: impulse 1000 Ns -> 1100 Ns']);
+  });
+
+  it('sanitizes both names and the motor label before printing the rename', () => {
+    const answer = verdict([motor(1, { designation: '<b>old</b>' })], [motor(1, { designation: 'New\n# heading @owner' })]);
+    const summary = reviewSummary(answer);
+    expect(summary).toContain('- AeroTech New?? heading ?owner: designation "?b?old?/b?" -> "New?? heading ?owner"');
+    expect(summary).not.toMatch(/<b>|\n# heading|@owner/);
+  });
+
+  it('includes every rename in the summary even beyond the usual line limit', () => {
+    const answer = verdict(many(31), many(31, { commonName: 'New' }));
+    const summary = reviewSummary(answer);
+    expect(summary).toContain('#### Changes to motor names or propellant descriptions: 31');
+    expect(summary).toContain('- AeroTech J30W: common name "none" -> "New"');
+    expect(summary).not.toContain('and 1 more');
+  });
+
+  it('ignores availability on its own even when more than ten motors change', () => {
+    const answer = verdict(many(11), many(11, { availability: 'OOP' }));
+    expect(answer.review).toBe(false);
+    expect(lines(answer)).toEqual([]);
+  });
 
   it('asks when the curve that flies moves by more than 5% in impulse or weight, or is lost', () => {
     const one = [motor(1)], from = { m1: [curve(500)] };
@@ -131,11 +203,20 @@ describe('who approves a catalogue publication', () => {
 
   it('asks when the live version could not be read, or there is none', () => {
     const doc = { motorsBytes: bytes({ motors: [] }), curvesBytes: bytes({ curves: {} }) };
-    for (const previous of [{}, { previousMotorsBytes: doc.motorsBytes }, { previousCurvesBytes: doc.curvesBytes }]) {
+    for (const previous of [{}, { previousCurvesBytes: doc.curvesBytes }]) {
       const answer = publicationReview({ ...doc, ...previous });
       expect(answer.review).toBe(true);
       expect(reviewSummary(answer)).toContain('nothing could be compared');
     }
+  });
+
+  it('asks when the earlier curves are unreadable and lists renames from the available motor rows', () => {
+    const answer = publicationReview({ previousMotorsBytes: bytes({ motors: [motor(1)] }),
+      motorsBytes: bytes({ motors: [motor(1, { designation: 'New' })] }), curvesBytes: bytes({ curves: { m1: [curve(500)] } }) });
+    expect(answer.review).toBe(true);
+    expect(answer.reasons).toEqual(['The earlier curves could not be read, so they could not be compared.']);
+    expect(answer.groups.renamed).toEqual(['AeroTech New: designation "J1W" -> "New"']);
+    expect(answer.groups.small).toEqual([]);
   });
 
   it('names the motors with old and new values, the largest change first, and keeps upstream text harmless', () => {

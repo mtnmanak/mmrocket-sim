@@ -344,6 +344,7 @@ function guideTokens(data, corrections) {
   }
   if (files !== curves.files) fail(`motorCurves.json says ${curves.files} files and holds ${files}`);
   const share = (k) => (100 * bySource[k] / files).toFixed(1);
+  const correctionClauses = motorCorrectionsSentence(corrections, motors.motors);
 
   return {
     MOTOR_COUNT: n(total),
@@ -356,7 +357,10 @@ function guideTokens(data, corrections) {
     CURVE_SHARE_CERT: share('cert'),
     CURVE_SHARE_USER: share('user'),
     CURVE_SHARE_MFR: share('mfr'),
-    MOTOR_CORRECTIONS: motorCorrectionsSentence(corrections, motors.motors),
+    MOTOR_CORRECTIONS: correctionClauses
+      ? ' The app applies corrections to the thrustcurve.org catalogue using figures stated in manufacturer or certification documents.'
+        + ` In the corrected catalogue, ${correctionClauses}. The catalogue check keeps those corrections.`
+      : '',
   };
 }
 
@@ -616,9 +620,8 @@ export function compileGuide({
       if (!(key in TOKENS)) {
         fail(`unknown guide token {{${key}}} — known: ${Object.keys(TOKENS).join(', ')}`);
       }
-      // A sentence built round a token must not print with a hole in it — the
-      // corrections sentence once the last correction is retired, say.
-      if (TOKENS[key] === '') fail(`{{${key}}} renders nothing from the data it is built on — remove or reword the sentence that uses it`);
+      // MOTOR_CORRECTIONS owns its full passage, including the leading space.
+      if (TOKENS[key] === '' && key !== 'MOTOR_CORRECTIONS') fail(`{{${key}}} renders nothing from the data it is built on — remove or reword the sentence that uses it`);
       return TOKENS[key];
     })
     .split('\n');

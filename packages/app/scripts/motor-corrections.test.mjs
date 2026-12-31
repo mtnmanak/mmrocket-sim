@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as mod from './motor-corrections.mjs';
 import { MOTOR_CORRECTIONS, applyMotorCorrections, correctMotorRow } from './motor-corrections.mjs';
-import { retired } from './motor-corrections.testSupport.mjs';
+import { RETIRED_CORRECTIONS, retired } from './motor-corrections.testSupport.mjs';
 
 const here = (name) => fileURLToPath(new URL(name, import.meta.url));
 const IMPL = readFileSync(here('./motor-corrections.mjs'), 'utf8');
@@ -141,8 +141,9 @@ describe('motor-corrections.mjs is browser-safe (catalogueOverlay.ts bundles it)
   });
 });
 
-describe('every correction is sourced, and none from thrustcurve.org', () => {
-  it.each(MOTOR_CORRECTIONS.map((c) => [`${c.manufacturer} ${c.designation}`, c]))('%s', (_name, c) => {
+describe('sources for every entry the table holds and the retired fixtures', () => {
+  const entries = [...MOTOR_CORRECTIONS, ...RETIRED_CORRECTIONS].map((c) => [`${c.manufacturer} ${c.designation}`, c]);
+  it.each(entries)('%s has traceable sources', (_name, c) => {
     expect(c.motorId).toMatch(/^[0-9a-f]{24}$/);
     expect(Object.keys(c.fields).length).toBeGreaterThan(0);
     for (const { bad, good } of Object.values(c.fields)) {
@@ -160,7 +161,7 @@ describe('every correction is sourced, and none from thrustcurve.org', () => {
     }
   });
 
-  it.each(MOTOR_CORRECTIONS.map((c) => [`${c.manufacturer} ${c.designation}`, c]))(
+  it.each(entries)(
     '%s: sources satisfy the two-document rule', (_name, c) => {
       const problems = unseconded(c);
       expect(problems, problems.join('\n')).toEqual([]);
@@ -294,18 +295,18 @@ describe('Tier 0 row 57 rulings, 2026-10-04, as amended 2026-12-30', () => {
   ])('%s ships the figures of its final Tripoli letter', (designation, letter) => {
     const row = shipped.motors.find((m) => m.manufacturerAbbrev === 'AeroTech' && m.designation === designation);
     expect(row).toMatchObject(letter);
-    expect(correctMotorRow(row)).toEqual(row);
-    // While thrustcurve.org still has the draft's figure, the entry puts the letter's back. Never the reverse.
-    const entry = MOTOR_CORRECTIONS.find((c) => c.designation === designation);
-    if (entry) {
-      expect(entry.fields).toEqual({ maxThrustN: { bad: expect.any(Number), good: letter.maxThrustN } });
-      expect(correctMotorRow({ ...row, maxThrustN: entry.fields.maxThrustN.bad })).toEqual(row);
-    }
+    expect(correctMotorRow(row)).toBe(row);
+    expect(MOTOR_CORRECTIONS.some((c) => c.motorId === row.motorId)).toBe(false);
+    const entry = retired(designation);
+    expect(entry.fields).toEqual({ maxThrustN: { bad: expect.any(Number), good: letter.maxThrustN } });
+    expect(correctMotorRow(row, [entry])).toBe(row);
+    expect(correctMotorRow({ ...row, maxThrustN: entry.fields.maxThrustN.bad }, [entry])).toEqual(row);
   });
 
   it('allows `restores` only for the two figures that we got wrong upstream', () => {
-    expect(MOTOR_CORRECTIONS.filter((c) => c.restores).every((c) => ['F52C', 'H13ST'].includes(c.designation))).toBe(true);
-    for (const c of MOTOR_CORRECTIONS.filter((c) => c.restores)) expect(c.sources[0].by).toContain('dated September 14, 2020');
+    const restored = [...MOTOR_CORRECTIONS, ...RETIRED_CORRECTIONS].filter((c) => c.restores);
+    expect(restored.map((c) => c.designation)).toEqual(['F52C', 'H13ST']);
+    for (const c of restored) expect(c.sources[0].by).toContain('dated September 14, 2020');
   });
 
   it('keeps J99N and B6W unchanged when their conditions are not met', () => {
@@ -318,7 +319,7 @@ describe('Tier 0 row 57 rulings, 2026-10-04, as amended 2026-12-30', () => {
 });
 
 describe('the shipped catalogue carries every correction', () => {
-  it('holds the corrected figure on the row each entry names', () => {
+  it('holds the corrected figure for whatever entries the table holds', () => {
     const byId = new Map(shipped.motors.map((m) => [m.motorId, m]));
     for (const c of MOTOR_CORRECTIONS) {
       const row = byId.get(c.motorId);
@@ -338,32 +339,41 @@ describe('the shipped catalogue carries every correction', () => {
 });
 
 describe('the contract: idempotent, and loud on surprise', () => {
-  const [c] = MOTOR_CORRECTIONS;
+  const c = retired('F52C');
+  const corrections = [c];
   const [field, { bad, good }] = Object.entries(c.fields)[0];
   const row = (value) => ({ motorId: c.motorId, manufacturerAbbrev: c.manufacturer, designation: c.designation, [field]: value });
 
   it('corrects the known-bad figure, as a copy', () => {
     const input = row(bad);
-    const out = correctMotorRow(input);
+    const out = correctMotorRow(input, corrections);
     expect(out[field]).toBe(good);
     expect(input[field]).toBe(bad);
   });
 
   it('returns the very row when nothing applies: the corrected figure, a third one, or another motor', () => {
-    for (const r of [row(good), row(bad + 1), { motorId: 'another', [field]: bad }]) expect(correctMotorRow(r)).toBe(r);
+    for (const r of [row(good), row(bad + 1), { motorId: 'another', [field]: bad }]) expect(correctMotorRow(r, corrections)).toBe(r);
   });
 
   it('reports each case for the refresh to judge', () => {
     const other = { motorId: 'another', [field]: bad };
-    expect(applyMotorCorrections([row(bad), other])).toMatchObject({
+    expect(applyMotorCorrections([row(bad), other], corrections)).toMatchObject({
       applied: [`${c.manufacturer} ${c.designation} ${field}: ${bad} -> ${good}`], already: [], unexpected: [],
     });
-    expect(applyMotorCorrections([row(good)]).already).toHaveLength(1);
-    const third = applyMotorCorrections([row(bad + 1)]);
+    expect(applyMotorCorrections([row(good)], corrections).already).toHaveLength(1);
+    const third = applyMotorCorrections([row(bad + 1)], corrections);
     expect(third.unexpected).toEqual([
       `${c.manufacturer} ${c.designation} ${field} = ${bad + 1}, expected the known-bad ${bad} or the corrected ${good}`,
     ]);
     expect(third.motors[0][field]).toBe(bad + 1);
-    expect(applyMotorCorrections([other]).missing).toHaveLength(MOTOR_CORRECTIONS.length);
+    expect(applyMotorCorrections([other], corrections).missing).toEqual([`${c.manufacturer} ${c.designation} (${c.motorId})`]);
+  });
+
+  it('leaves the row and reports no changes when the correction table is empty', () => {
+    const input = row(bad);
+    expect(correctMotorRow(input, [])).toBe(input);
+    const result = applyMotorCorrections([input], []);
+    expect(result).toEqual({ motors: [input], applied: [], already: [], unexpected: [], missing: [] });
+    expect(result.motors[0]).toBe(input);
   });
 });
