@@ -16,7 +16,7 @@
 - **Reference.** OpenRocket 24.12 itself, loading 16 designs from `.ork` files: 15 equal to 0.002 g. Eight of them were wrong
   before, and the seven that were right did not move. The sixteenth, a shoulder typed wider than its own part, is limited to that
   end here on purpose (the comment in the nose branch of `create` covers both).
-- **Who moves.** 1,069 design files opened with both kernels, 18,900 parts: none. None of
+- **Who moves.** 1,069 design files opened with both kernels, 18,916 parts: none. None of
   them has an automatic transition end: a new transition starts with both diameters, and the `.ork` reader turns `auto` into
   a number. Such an end comes only from a file without the tag. The automatic diameter of a coupler or ring stays automatic on import.
 - **Checks.** `packages/engine/src/settledDimensions.test.ts`.
