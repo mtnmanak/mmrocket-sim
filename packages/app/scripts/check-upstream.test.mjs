@@ -117,6 +117,19 @@ it('NOZZLE-SOURCE-1 flags a nozzle size that differs from thrustcurve.org and on
   expect(await run(live.map(m => ({ ...m, motorId: 'new-' + m.motorId })))).toBe(2);
 });
 
+it('compares Tripoli readings when ThrustCurve has them and notes missing corroboration', async () => {
+  const row = { motorId: 'tripoli', designation: 'I80', manufacturer: 'RATT', exitSource: 'tripoli-sheet',
+    exitDiameterM: .01397, throatDiameterM: .006731 };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const live = { motorId: row.motorId, designation: row.designation };
+  const run = async (remote) => main([() => checkNozzleSource(async () => ({ matches: 1, results: [remote] }),
+    () => JSON.stringify({ motors: [row] }))], () => {});
+  expect(await run(live)).toBe(0);
+  expect(log.mock.calls.flat().join('\n')).toContain('RATT nozzle exit on only this app: I80');
+  expect(await run({ ...live, nozzleExitDiameter: 14.5 })).toBe(1);
+  expect(log.mock.calls.flat().join('\n')).toContain('RATT I80: thrustcurve.org gives a 14.5 mm nozzle exit');
+});
+
 it('Dec21:S5b-b12 keeps the trailing slash of an unquoted href', () => {
   expect(aerotechDocumentLinks('<a href=one.pdf/>Other</a><a href=two.pdf>Valid</a>', 'https://example.com/'))
     .toEqual(['https://example.com/two.pdf']);

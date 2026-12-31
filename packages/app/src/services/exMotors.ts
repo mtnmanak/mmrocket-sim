@@ -62,7 +62,7 @@ export interface ExMotor {
    * `exitDia="0."`.
    *
    * This is the only nozzle figure an EX motor will ever have: the app's
-   * nozzle database covers AeroTech and Loki catalogue motors, and an `ex:` id
+   * nozzle database covers catalogue motors, and an `ex:` id
    * matches nothing in it. Without this the number in a builder's own file was
    * thrown away and they had to type it back by hand (Eric, 2026-09-21).
    */

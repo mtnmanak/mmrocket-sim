@@ -79,6 +79,25 @@ const readTestNozzles = () => committedNozzles();
 const joinedInput = input => ({ ...input, ...joinCatalogueNozzles(input.motorsBytes, nozzleSnapshot) });
 const env = { CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), AWS_ACCESS_KEY_ID: 'secret-id', AWS_SECRET_ACCESS_KEY: 'secret-key' };
 
+it('joins Tripoli provenance and withholds it when the casing differs', () => {
+  const row = { motorId: 'a', designation: 'I240', manufacturer: 'Cesaroni', casingDiameterMm: 38,
+    exitSource: 'tripoli-sheet', exitConfidence: 'medium', confidenceNote: 'Tripoli Motor Testing data kept by Sue McMurray.',
+    exitDiameterIn: .743, exitDiameterM: .018872, throatDiameterIn: .323, throatDiameterM: .008204 };
+  const nozzles = { ...nozzleSnapshot, motors: [{ ...row, provenance: { exitFrom: 'Tripoli Motor Testing, 2000, Sue McMurray' } }] };
+  const join = (availability, diameter) => {
+    const input = inputs({ motors: [{ motorId: 'a', availability, diameter }] });
+    return JSON.parse(joinCatalogueNozzles(input.motorsBytes, nozzles).motorsBytes);
+  };
+  const joined = join('OOP', 38);
+  const { motorId: _id, ...publicRow } = row;
+  expect(joined.motors[0].nozzle).toEqual(publicRow);
+  expect(joined.nozzleData.count).toBe(1);
+  expect(joined.source).toMatch(/Tripoli Motor Testing.*exitSource "tripoli-sheet"/);
+  // The figure belongs to the motor record, so its availability does not matter.
+  expect(join('regular', 38).motors[0].nozzle).toEqual(publicRow);
+  expect(join('OOP', 54).motors[0]).not.toHaveProperty('nozzle');
+});
+
 it('Dec21:S10a-3 withholds and names a same-ID nozzle with a different casing diameter', () => {
   const input = inputs({ motors: [{ motorId: 'a', designation: 'F1', manufacturer: 'Maker', manufacturerAbbrev: 'Maker', diameter: 38 }] });
   const nozzles = { ...nozzleSnapshot, motors: [{ motorId: 'a', casingDiameterMm: 54 }] };
@@ -1466,7 +1485,7 @@ describe('CLI main (all external dependencies faked)', () => {
     const b = bucket();
     expect(await main(['upload', '--plan', out], { env, now, runCommand: b.runCommand, stdout, stderr })).toBe(0);
     const published = JSON.parse(b.objects.get('manifest.json'));
-    expect(published.source).toBe(`${manifest().source}; nozzle data curated by MMRocket Sim uses Mountain Man Rockets' own caliper measurements for blocks with exitSource "measured" and manufacturer documents for all other blocks`);
+    expect(published.source).toBe(`${manifest().source}; nozzle data curated by MMRocket Sim uses Mountain Man Rockets' caliper measurements for blocks with exitSource "measured", Tripoli Motor Testing certification data kept by Sue McMurray for blocks with exitSource "tripoli-sheet", and manufacturer documents for other blocks`);
     const fetchImpl = vi.fn(async (url) => response(b.objects.get(new URL(url).pathname.slice(1))));
     expect(await main(['verify', '--base', 'https://example.invalid', '--plan', out], { fetchImpl, stdout, stderr })).toBe(0);
     expect(stderr).not.toHaveBeenCalled();

@@ -288,9 +288,23 @@ describe('the shipped nozzle data itself', () => {
       Object.values(coverage.byManufacturer[maker]!.byCasingDiameterMm).reduce((s, e) => s + e[key], 0);
     expect(sum('AeroTech', 'withNozzleRow')).toBe(counts.aerotechMatchedInProduction);
     expect(sum('Loki', 'withNozzleRow')).toBe(counts.lokiMatchedInProduction);
-    expect(sum('AeroTech', 'withExitDiameter') + sum('Loki', 'withExitDiameter'))
-      .toBeLessThanOrEqual(counts.motorsLoadableWithExit);
+    const totalExits = Object.keys(coverage.byManufacturer).reduce((total, maker) => total + sum(maker, 'withExitDiameter'), 0);
+    expect(totalExits).toBeLessThanOrEqual(counts.motorsLoadableWithExit);
   });
+});
+
+it.each([
+  ['5f4294d20002310000000076', 'AeroTech', 29, .330, .169],
+  ['5f4294d200023100000000c0', 'Cesaroni', 38, .743, .323],
+  ['5f4294d2000231000000009f', 'RATT', 29, .550, .265],
+])('looks up the shipped Tripoli row %s', async (motorId, maker, diameter, exit, throat) => {
+  const retired = { ...MOTOR_DB[0]!, motorId, diameter, availability: 'OOP' };
+  const entry = await nozzleForMotorId(motorId, [retired]);
+  expect(entry).toMatchObject({ manufacturer: maker, exitSource: 'tripoli-sheet', confidence: 'medium',
+    exitFrom: expect.stringMatching(/Tripoli Motor Testing.*Sue McMurray/) });
+  expect(entry?.exitDiameterM).toBeCloseTo(exit * .0254, 6);
+  expect(entry).not.toHaveProperty('nozzlePartNo');
+  expect(publishedThroatSync(motorId, [retired])).toBeCloseTo(throat * .0254, 6);
 });
 
 it('row 203 has the throat of a motor whose exit is not published, and none for an imported or unknown one', async () => {

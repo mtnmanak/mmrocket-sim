@@ -127,6 +127,41 @@ const render = async (over: {
 
 const text = () => host.textContent ?? '';
 
+it('credits Tripoli Motor Testing when an exit is automatic, disagrees or is part of a cluster', async () => {
+  const entry: NozzleEntry = { motorId: 'retired', designation: 'H55W', manufacturer: 'AeroTech',
+    exitSource: 'tripoli-sheet', exitDiameterM: .008382, confidence: 'medium', drawings: [] };
+  const nozzleFor: typeof nozzleForMotorId = async id => id === 'retired' ? entry : {
+    motorId: 'other', designation: 'Other', manufacturer: 'Loki', exitDiameterM: .01, confidence: 'high', drawings: [],
+  };
+  const motor = { motorId: 'retired', count: 1, label: 'H55W' };
+  await render({ nozzleFor, motorLabel: motor.label, motors: [motor] });
+  expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('From Tripoli Motor Testing for H55W');
+  expect(text()).not.toMatch(/AeroTech.*published figure/);
+  await render({ nozzleFor, motorLabel: motor.label, motors: [motor], exitDiameterM: .02 });
+  expect(host.querySelector('[data-nozzle="disagrees"] strong')?.textContent).toContain('Tripoli Motor Testing lists 8.382 mm');
+  const button = host.querySelector<HTMLButtonElement>('[data-nozzle="disagrees"] button');
+  expect(button?.textContent).toMatch(/^Use 8\.382 mm.* from Tripoli Motor Testing$/);
+  act(() => button!.click());
+  expect(committed).toEqual([null]);
+  await render({ nozzleFor, motors: [{ ...motor, count: 2 }] });
+  expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('Equivalent exit from Tripoli Motor Testing');
+  await render({ nozzleFor, motors: [{ ...motor, count: 2 }], exitDiameterM: .02 });
+  expect(host.querySelector('[data-nozzle="disagrees"] strong')?.textContent).toContain('equivalent from Tripoli Motor Testing');
+  expect(host.querySelector('[data-nozzle="disagrees"] button')?.textContent).toMatch(/Use equivalent .* from Tripoli Motor Testing/);
+  const mixed = [{ motorId: 'other', count: 1, label: 'Other' }, motor];
+  await render({ nozzleFor, motors: mixed });
+  expect(host.querySelector('[data-nozzle="sources"] li')?.textContent).toContain('Loki');
+  expect(host.querySelector('[data-nozzle="sources"] li:last-child')?.textContent).toMatch(/8\.382 mm.* from Tripoli Motor Testing/);
+  expect(host.querySelector('[data-nozzle="published"]')?.textContent).toContain('Equivalent exit including Tripoli Motor Testing data');
+  await render({ nozzleFor, motors: mixed, exitDiameterM: .02 });
+  expect(host.querySelector('[data-nozzle="disagrees"] strong')?.textContent).toContain('equivalent including Tripoli Motor Testing data');
+  expect(host.querySelector('[data-nozzle="disagrees"] button')?.textContent).toMatch(/Use equivalent .* including Tripoli Motor Testing data/);
+  await render({ nozzleFor, motors: [motor], unlitMotors: [mixed[0]!], exitDiameterM: .02 });
+  expect(host.querySelector('[data-nozzle="disagrees"] button')?.textContent).toMatch(/Use automatic .* with Tripoli Motor Testing data/);
+  await render({ nozzleFor, motors: [mixed[0]!], unlitMotors: [motor], exitDiameterM: .02 });
+  expect(host.querySelector('[data-nozzle="disagrees"] button')?.textContent).not.toContain('Tripoli Motor Testing');
+});
+
 it('Dec21:S10a-b1 explains a changed casing while preserving a file-stated exit', async () => {
   const motors = (await nozzleData.load()).default.motors;
   const row = motors.find(m => m.motorId && m.exitDiameterM && m.casingDiameterMm !== undefined

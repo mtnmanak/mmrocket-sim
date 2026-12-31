@@ -209,6 +209,7 @@ const EXIT_SOURCES = new Set(['spec-page', 'base-spec-page', 'drawing-title', 'd
   // Loki: the motor's instruction sheet, the Reload Kits list, or the
   // published "Commercial Nozzle throat" column for the case.
   'loki-sheet', 'loki-reload-list', 'loki-case-table',
+  'tripoli-sheet',
   // A caliper on the part in hand (MEASURED_NOZZLES), for a motor nobody publishes.
   'measured']);
 const EXIT_CONFIDENCES = new Set(['high', 'medium', 'low', 'none', 'per-motor']);
@@ -226,7 +227,7 @@ function unlabelledExits(rowSet) {
  * exit, and there is no published part for it to be tied to.
  */
 const OWN_EXIT_SOURCES = new Set(['medusa-open-throats', 'throat-bored-through', 'assembly-description',
-  'base-spec-page', 'none', 'loki-sheet', 'loki-reload-list', 'loki-case-table', 'measured', 'assembly-drawing']);
+  'base-spec-page', 'none', 'loki-sheet', 'loki-reload-list', 'loki-case-table', 'measured', 'assembly-drawing', 'tripoli-sheet']);
 
 function exitsOffTheirPart(rowSet) {
   const byPart = new Map(parts.map((p) => [p.partNo, p]));
@@ -320,7 +321,8 @@ describe('the shipped nozzle database', () => {
     // `throat-bored-through` is exempt BY CONSTRUCTION: those rows are motors
     // whose throat was bored wider than the moulded exit, so the exit plane IS
     // the bore and the ratio is exactly 1 by definition, not by measurement.
-    const MAX_RATIO = { AeroTech: 9, Loki: 10 };
+    // The Tripoli rows peak at 5.30 for Cesaroni and 4.73 for RATT.
+    const MAX_RATIO = { AeroTech: 9, Cesaroni: 6.5, Loki: 10, RATT: 6 };
     const bad = rows
       .filter((r) => r.exitSource !== 'throat-bored-through')
       .filter((r) => r.exitDiameterIn !== undefined && r.throatDiameterIn > 0)
@@ -392,8 +394,8 @@ describe('the shipped nozzle database', () => {
   it('records provenance on every row — no anonymous numbers', () => {
     const bad = rows
       .filter((r) => !r.provenance
-        || !Array.isArray(r.provenance.assemblyDrawings) || r.provenance.assemblyDrawings.length === 0
-        || !r.provenance.lomDescription
+        || (r.exitSource !== 'tripoli-sheet' && (!Array.isArray(r.provenance.assemblyDrawings)
+          || r.provenance.assemblyDrawings.length === 0 || !r.provenance.lomDescription))
         || (r.exitDiameterM !== undefined && !r.provenance.exitFrom)
         || !r.exitSource || !r.exitConfidence)
       .map((r) => `${r.designation} (${r.nozzlePartNo})`);
@@ -480,7 +482,8 @@ describe('the join into the motor catalogue', () => {
     // it matched, the casing it matched in, and the string it matched on.
     // Those three come out of this repo's own build, not out of thrustcurve.
     const bad = rows.filter((r) => r.motorId)
-      .filter((r) => !r.catalogDesignation || !r.casingDiameterMm || !r.provenance?.matchedVia)
+      .filter((r) => !r.catalogDesignation || !r.casingDiameterMm
+        || (r.exitSource !== 'tripoli-sheet' && !r.provenance?.matchedVia))
       .map((r) => `${r.designation}: ${r.motorId} with catalogDesignation ${r.catalogDesignation}, `
         + `casing ${r.casingDiameterMm}, matchedVia ${r.provenance?.matchedVia}`);
     expect(bad, bad.join('\n')).toEqual([]);
@@ -511,7 +514,8 @@ describe('the join into the motor catalogue', () => {
     const bad = [];
     const divergent = [];
     for (const r of rows) {
-      if (!r.motorId) continue;
+      // Workbook joins check the named catalogue ID directly.
+      if (!r.motorId || r.exitSource === 'tripoli-sheet') continue;
       // The row's OWN manufacturer, not a hard-coded 'AeroTech' (2026-09-13).
       // The string is the tie-break in findDbMotor's ranking, and Loki's rows
       // match on `commonName` — "H100", which several makers also use — so
@@ -698,7 +702,17 @@ describe('the independent Tripoli cross-check', () => {
     expect(db.crossCheck.note).toMatch(/never an input/i);
     // No row may take its number from a certification letter — those letters
     // are 1997-2001 tests on hardware AeroTech redesigned in 2003.
-    expect(rows.some((r) => /cert|tripoli/i.test(r.exitSource))).toBe(false);
+    expect(rows.some((r) => r.exitSource !== 'tripoli-sheet' && /cert|tripoli/i.test(r.exitSource))).toBe(false);
+  });
+
+  it('ships 15 separate workbook readings with medium confidence and no nozzle part number', () => {
+    const tripoliRows = rows.filter(r => r.exitSource === 'tripoli-sheet');
+    expect(tripoliRows).toHaveLength(15);
+    expect(db.counts.tripoliSheetRows).toBe(tripoliRows.length);
+    for (const row of tripoliRows) {
+      expect(row).toMatchObject({ exitConfidence: 'medium', provenance: { exitFrom: expect.stringMatching(/Tripoli Motor Testing.*Sue McMurray/) } });
+      expect(row).not.toHaveProperty('nozzlePartNo');
+    }
   });
 
   it('still agrees with the certifying body about the THROATS', () => {
@@ -752,11 +766,10 @@ describe('the historical Cesaroni throats', () => {
   });
 
   it('never gives a Cesaroni motor an exit from comparison-only throats', () => {
-    const ids = new Set(catalogue.motors.filter((m) => m.manufacturerAbbrev === 'Cesaroni').map((m) => m.motorId));
-    expect(ids.size).toBeGreaterThan(0);
+    const ids = new Set(db.crossCheck.tripoliCesaroni.rows.map(row => row.motorId).filter(Boolean));
+    expect(ids.size).toBe(3);
     for (const dbRows of [built.motors, rows]) {
-      expect(dbRows.filter((r) => r.manufacturer === 'Cesaroni' || ids.has(r.motorId)))
-        .toEqual([]);
+      expect(dbRows.filter((r) => ids.has(r.motorId))).toEqual([]);
     }
     expect(built.measured).toEqual([]);
     for (const [, comparison] of comparisons) {
@@ -1023,7 +1036,7 @@ describe('the coverage this file claims about itself', () => {
     .flatMap(([maker, c]) => Object.entries(c.byCasingDiameterMm ?? {}).map(([mm, e]) => [maker, mm, e]));
 
   it('states, per manufacturer and casing diameter, how much of the catalogue it covers', () => {
-    expect(Object.keys(byMaker).sort()).toEqual(['AeroTech', 'Loki']);
+    expect(Object.keys(byMaker).sort()).toEqual([...new Set(rows.map(r => r.manufacturer))].sort());
     expect(allCoverage.length).toBeGreaterThan(0);
     const bad = allCoverage
       .filter(([, , e]) => !(e.inProduction > 0) || !(e.withNozzleRow >= 0)
@@ -1116,7 +1129,7 @@ describe('the gaps are stated rather than left blank', () => {
     // the file really has no row for, checked against the rows rather than
     // against the sentence.
     expect(db.gaps.Loki).toMatch(/Loki/);
-    expect(db.gaps.Cesaroni).toMatch(/no published/i);
+    expect(db.gaps.Cesaroni).toMatch(/Tripoli throat.*comparison only/i);
     expect(Array.isArray(db.measured)).toBe(true);
     const lokiWithExit = new Set(rows
       .filter((r) => r.manufacturer === 'Loki' && r.exitDiameterM !== undefined)

@@ -38,14 +38,7 @@ import { nozzleCaseDiffers } from '../../scripts/nozzle-case.mjs';
 export interface NozzleEntry {
   motorId: string;
   designation: string;
-  /**
-   * WHOSE published figure this is — 'AeroTech' or 'Loki' today. It is in the
-   * entry because the panel says it out loud, and until 2026-09-13 the panel
-   * said "AeroTech's published figure" unconditionally. That was true while
-   * AeroTech were the only source; the moment Loki's 55 motors arrived it would
-   * have credited AeroTech with Loki's numbers, which is both wrong and exactly
-   * the kind of unfollowable provenance the line exists to prevent.
-   */
+  /** The motor's maker. The panel uses exitSource to credit third-party data. */
   manufacturer: string;
   exitSource?: string;
   /** Metres. Always finite and > 0 — entries without one are not returned. */
@@ -298,13 +291,13 @@ async function db(): Promise<Map<string, BundledEntry>> {
  * per maker — `withExitDiameter`, never `withNozzleRow`): 226 of AeroTech's 272
  * in-production motors have a figure, and 54 of Loki's 58. Since 25
  * December 2026 ONE AeroTech row has no number, on purpose: the J615ST aerospike,
- * which has no exit plane. Cesaroni publish nothing anyone has found. These figures move
+ * which has no exit plane. Tripoli sheets cover additional retired motors. These figures move
  * with every rebuild; the file's own `coverage` and `gaps` are counted at build
  * time, so check this sentence against them rather than quoting it.
  */
 export async function nozzleForMotorId(motorId: string | undefined, catalogue = getCatalogue()): Promise<NozzleEntry | null> {
   if (!motorId) return null;
-  // An EX motor is never in AeroTech's or Loki's catalogue — but since
+  // An EX motor is never in the bundled catalogue. Since
   // 2026-09-21 its own .rse may carry an exit diameter, and if it does that is
   // the ONLY nozzle figure that motor will ever have. Before this the number
   // was read past and the builder had to type it back by hand, on a field the

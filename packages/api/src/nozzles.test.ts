@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { expectReviewedNozzleFields } from '../../app/scripts/nozzle-census.testSupport.js';
 import data from '../../app/src/data/nozzles.json';
 import { nozzleData } from '../../app/src/services/nozzleData.js';
+import { projectNozzleRow } from '../../app/src/services/nozzleProjection.mjs';
 import * as headless from '../../app/src/headless/index.js';
 import * as admission from './admission.js';
 import { TEST_KEY, testEnv } from './auth.testSupport.js';
@@ -25,6 +26,19 @@ function fetchNozzles(ids: readonly string[] = [], env = testEnv, authorization 
 }
 
 afterEach(() => { vi.restoreAllMocks(); ctx.waitUntil.mockClear(); });
+
+it('projects and serves a Tripoli row with its motor maker, public credit and no part number', async () => {
+  const publicRow = { motorId: unknownId, manufacturer: 'RATT', designation: 'I80', casingDiameterMm: 29,
+    exitDiameterIn: .55, exitDiameterM: .01397, throatDiameterIn: .265, throatDiameterM: .006731,
+    exitSource: 'tripoli-sheet', exitConfidence: 'medium', confidenceNote: 'Tripoli Motor Testing data kept by Sue McMurray.' };
+  const row = { ...publicRow, provenance: { exitFrom: 'Tripoli Motor Testing, 2000, Sue McMurray' } };
+  expect(projectNozzleRow(row as (typeof data.motors)[number])).toEqual(publicRow);
+  const fixture = { ...data, motors: [row] };
+  vi.spyOn(nozzleData, 'load').mockResolvedValue({ ...fixture, default: fixture } as unknown as Awaited<ReturnType<typeof nozzleData.load>>);
+  const response = await fetchNozzles([unknownId]);
+  expect(response.status).toBe(200);
+  expect((await response.json()).nozzles.motors).toEqual([publicRow]);
+});
 
 it('serves all keyed rows, preserving their fields and units while stripping private source paths', async () => {
   const response = await fetchNozzles();

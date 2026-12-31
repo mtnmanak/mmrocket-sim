@@ -203,6 +203,80 @@ const build = async (over = {}) => (await builder()).buildNozzleDb({
   ...over,
 });
 
+describe('Tripoli Motor Testing workbooks', () => {
+  it('keeps the source sheets, row numbers, designations, dimensions and test dates', async () => {
+    const { TMT_READINGS } = await builder();
+    expect(TMT_READINGS.map(r => [r.file, r.sheet, r.row, r.sheetDesignation, r.manufacturer,
+      r.designation, r.casingDiameterMm, r.throatIn, r.exitIn, r.impulseNs, r.propellantG, r.testDate])).toEqual([
+      ['TMT99AECerts2NAR.xls', 'Certified AeroTech 11-99', 4, 'H55W-SML', 'AeroTech', 'H55W', 29, .169, .330, 162.3, 99.7, '1998-10-10'],
+      ['TMT99AECerts2NAR.xls', 'Certified AeroTech 11-99', 14, 'I65W-Plug', 'AeroTech', 'I65W', 54, .265, .500, 665.2, 410, '1997-10-11'],
+      ['TMT99AECerts2NAR.xls', 'Certified AeroTech 11-99', 15, 'I132W-ML', 'AeroTech', 'I132W', 38, .375, .563, 610.7, 376.4, '1998-04-19'],
+      ['TMT99AECerts2NAR.xls', 'Certified AeroTech 11-99', 26, 'J145H-2J', 'AeroTech', 'J145H_2JET_STD', 54, .300, .800, 825.7, 409.5, '1999-10-23'],
+      ['TMT99AECerts2NAR.xls', 'Certified AeroTech 11-99', 28, 'J350W-SML', 'AeroTech', 'J350W-OLD', 38, .292, .689, 697.4, 381.1, '1998-07-19'],
+      ['TMT99AECerts2NAR.xls', 'Certified AeroTech 11-99', 35, 'K485HW-3J', 'AeroTech', 'K485H-3JET', 54, .562, 1.125, 1686.8, 923.4, '1999-09-12'],
+      ['TMT99AECerts2NAR.xls', 'In Process 11-99', 11, 'H45W-10/15', 'AeroTech', 'H45W', 38, .228, .369, 289.3, 197.4, '1998-05-31'],
+      ['TMT99AECerts2NAR.xls', 'In Process 11-99', 12, 'H70W-6/10/14', 'AeroTech', 'H70W', 29, .202, .444, 214.8, 126, '1998-07-18'],
+      ['TMT99AECerts2NAR.xls', 'In Process 11-99', 15, 'H125W-SML', 'AeroTech', 'H125W', 29, .265, .45, 321.8, 185.7, '1997-10-11'],
+      ['CT_20Jun2000.xls', 'Data To Cert List', 7, '540I240-15A', 'Cesaroni', 'I240', 38, .323, .743, 555.8, 279, '2000-06-17'],
+      ['CT_20Jun2000.xls', 'Data To Cert List', 8, '670J300-15A', 'Cesaroni', 'J300', 38, .368, .750, 693.8, 345.4, '2000-06-18'],
+      ['CT_20Jun2000.xls', 'Data To Cert List', 9, '800J360-15A', 'Cesaroni', 'J360', 38, .397, .750, 825.7, 413.1, '2000-06-18'],
+      ['RW_2000.xls', 'Data To Cert List', 5, 'I80H', 'RATT', 'I80', 29, .265, .55, 367.9, 221.8, '2000-06-03'],
+      ['RW_2000.xls', 'Data To Cert List', 6, 'I90LH', 'RATT', 'I90L', 29, .265, .55, 485.2, 289.3, '2000-06-03'],
+      ['RW_2000.xls', 'Data To Cert List', 7, 'K240H', 'RATT', 'K240H', 64, .46, 1.0, 1844.7, 1291.956, '2000-06-03'],
+    ]);
+  });
+
+  const motor = { motorId: 'retired', manufacturerAbbrev: 'Cesaroni', designation: 'I240', commonName: 'I240',
+    availability: 'OOP', diameter: 38, type: 'reload' };
+  const reading = { file: 'fixture.xls', sheet: 'Fixture', row: 7, year: 2000, motorId: 'retired', manufacturer: 'Cesaroni',
+    designation: 'I240', casingDiameterMm: 38, exitIn: .743, throatIn: .323 };
+  const withTripoli = (catalogueMotor = motor, tmtReadings = [reading], other = {}) => {
+    const motorsDb = CATALOGUE();
+    motorsDb.motors.push(catalogueMotor, { ...motor, motorId: 'live', designation: 'I241', availability: 'available' });
+    return build({ motorsDb, tmtReadings, ...other });
+  };
+
+  it('adds an identified retired motor, with provenance and no nozzle part number', async () => {
+    const { db } = await withTripoli();
+    const row = db.motors.find(r => r.motorId === motor.motorId);
+    expect(row).toMatchObject({ manufacturer: 'Cesaroni', casingDiameterMm: 38, exitDiameterIn: .743, throatDiameterIn: .323,
+      exitSource: 'tripoli-sheet', exitConfidence: 'medium', provenance: { exitFrom: expect.stringMatching(/Tripoli Motor Testing.*2000.*Sue McMurray/) } });
+    expect(row.exitDiameterM).toBeCloseTo(.0188722, 6);
+    expect(row.throatDiameterM).toBeCloseTo(.0082042, 6);
+    expect(row).not.toHaveProperty('nozzlePartNo');
+    expect(db.counts.tripoliSheetRows).toBe(1);
+    expect(db.coverage.byManufacturer.Cesaroni.byCasingDiameterMm[38])
+      .toEqual({ inProduction: 1, withNozzleRow: 0, withExitDiameter: 0, missing: ['I241'] });
+    expect(Object.values(db.uncovered).flat()).toContain('I241');
+    expect(Object.values(db.uncovered).flat()).not.toContain('I240');
+  });
+
+  it.each([
+    [{ motorId: 'another' }, /unknown motorId/],
+    [{ manufacturerAbbrev: 'RATT' }, /catalogue manufacturer/],
+    [{ designation: 'I241' }, /catalogue designation/],
+    [{ availability: 'available' }, /not out of production/],
+    [{ diameter: 54 }, /workbook casing/],
+  ])('refuses a mismatched catalogue record %o', async (change, error) => {
+    await expect(withTripoli({ ...motor, ...change })).rejects.toMatchObject({ name: 'BuildRefused', message: expect.stringMatching(error) });
+  });
+
+  it('refuses a motor that already has a measured row', async () => {
+    const measured = [{ manufacturer: 'Cesaroni', partNo: 'test', exitDiameterIn: .7, measuredBy: 'Fixture', measuredOn: '2026-01-01',
+      appliesTo: [{ motorId: 'retired', designation: 'I240' }] }];
+    await expect(withTripoli(motor, [reading], { measured })).rejects.toThrow(/already has a nozzle row/);
+  });
+
+  it('refuses a second reading for the same motor', async () => {
+    await expect(withTripoli(motor, [reading, { ...reading, row: 8 }])).rejects.toThrow(/duplicate Tripoli transcription/);
+  });
+
+  it.each([{ exitIn: NaN }, { exitIn: Infinity }, { exitIn: '.743' }, { throatIn: 0 },
+    { throatIn: -1 }, { exitIn: .25 }, { exitIn: 2 }])('refuses unusable dimensions %o', async change => {
+    await expect(withTripoli(motor, [{ ...reading, ...change }])).rejects.toThrow(/unusable nozzle dimensions/);
+  });
+});
+
 // ------------------------------------------------------------ the AeroTech rows
 
 describe('the AeroTech rows, one per drawing and then one per motor', () => {
@@ -1245,7 +1319,7 @@ describe('buildNozzleDb, the whole composition', () => {
   it('puts both makers in one table in one order, and counts what it holds', async () => {
     const { db } = await build();
     expect(db.generated).toBe('2026-09-13'); // the newest source document, not the clock
-    expect(db.source).toMatch(/measured.*Mountain Man Rockets' own caliper measurements.*all other blocks use manufacturer documents/);
+    expect(db.source).toMatch(/measured.*Mountain Man Rockets' caliper measurements.*tripoli-sheet.*Tripoli Motor Testing.*manufacturer documents/);
     expect(db.catalogueGenerated).toBe('2026-09-19');
     expect(db.motors.map((m) => `${m.manufacturer} ${m.designation}`))
       .toEqual(['AeroTech K1100T-L', 'AeroTech M1000W-L', 'Loki H90-LR']);
@@ -1902,7 +1976,7 @@ describe('main', () => {
     const source = join(dir, kind);
     if (kind === 'file') writeFileSync(source, 'not a directory');
     io.calls.length = 0;
-    expect(main({ argv: [], source, outPath, extract })).toBe(1);
+    expect(main({ tmtReadings: [], argv: [], source, outPath, extract })).toBe(1);
     // The recorder does see the builder's own calls, so the empty record the
     // import test asserts is a measurement and not a mock that missed them.
     expect(io.calls).toEqual([`fs.statSync(${source})`]);
@@ -1940,7 +2014,7 @@ describe('main', () => {
     const stop = new Error('stop after discovering the source');
     const extract = vi.fn(() => { throw stop; });
     const check = (argv, expected) => {
-      expect(() => main({ argv, extract, lokiSheets: [], sheetExits: [] })).toThrow(stop);
+      expect(() => main({ tmtReadings: [], argv, extract, lokiSheets: [], sheetExits: [] })).toThrow(stop);
       expect(extract.mock.lastCall[0]).toBe(expected);
     };
     check(['--source', roots.flag], roots.flag);
@@ -1958,7 +2032,7 @@ describe('main', () => {
     vi.stubEnv('RCS_SCHEMATICS', '');
     vi.stubEnv('LOKI_DATA', '');
     const stop = new Error('stop before reading data');
-    expect(() => main({ argv: [], extract: () => { throw stop; }, lokiSheets: [], sheetExits: [] })).toThrow(stop);
+    expect(() => main({ tmtReadings: [], argv: [], extract: () => { throw stop; }, lokiSheets: [], sheetExits: [] })).toThrow(stop);
     expect(resolve.mock.calls).toEqual([
       ['RCS Schematics', { repoRoot: join(here, '..', '..', '..') }],
       ['Loki Data', { repoRoot: join(here, '..', '..', '..') }],
@@ -1972,7 +2046,7 @@ describe('main', () => {
     writeFileSync(motorsPath, JSON.stringify(CATALOGUE()));
     const extract = vi.fn(() => RAW());
     // The shipped instruction-sheet entry names a sheet this synthetic set never read.
-    expect(main({ argv: [], source: dir, lokiSource: dir, outPath, motorsPath, extract, lokiSheets: [], sheetExits: [],
+    expect(main({ tmtReadings: [], argv: [], source: dir, lokiSource: dir, outPath, motorsPath, extract, lokiSheets: [], sheetExits: [],
       publishedPath: motorsPath })).toBe(1);
     expect(existsSync(outPath)).toBe(false);
     // The extractor is handed the instruction sheets the builder transcribes, and only those.
@@ -1997,7 +2071,7 @@ describe('main', () => {
     const before = JSON.stringify(published);
     writeFileSync(outPath, before);
     writeFileSync(motorsPath, JSON.stringify(motorsDb));
-    const run = argv => main({ argv, source: dir, lokiSource: dir, outPath, publishedPath: outPath, motorsPath,
+    const run = argv => main({ tmtReadings: [], argv, source: dir, lokiSource: dir, outPath, publishedPath: outPath, motorsPath,
       extract: () => raw, build, lokiSheets: [], sheetExits: [] });
     const { readFileSync } = await import('node:fs');
     expect(run([])).toBe(1);
@@ -2023,7 +2097,7 @@ describe('main', () => {
     }));
     writeFileSync(motorsPath, JSON.stringify(CATALOGUE()));
     writeFileSync(outPath, 'previous output');
-    expect(main({ argv: [], source: dir, lokiSource: dir, outPath, publishedPath, motorsPath,
+    expect(main({ tmtReadings: [], argv: [], source: dir, lokiSource: dir, outPath, publishedPath, motorsPath,
       extract: () => raw, lokiSheets: [], sheetExits: [] })).toBe(1);
     expect(errors).toEqual([expect.stringContaining(`Motor Assembly Drawings/${file}: a published source is missing or has no readable nozzle data.`)]);
     const { readFileSync } = await import('node:fs');
@@ -2047,7 +2121,7 @@ describe('main', () => {
         { provenance: { specPage: 'https://example.com/nozzle' } }],
     }));
     writeFileSync(motorsPath, JSON.stringify(CATALOGUE()));
-    expect(main({ argv: [], source: dir, lokiSource: dir, outPath, publishedPath, motorsPath,
+    expect(main({ tmtReadings: [], argv: [], source: dir, lokiSource: dir, outPath, publishedPath, motorsPath,
       extract: () => raw, lokiSheets: [], sheetExits: [] })).toBe(1);
     expect(errors).toEqual([expect.stringContaining(`${file}: a published source is missing or has no readable nozzle data.`)]);
     expect(existsSync(outPath)).toBe(false);
@@ -2058,7 +2132,7 @@ describe('main', () => {
     const outPath = join(dir, 'output.json');
     const publishedPath = join(dir, 'published.json');
     writeFileSync(publishedPath, '{"motors":[');
-    expect(main({ argv: [], source: dir, lokiSource: dir, outPath, publishedPath,
+    expect(main({ tmtReadings: [], argv: [], source: dir, lokiSource: dir, outPath, publishedPath,
       extract: () => RAW(), lokiSheets: [], sheetExits: [] })).toBe(1);
     expect(errors).toEqual([expect.stringMatching(/cannot be read .*restore it from git and run again\./)]);
     expect(errors[0]).toContain(publishedPath);
@@ -2070,7 +2144,7 @@ describe('main', () => {
     const extract = vi.fn();
     const lokiSource = join(dir, 'Loki source');
     if (kind === 'file') writeFileSync(lokiSource, '');
-    expect(main({ argv: ['--loki', lokiSource], source: dir, extract, lokiSheets: [], sheetExits: [] })).toBe(1);
+    expect(main({ tmtReadings: [], argv: ['--loki', lokiSource], source: dir, extract, lokiSheets: [], sheetExits: [] })).toBe(1);
     expect(extract).not.toHaveBeenCalled();
     expect(errors).toEqual([expect.stringContaining(lokiSource)]);
     expect(errors[0]).toMatch(/--loki.*LOKI_DATA/);
@@ -2086,7 +2160,7 @@ describe('main', () => {
     writeFileSync(motorsPath, JSON.stringify(CATALOGUE()));
     if (change !== 'missing') writeFileSync(join(dir, file), change === 'replaced' ? '%PDF revised image-only scan' : baseline);
     const lokiHashes = change === 'unrecorded' ? {} : { [file]: createHash('sha256').update(baseline).digest('hex') };
-    expect(main({ argv: [], source: dir, lokiSource: dir, outPath, motorsPath,
+    expect(main({ tmtReadings: [], argv: [], source: dir, lokiSource: dir, outPath, motorsPath,
       extract: () => RAW(), lokiSheets: [{ file, rows: [['H90', 16, 0.250]] }], lokiHashes, sheetExits: [] })).toBe(1);
     expect(errors.join('\n')).toMatch(/Loki transcription source.*(changed|missing|unrecorded)/);
     if (change === 'missing') expect(errors[0]).toContain(`${dir}. Check --loki or LOKI_DATA`);
@@ -2100,7 +2174,7 @@ describe('main', () => {
     const folder = join(dir, 'DMS Motor Designs', '98mm');
     mkdirSync(folder, { recursive: true });
     const sheetExits = [{ motor: 'M1000W-L', file: '98mm/M1000W-L.pdf', sha256: createHash('sha256').update('first issue').digest('hex') }];
-    const run = () => { errors.length = 0; return main({ argv: [], source: dir, lokiSource: dir, outPath, extract: () => RAW(), lokiSheets: [], sheetExits }); };
+    const run = () => { errors.length = 0; return main({ tmtReadings: [], argv: [], source: dir, lokiSource: dir, outPath, extract: () => RAW(), lokiSheets: [], sheetExits }); };
     expect(run()).toBe(1);
     expect(errors.join('\n')).toMatch(/is missing: 98mm\/M1000W-L.pdf \(M1000W-L\)/);
     expect(errors[0]).toContain(`${dir}. Check --source or RCS_SCHEMATICS`);
@@ -2122,6 +2196,25 @@ describe('main', () => {
     expect(() => verifyLokiSources(dir, [{ file }], {
       [file]: createHash('sha256').update(bytes).digest('hex'),
     })).not.toThrow();
+  });
+
+  it.each(['missing', 'changed', 'unrecorded', 'unchanged'])('checks the %s Tripoli workbook before extraction', async state => {
+    const { main } = await builder();
+    const file = 'fixture.xls';
+    const bytes = 'original workbook bytes';
+    if (state !== 'missing') writeFileSync(join(dir, file), state === 'changed' ? 'replacement' : bytes);
+    const tmtHashes = state === 'unrecorded' ? {} : { [file]: createHash('sha256').update(bytes).digest('hex') };
+    const stop = new Error('stop before reading RCS drawings');
+    const extract = vi.fn(() => { throw stop; });
+    const run = () => main({ argv: ['--tmt', dir], source: dir, lokiSource: dir, lokiSheets: [], sheetExits: [],
+      tmtReadings: [{ file }], tmtHashes, extract });
+    if (state === 'unchanged') {
+      expect(run).toThrow(stop);
+    } else {
+      expect(run()).toBe(1);
+      expect(extract).not.toHaveBeenCalled();
+      expect(errors.join('\n')).toMatch(/Tripoli transcription source (missing|changed or unrecorded)/);
+    }
   });
 });
 

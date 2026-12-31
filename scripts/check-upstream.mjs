@@ -631,9 +631,8 @@ export async function checkMotorCorrections(getJson = json, corrections = MOTOR_
  * THE NOZZLE DATABASE, WHICH ONLY ONE MACHINE CAN REBUILD.
  *
  * `packages/app/src/data/nozzles.json` is a committed artifact built from
- * `docs/RCS Schematics` — local-only, gitignored, and read by a Python
- * extractor. So it cannot be regenerated on CI, on the laptop, or by anyone
- * else, and a test that FAILED on upstream drift would have blocked the weekly
+ * local RCS, Loki and Tripoli documents. The RCS set needs a Python
+ * extractor. CI lacks the documents, so a test that FAILED on upstream drift would have blocked the weekly
  * motor-refresh PR with no way to clear it (2026-09-08, from review). The test
  * reports that drift instead; this reports it again where a release is being
  * prepared, which is the one moment somebody can act on it.
@@ -686,11 +685,11 @@ function checkNozzles(readData = readFileSync) {
       flag(`nozzles.json ${noteField(String(r.designation))}: catalogue lists case ${noteField(motor.caseInfo || '(unknown)')}, nozzle case table used ${noteField(r.caseFamily || '(unknown)')}.`);
     }
     notes.push(`${new Set([...gone, ...renamed, ...resized, ...recased]).size} nozzle row(s) drifted against the catalogue — regenerate `
-      + 'with `node packages/app/scripts/build-nozzle-db.mjs` on the machine holding docs/RCS Schematics');
+      + 'with `node packages/app/scripts/build-nozzle-db.mjs` on the machine holding the nozzle source documents');
   }
 
   // COVERAGE, recomputed. The file states it per MANUFACTURER and then per
-  // casing diameter (two of them since 2026-09-13); anything a release note
+  // casing diameter. Anything a release note
   // says about "every N mm motor" has to come from here. `withExitDiameter` is
   // recomputed too, because a row is not a number — Loki's N3800 has a row and
   // no exit, and quoting rows as coverage would overstate it.
@@ -726,13 +725,14 @@ function checkNozzles(readData = readFileSync) {
   }
   if (!off.length) {
     const c98 = stated.AeroTech?.byCasingDiameterMm?.['98'];
-    const loki = stated.Loki?.byCasingDiameterMm ?? {};
-    const lokiExits = Object.values(loki).reduce((n, e) => n + e.withExitDiameter, 0);
-    const lokiPro = Object.values(loki).reduce((n, e) => n + e.inProduction, 0);
-    say('  ok   stated coverage matches the catalogue'
-      + (c98 ? ` (AeroTech 98 mm: ${c98.withExitDiameter} of ${c98.inProduction} in production${c98.missing?.length ? `, no row for ${c98.missing.join(' ')}` : ''}` : '')
-      + (lokiPro ? `; Loki: ${lokiExits} of ${lokiPro}` : '')
-      + (c98 ? ')' : ''));
+    const details = c98 ? [`AeroTech 98 mm: ${c98.withExitDiameter} of ${c98.inProduction} in production${c98.missing?.length ? `, no row for ${c98.missing.join(' ')}` : ''}`] : [];
+    for (const [maker, coverage] of Object.entries(stated)) {
+      if (maker === 'AeroTech') continue;
+      const sizes = Object.values(coverage.byCasingDiameterMm ?? {});
+      const inProduction = sizes.reduce((n, e) => n + e.inProduction, 0);
+      if (inProduction) details.push(`${maker}: ${sizes.reduce((n, e) => n + e.withExitDiameter, 0)} of ${inProduction}`);
+    }
+    say('  ok   stated coverage matches the catalogue' + (details.length ? ` (${details.join('; ')})` : ''));
   } else {
     for (const [maker, mm, e, s] of off) {
       flag(`nozzles.json coverage for ${maker} ${mm} mm says `
@@ -765,6 +765,7 @@ export async function checkNozzleSource(getJson = json, readData = readFileSync)
     const rows = new Map(ours.filter(r => r.manufacturer === maker).map(r => [r.motorId, r]));
     for (const [what, theirKey, ourKey] of [['exit', 'nozzleExitDiameter', 'exitDiameterM'], ['throat', 'nozzleThroatDiameter', 'throatDiameterM']]) {
       let same = 0, different = 0;
+      let comparableBaseline = 0;
       const other = [];
       const oneSide = { 'only thrustcurve.org': [], 'only this app': [] };
       for (const motor of body.results) {
@@ -773,6 +774,7 @@ export async function checkNozzleSource(getJson = json, readData = readFileSync)
         const theirs = size || undefined;
         const row = rows.get(motor.motorId), metres = row?.[ourKey];
         const mine = metres === undefined ? undefined : metres * 1000;
+        if (mine !== undefined && theirs !== undefined && row.exitSource !== 'tripoli-sheet') comparableBaseline++;
         if (theirs === undefined && mine === undefined) continue;
         const name = noteField(String(motor.designation));
         if (mine === undefined) oneSide['only thrustcurve.org'].push(name);
@@ -786,11 +788,13 @@ export async function checkNozzleSource(getJson = json, readData = readFileSync)
       }
       const listed = new Set(body.results.map(m => m.motorId));
       for (const [id, row] of rows) if (row[ourKey] !== undefined && !listed.has(id)) oneSide['only this app'].push(noteField(String(row.designation)));
-      const compared = same + different + other.length, expected = [...rows.values()].filter(row => row[ourKey] !== undefined).length;
-      if (!compared || compared < expected / 2) throw new Error(`only ${compared} of ${expected} ${maker} nozzle ${what}s could be compared: thrustcurve.org may have renamed the field or its motor ids`);
+      // The joint coverage floor was established for the existing sources.
+      // Tripoli's independent readings may be absent from ThrustCurve.
+      const expected = [...rows.values()].filter(row => row[ourKey] !== undefined && row.exitSource !== 'tripoli-sheet').length;
+      if (expected && comparableBaseline < expected / 2) throw new Error(`only ${comparableBaseline} of ${expected} ${maker} nozzle ${what}s could be compared: thrustcurve.org may have renamed the field or its motor ids`);
       checked++;
       if (other.length) say(`  note ${maker}: thrustcurve.org gives the ${what} of the motor's other published nozzle: ${other.join(', ')}`);
-      if (different) notes.push(`${different} ${maker} nozzle ${what}(s) differ from thrustcurve.org — check the maker's drawing, then correct the side that is wrong`);
+      if (different) notes.push(`${different} ${maker} nozzle ${what}(s) differ from thrustcurve.org. Check the cited nozzle source and catalogue record.`);
       else if (same) say(`  ok   ${maker}: all ${same} nozzle ${what}s that both publish are the same`);
       for (const [side, names] of Object.entries(oneSide)) if (names.length) say(`  note ${maker} nozzle ${what} on ${side}: ${names.join(', ')}`);
     }

@@ -2,7 +2,7 @@
  * Regenerates src/data/nozzles.json — commercial motor NOZZLE geometry, keyed
  * to the bundled motor catalogue.
  *
- * Usage: node packages/app/scripts/build-nozzle-db.mjs [--source "<folder>"] [--loki "<folder>"] [--report] [--allow-exit-changes]
+ * Usage: node packages/app/scripts/build-nozzle-db.mjs [--source "<folder>"] [--loki "<folder>"] [--tmt "<folder>"] [--report] [--allow-exit-changes]
  *
  * WHY THIS EXISTS (2026-09-08). v0.119 added RASAero's pressure-thrust term,
  * F(h) = F_curve(t) + A_exit x (101,325 - P(h)). A_exit is the stage's nozzle
@@ -2247,6 +2247,108 @@ export function lokiMotorRows(loki, sheets = LOKI_SHEETS, reloadList = LOKI_RELO
   return { lokiRows, lokiFromSheet, lokiSheetVsTable };
 }
 
+const TMT_FOLDER = 'Tripoli Motor Testing 1999-2000';
+const TMT_READ_ON = '2026-12-31';
+export const TMT_HASHES = {
+  'TMT99AECerts2NAR.xls': '865de41a212e530c3de3465e1524104f6200aaea9bdc7cdcb3c7b88b8e3021f3',
+  'CT_20Jun2000.xls': 'a403bf4217fe0461da04c01481d0e5c2a5b25a554d68e11308010b9c762b8138',
+  'RW_2000.xls': 'f991454b4290fb096cd106e3560c9edfd5b1c9395854cff191c8ef274eafbf83',
+};
+
+// These tests postdate Excel's fictitious 1900-02-29.
+const tmtTestDate = serial => new Date(Date.UTC(1899, 11, 30 + serial)).toISOString().slice(0, 10);
+
+// 2JET/3JET name nitrous injection ports in AeroTech's forward closure, with
+// one nozzle each. The sheets list several nozzles as "1(.229) | 2(.160)".
+// RATT H70H is excluded: 177.4 N s and 108 g on the sheet, versus 207.5 N s
+// and 145 g in the catalogue. I65W and H125W match by name and size despite
+// the impulse differences and I65W's propellant mass difference.
+// The four 2001 TRIPOLI_CESARONI throats remain comparison only by the owner's
+// 2026-10-02 ruling. The three Cesaroni motors below are different retired
+// records with stated exits. These sheets fill gaps only for retired motors.
+const tmtSheets = [
+  { file: 'TMT99AECerts2NAR.xls', sheet: 'Certified AeroTech 11-99', manufacturer: 'AeroTech', year: 1999, rows: [
+    // Spreadsheet row, sheet designation, catalogue ID and designation,
+    // casing mm, throat in, exit in, impulse N s, propellant g, test date serial.
+    [4, 'H55W-SML', '5f4294d20002310000000076', 'H55W', 29, 0.169, 0.330, 162.3, 99.7, 36078],
+    [14, 'I65W-Plug', '5f4294d2000231000000009d', 'I65W', 54, 0.265, 0.500, 665.2, 410.0, 35714,
+      'The sheet lists 665.2 N·s and 410 g of propellant. The catalogue has 630.5 N·s and 369.7 g.'],
+    [15, 'I132W-ML', '5f4294d200023100000000a7', 'I132W', 38, 0.375, 0.563, 610.7, 376.4, 35904],
+    [26, 'J145H-2J', '5f4294d200023100000000e7', 'J145H_2JET_STD', 54, 0.300, 0.800, 825.7, 409.5, 36456],
+    [28, 'J350W-SML', '5f4294d2000231000000010e', 'J350W-OLD', 38, 0.292, 0.689, 697.4, 381.1, 35995],
+    [35, 'K485HW-3J', '5f4294d20002310000000142', 'K485H-3JET', 54, 0.562, 1.125, 1686.8, 923.4, 36415],
+  ] },
+  { file: 'TMT99AECerts2NAR.xls', sheet: 'In Process 11-99', manufacturer: 'AeroTech', year: 1999, rows: [
+    [11, 'H45W-10/15', '5f4294d20002310000000073', 'H45W', 38, 0.228, 0.369, 289.3, 197.4, 35946],
+    [12, 'H70W-6/10/14', '5f4294d20002310000000079', 'H70W', 29, 0.202, 0.444, 214.8, 126, 35994],
+    [15, 'H125W-SML', '5f4294d20002310000000082', 'H125W', 29, 0.265, 0.45, 321.8, 185.7, 35714,
+      'The sheet lists 321.8 N·s. The catalogue has 299.4 N·s.'],
+  ] },
+  { file: 'CT_20Jun2000.xls', sheet: 'Data To Cert List', manufacturer: 'Cesaroni', year: 2000, rows: [
+    [7, '540I240-15A', '5f4294d200023100000000c0', 'I240', 38, 0.323, 0.743, 555.8, 279.0, 36694],
+    [8, '670J300-15A', '5f4294d20002310000000105', 'J300', 38, 0.368, 0.750, 693.8, 345.4, 36695],
+    [9, '800J360-15A', '5f4294d20002310000000112', 'J360', 38, 0.397, 0.750, 825.7, 413.1, 36695],
+  ] },
+  { file: 'RW_2000.xls', sheet: 'Data To Cert List', manufacturer: 'RATT', year: 2000, rows: [
+    [5, 'I80H', '5f4294d2000231000000009f', 'I80', 29, 0.265, 0.55, 367.9, 221.8, 36680],
+    [6, 'I90LH', '5f4294d200023100000000a1', 'I90L', 29, 0.265, 0.55, 485.2, 289.3, 36680],
+    [7, 'K240H', '5f4294d20002310000000130', 'K240H', 64, 0.46, 1.0, 1844.7, 1291.956, 36680],
+  ] },
+];
+
+export const TMT_READINGS = tmtSheets.flatMap(({ file, sheet, manufacturer, year, rows }) => rows.map(
+  ([row, sheetDesignation, motorId, designation, casingDiameterMm, throatIn, exitIn, impulseNs, propellantG, serial, discrepancy]) =>
+    ({ file, sheet, manufacturer, year, row, sheetDesignation, motorId, designation, casingDiameterMm, throatIn, exitIn,
+      impulseNs, propellantG, testDate: tmtTestDate(serial), discrepancy }),
+));
+
+export function verifyTmtSources(source, readings = TMT_READINGS, hashes = TMT_HASHES) {
+  for (const file of new Set(readings.map(row => row.file))) {
+    const path = join(source, file);
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
+      throw new BuildRefused([`Tripoli transcription source missing: ${path}. Check --tmt or restore the workbook.`]);
+    }
+    if (createHash('sha256').update(readFileSync(path)).digest('hex') !== hashes[file]) {
+      throw new BuildRefused([`Tripoli transcription source changed or unrecorded: ${file}. Review the workbook, transcription and hash together.`]);
+    }
+  }
+}
+
+function tmtMotorRows(readings, byMotorId, existingRows) {
+  const existingIds = new Set(existingRows.map(row => row.motorId));
+  const seen = new Set();
+  return readings.map(reading => {
+    const { motorId, designation, manufacturer, casingDiameterMm, throatIn, exitIn, year, discrepancy } = reading;
+    const refuse = reason => { throw new BuildRefused([`${reading.file}, ${reading.sheet}, row ${reading.row} (${manufacturer} ${designation}): ${reason}.`]); };
+    const motor = byMotorId.get(motorId);
+    if (!motor) refuse(`unknown motorId ${motorId}`);
+    if (motor.manufacturerAbbrev !== manufacturer) refuse(`catalogue manufacturer is ${motor.manufacturerAbbrev}`);
+    if (motor.designation !== designation) refuse(`catalogue designation is ${motor.designation}`);
+    if (motor.availability !== 'OOP') refuse('catalogue motor is not out of production');
+    if (existingIds.has(motorId)) refuse('motor already has a nozzle row');
+    if (seen.has(motorId)) refuse('duplicate Tripoli transcription');
+    if (motor.diameter !== casingDiameterMm) refuse(`catalogue casing is ${motor.diameter} mm, workbook casing is ${casingDiameterMm} mm`);
+    const throatDiameterM = round6(inToM(throatIn));
+    const exitDiameterM = round6(inToM(exitIn));
+    if (![throatIn, exitIn].every(Number.isFinite) || throatDiameterM <= 0 || exitIn < throatIn
+      || exitDiameterM * 1000 > casingDiameterMm) refuse('unusable nozzle dimensions');
+    seen.add(motorId);
+    const exitFrom = `Tripoli Motor Testing's ${year} certification data, kept by Sue McMurray`;
+    const row = {
+      motorId, manufacturer, designation, catalogDesignation: designation, commonName: motor.commonName,
+      caseFamily: motor.caseInfo ?? 'no case stated', casingDiameterMm,
+      exitDiameterM, exitDiameterIn: exitIn, throatDiameterM, throatDiameterIn: throatIn,
+      exitSource: 'tripoli-sheet',
+      exitConfidence: 'medium',
+      // The source line and `source` credit Tripoli and Sue McMurray; this says what kind of figure it is.
+      confidenceNote: `This figure comes from a certification test sheet, not from the maker.${discrepancy ? ` ${discrepancy}` : ''}`,
+      provenance: { exitFrom },
+    };
+    motorSourceDates.set(row, [{ source: exitFrom, date: TMT_READ_ON }]);
+    return row;
+  });
+}
+
 /**
  * THE COMPOSITION: the extractor's output and the motor catalogue in,
  * nozzles.json's document out, with what the run report prints beside it.
@@ -2260,6 +2362,7 @@ export function buildNozzleDb({
   lokiSheets = LOKI_SHEETS, lokiReloadList = LOKI_RELOAD_LIST, observations = DMS_SHEET_OBSERVATIONS, measured = MEASURED_NOZZLES,
   sheetJoins = SHEET_CATALOGUE_JOINS, instructionRows = INSTRUCTION_SHEET_NOZZLES, storePages = STORE_PAGES_READ_LIVE,
   sheetExits = SHEET_DRAWN_EXITS,
+  tmtReadings = [],
 }) {
   requireSourceDate('AeroTech RCS download', RCS_DOWNLOAD_DATE);
   requireSourceDate('Loki Tech Info', LOKI_TECH_INFO_READ_ON);
@@ -2377,7 +2480,9 @@ export function buildNozzleDb({
     ]);
   }
   const measuredIds = new Set(measuredRows.map((m) => m.motorId));
-  const motorRows = [...publishedRows.filter((m) => !measuredIds.has(m.motorId)), ...measuredRows];
+  const existingRows = [...publishedRows.filter((m) => !measuredIds.has(m.motorId)), ...measuredRows];
+  const tmtRows = tmtMotorRows(tmtReadings, byMotorId, existingRows);
+  const motorRows = [...existingRows, ...tmtRows];
   motorRows.sort((a, b) => a.manufacturer.localeCompare(b.manufacturer, 'en')
     || a.designation.localeCompare(b.designation, 'en')
     || a.caseFamily.localeCompare(b.caseFamily, 'en'));
@@ -2442,8 +2547,8 @@ export function buildNozzleDb({
     // fixing the pattern moves no number in the file today; it makes the
     // fallback work the first time a letter and a sheet disagree about the
     // suffix, which is the case it was written for.
-    const row = motorRows.find((r) => r.designation === stem)
-      ?? motorRows.find((r) => r.designation.startsWith(stem.replace(/-PS?$/, '')));
+    const row = motorRows.find((r) => r.exitSource !== 'tripoli-sheet' && r.designation === stem)
+      ?? motorRows.find((r) => r.exitSource !== 'tripoli-sheet' && r.designation.startsWith(stem.replace(/-PS?$/, '')));
     return {
       designation: c.designation,
       certFile: c.file,
@@ -2609,7 +2714,8 @@ export function buildNozzleDb({
     .filter(m => !lokiRowIds.has(m.motorId) && Object.hasOwn(lokiRowlessReasons, m.designation))
     .map(m => `${m.designation}: ${lokiRowlessReasons[m.designation]}`).sort().join(' ');
   const coveredIds = new Set(motorRows.map(m => m.motorId).filter(Boolean));
-  const missingMotors = [...AEROTECH, ...LOKI].filter(m => !coveredIds.has(m.motorId));
+  const coverageMakers = new Set(['AeroTech', 'Loki', ...tmtRows.map(row => row.manufacturer)]);
+  const missingMotors = motorsDb.motors.filter(m => coverageMakers.has(m.manufacturerAbbrev) && !coveredIds.has(m.motorId));
   const groupUncovered = (labelCase) => {
     const by = new Map();
     for (const m of missingMotors) {
@@ -2626,8 +2732,8 @@ export function buildNozzleDb({
     : m.type ? `${m.type} (case unknown)` : 'case and motor type unknown'));
   const db = {
     generated: sourceDate,
-    source: 'Blocks with exitSource "measured" use Mountain Man Rockets\' own caliper measurements, and all other blocks use manufacturer documents from AeroTech / RCS Rocket Motor Components and Loki Research.',
-    sourceNote: 'docs/RCS Schematics and docs/Loki Data (both LOCAL-ONLY, gitignored). Regenerate with packages/app/scripts/build-nozzle-db.mjs.',
+    source: 'Blocks with exitSource "measured" use Mountain Man Rockets\' caliper measurements. Blocks with exitSource "tripoli-sheet" use Tripoli Motor Testing certification data kept by Sue McMurray. Other blocks use manufacturer documents from AeroTech / RCS Rocket Motor Components and Loki Research.',
+    sourceNote: 'docs/RCS Schematics, docs/Loki Data and docs/Motor Testing Docs/Tripoli Motor Testing 1999-2000 (all LOCAL-ONLY, gitignored). Regenerate with packages/app/scripts/build-nozzle-db.mjs.',
     catalogueGenerated: motorsDb.generated,
     rule: 'A dash number drills the THROAT; the moulded EXIT is unchanged — AeroTech\'s own note, printed on 14 of the 23 nozzle drawing files. The 98mm 01800 "M" mould is the documented exception (1.750 in exit against the base 0.900 in) and is resolved from part-specific sources.',
     counts: {
@@ -2698,6 +2804,7 @@ export function buildNozzleDb({
       lokiRowsWithExit: lokiExitIds.size,
       lokiRowsFromReloadList: outputLokiRows.filter((m) => m.exitSource === 'loki-reload-list').length,
       lokiRowsFromCaseTable: outputLokiRows.filter((m) => m.exitSource === 'loki-case-table').length,
+      tripoliSheetRows: tmtRows.length,
       catalogueLoki: LOKI.length,
       catalogueLokiInProduction: LOKI.filter((m) => m.availability !== 'OOP').length,
     },
@@ -2709,20 +2816,23 @@ export function buildNozzleDb({
         + (lokiWithoutExit.length ? ` Exit still unknown for ${lokiWithoutExit.join(', ')}. `
           + 'See the motor notes for throat-only rows and uncovered for motors with no row.' : '')
         + (lokiRowlessNotes ? ` ${lokiRowlessNotes}` : ''),
-      Cesaroni: 'No published nozzle exit diameter found in the 2026-10-01 re-check. Four 2001 Tripoli throat '
+      Cesaroni: 'The app has no exit figures from Cesaroni. '
+        + (tmtRows.some(row => row.manufacturer === 'Cesaroni')
+          ? 'Tripoli Motor Testing sheets supply exits for retired Cesaroni motors. ' : '')
+        + 'Four 2001 Tripoli throat '
         + 'readings are recorded in crossCheck.tripoliCesaroni for comparison only (owner ruling 2026-10-02); '
         + 'three identify catalogue motors, two OOP, and 133G69-A is unmatched. None supplies an exit or affects '
-        + 'pressure thrust or power-on drag. Current exits still require measurements or Cesaroni in writing.',
+        + 'pressure thrust or power-on drag.',
       AeroTechSingleUse: `AeroTech publish an assembly drawing for RELOADABLE motors, because the drawing is the reload kit's parts list — that is the "Motor Assembly Drawings" folder. SINCE 2026-09-13 THE SINGLE-USE DMS LINE IS READ TOO, from "DMS Motor Designs": 51 sheets, 29 mm to 152 mm, in the identical LIST OF MATERIAL format and naming the same nozzle part families, which is worth ${dmsWithExit} more motors with a published exit. That folder was FOUND on 2026-09-08 and left unread for five days behind a deferral ("adding a document family is a decision rather than a fix") that was recorded here and never actually put to the owner — he asked why on 2026-09-13 and there was no good answer. STILL NOT COVERED: ${uncoveredInProd} in-production AeroTech motors have no row here, because no document this build reads joins a nozzle to them. By the catalogue's own type (\`coverage.byManufacturer.AeroTech.missingByType\`): ${uncoveredByType} Every one is named in \`uncovered\` too. Until 2026-10-01 this sentence was written by hand and called them all the older single-use line, with neither a reload kit nor a DMS sheet; that day 12 of the 40 were reload kits or DMS motors.`,
     },
     coverage: {
       note: 'What this file covers, per MANUFACTURER and then per motor CASING DIAMETER, counted from motors.json at build time rather than written down. A hand-written coverage claim is exactly how "every 98 mm motor" reached a release note while four in-production 98 mm motors had no row here (M1305M, M1340W, N1975W-PS, O5500X-PS). "inProduction" is the rows this catalogue does not mark OOP; "withNozzleRow" is how many have a row here and "withExitDiameter" how many of those carry the number the app actually needs — they differ where a row exists with no exit (an aerospike, or a Loki motor larger than Loki\'s published exit table). Every motor short of a row is named, and named again in `uncovered`; "missingByType" names the same motors by the catalogue\'s own type ("SU", "reload", "hybrid") and then by casing diameter.',
-      byManufacturer: {
-        AeroTech: { byCasingDiameterMm: coverageFor(AEROTECH), missingByType: aerotechMissing },
-        Loki: { byCasingDiameterMm: coverageFor(LOKI), missingByType: missingByTypeFor(LOKI) },
-      },
+      byManufacturer: Object.fromEntries([...coverageMakers].sort().map(maker => {
+        const motors = motorsDb.motors.filter(m => m.manufacturerAbbrev === maker);
+        return [maker, { byCasingDiameterMm: coverageFor(motors), missingByType: missingByTypeFor(motors) }];
+      })),
     },
-    // Which AeroTech motors are NOT here, grouped by the case they belong to.
+    // Motors without a row, grouped by maker and case.
     // Computed rather than written down, so it cannot go stale against a
     // motors.json refresh, and stated in the file because "no row" and "no data"
     // look identical to a consumer that cannot see this list.
@@ -2811,6 +2921,7 @@ export function printReport({ db, certCheck, contradicted, unresolved, unmatched
   console.log(`  of the IN-PRODUCTION AeroTech   ${c.aerotechMatchedInProduction} (${pct(c.aerotechMatchedInProduction, c.catalogueAeroTechInProduction)} of ${c.catalogueAeroTechInProduction})`);
   console.log(`  of the IN-PRODUCTION Loki       ${c.lokiMatchedInProduction} (${pct(c.lokiMatchedInProduction, c.catalogueLokiInProduction)} of ${c.catalogueLokiInProduction})`);
   console.log(`  with an exit diameter           ${c.motorsWithExit}`);
+  if (c.tripoliSheetRows) console.log(`    Tripoli Motor Testing sheets  ${c.tripoliSheetRows}`);
   // ONE POPULATION PER HEADING (2026-09-14, from review). This loop counted ALL rows while
   // printed as an indented subdivision of "with an exit diameter", so the report read
   // `with an exit diameter 287` over `high 238 / medium 48 / low 1 / none 10` - 238+48+1 = 287,
@@ -2876,16 +2987,7 @@ AeroTech DMS single-use: ${c.dmsDrawings} sheets read`);
 
   const uncoveredGroups = Object.entries(uncoveredReport);
   const uncoveredTotal = uncoveredGroups.reduce((a, [, v]) => a + v.length, 0);
-  // `uncovered` has held BOTH makers since v0.127, so this label was wrong too —
-  // it printed 80 under an "AeroTech" heading when AeroTech's own count is 76
-  // (2026-09-13, from review). Same shape as the percentage above: a figure that
-  // grew a second manufacturer and kept its old name.
-  // GROUPED, NOT PREFIX-MATCHED-AND-SUBTRACTED (2026-09-14, from review). This filtered on
-  // `k.startsWith('AeroTech')` and called the REMAINDER Loki - correct only while exactly two
-  // makers exist, and `db.gaps` already names Cesaroni as a live gap. The first third
-  // manufacturer would have had its motors printed as Loki's: the identical fault the comment
-  // two lines up describes, reintroduced one line below it. The key's first token IS the
-  // manufacturer, so group by it and let a new maker appear on its own line.
+  // The group key starts with the manufacturer's catalogue abbreviation.
   const uncoveredByMaker = new Map();
   for (const [k, v] of uncoveredGroups) {
     const maker = k.split(/[\s/]/)[0];
@@ -2980,9 +3082,12 @@ export function main({
   source,
   // Transcribed sheets must match their recorded source bytes before reuse.
   lokiSource,
+  tmtSource,
   report,
   lokiSheets = LOKI_SHEETS,
   lokiHashes = LOKI_SHEET_HASHES,
+  tmtReadings = TMT_READINGS,
+  tmtHashes = TMT_HASHES,
   sheetExits = SHEET_DRAWN_EXITS,
   outPath = OUT,
   publishedPath = OUT,
@@ -2996,11 +3101,11 @@ export function main({
   })),
 } = {}) {
   for (const [i, flag] of argv.entries()) {
-    if (['--source', '--loki'].includes(flag)
+    if (['--source', '--loki', '--tmt'].includes(flag)
       && (!argv[i + 1] || argv[i + 1].startsWith('--'))) throw new Error(`${flag} requires a value`);
   }
   const { values } = parseArgs({ args: argv, options: {
-    source: { type: 'string' }, loki: { type: 'string' }, report: { type: 'boolean' },
+    source: { type: 'string' }, loki: { type: 'string' }, tmt: { type: 'string' }, report: { type: 'boolean' },
     'allow-exit-changes': { type: 'boolean' },
   } });
   for (const [key, value] of Object.entries(values)) {
@@ -3024,6 +3129,14 @@ export function main({
   let built;
   try {
     verifyLokiSources(lokiSource, lokiSheets, lokiHashes);
+    if (tmtReadings.length) {
+      tmtSource ??= values.tmt;
+      if (tmtSource === undefined) {
+        const docs = referenceDir('Motor Testing Docs', { repoRoot: join(here, '..', '..', '..') });
+        tmtSource = docs ? join(docs, TMT_FOLDER) : TMT_FOLDER;
+      }
+      verifyTmtSources(tmtSource, tmtReadings, tmtHashes);
+    }
     // The extractor reads an instruction sheet only when it is named here.
     verifySheetExits(source, sheetExits);
     const raw = extract(source, INSTRUCTION_SHEET_NOZZLES.map((e) => e.file));
@@ -3036,7 +3149,7 @@ export function main({
     }
     verifyPublishedAssemblyDrawings(raw, published, source);
     const motorsDb = JSON.parse(readFileSync(motorsPath, 'utf8'));
-    built = build({ raw, motorsDb, lokiSheets, sheetExits });
+    built = build({ raw, motorsDb, lokiSheets, sheetExits, tmtReadings });
     verifyPublishedExits(published, built.db, values['allow-exit-changes']);
   } catch (err) {
     if (!(err instanceof BuildRefused)) throw err;

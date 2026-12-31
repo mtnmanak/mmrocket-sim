@@ -55,6 +55,7 @@ import { useCatalogue } from './useCatalogue.js';
  */
 type NozzleFieldMotor = { motorId: string; count: number; label?: string; statedNozzleExitM?: number };
 type NozzleFieldEntry = NozzleEntry & { fromDesignFile?: true };
+const TRIPOLI = 'Tripoli Motor Testing';
 
 function nozzleSources(entry: NozzleEntry): string {
   if (entry.exitSource === 'measured') return ` ${entry.drawings[0] || entry.exitFrom || 'Measured from the hardware'}.`;
@@ -176,6 +177,12 @@ export function NozzleField({
   // prevent (2026-09-21).
   const fromFile = entry?.fromImportedFile === true;
   const measured = entry?.exitSource === 'measured';
+  const tripoli = entry?.exitSource === 'tripoli-sheet';
+  const tripoliCredit = mixed
+    ? entries?.some(source => source?.exitSource === 'tripoli-sheet') ? `including ${TRIPOLI} data` : null
+    : tripoli ? `from ${TRIPOLI}` : null;
+  const automaticTripoli = automatic !== null
+    && entries?.slice(0, firingMotors.length).some(source => source?.exitSource === 'tripoli-sheet');
   const fromDesignFile = entry?.fromDesignFile === true;
   const usesMotorSources = mixed || measured;
   const statedFor = entry?.designation || motorLabel;
@@ -220,12 +227,14 @@ export function NozzleField({
         {hasUnlitMotors && firingMotors.length === 0 && ' No installed motor is set to ignite in this stage.'}
       </p>
       {exitDiameterM === 0 && <p className="comp-stats" data-nozzle="off">Nozzle effects are off.</p>}
-      {exitDiameterM == null && mismatchedCasing && <Note as="p" tier="caution">The catalogue casing size changed. The published nozzle exit for the earlier casing is unavailable for automatic thrust correction. Check your hardware and enter its exit diameter here.</Note>}
+      {exitDiameterM == null && mismatchedCasing && <Note as="p" tier="caution">The catalogue casing size changed. The nozzle exit on file for the earlier casing is unavailable for automatic thrust correction. Check your hardware and enter its exit diameter here.</Note>}
       {mixed && published !== null && entries && (
         <ul className="comp-stats" data-nozzle="sources">
           {entries.map((source, i) => source && <li key={i}>
-            {noteField(motors[i]?.label ?? `Motor ${i + 1}`)}: {motors[i]?.count} × {ui(source.exitDiameterM)} — {source.fromDesignFile ? 'stated in the design file' : source.fromImportedFile
-              ? 'imported motor file' : source.exitSource === 'measured' ? 'nozzle measurement' : source.manufacturer}
+            {noteField(motors[i]?.label ?? `Motor ${i + 1}`)}: {motors[i]?.count} × {ui(source.exitDiameterM)}
+            {source.exitSource === 'tripoli-sheet' ? ` from ${TRIPOLI}`
+              : ` — ${source.fromDesignFile ? 'stated in the design file' : source.fromImportedFile
+                ? 'imported motor file' : source.exitSource === 'measured' ? 'nozzle measurement' : source.manufacturer}`}
             {source.nozzlePartNo ? `, nozzle ${source.nozzlePartNo}` : ''}
             {'.'}{nozzleSources(source)}
             {source.confidence !== 'high' && ' Read at lower confidence.'}
@@ -236,11 +245,13 @@ export function NozzleField({
       )}
       {matches && entry && (
         <p className="comp-stats" style={{ margin: '3px 0 0' }} data-nozzle="published">
-          {exitDiameterM === null && 'Automatic: '}{ui(published)} — {clustered ? `equivalent exit from ${usesMotorSources ? 'the motor sources' : fromDesignFile ? 'the design file' : fromFile ? 'the imported motor file' : `${maker} data`}` : fromDesignFile
+          {exitDiameterM === null && 'Automatic: '}{ui(published)}{tripoliCredit ? '. ' : ' — '}
+          {clustered ? tripoliCredit ? `Equivalent exit ${tripoliCredit}`
+            : `equivalent exit from ${usesMotorSources ? 'the motor sources' : fromDesignFile ? 'the design file' : fromFile ? 'the imported motor file' : `${maker} data`}` : fromDesignFile
             ? `stated in the design file${statedFor ? ` for “${noteField(statedFor)}”` : ''}` : fromFile
             ? `from the motor file you imported${motorLabel ? ` for ${noteField(motorLabel)}` : ''}`
             : measured ? `a measurement of the nozzle itself for ${measuredMotor}, not a published figure`
-              : `${entry.exitSource === 'assembly-drawing' ? `read from ${maker}\u2019s drawing` : `${maker}\u2019s published figure`}${motorLabel ? ` for ${noteField(motorLabel)}` : ''}`}
+              : `${tripoli ? `From ${TRIPOLI}` : entry.exitSource === 'assembly-drawing' ? `read from ${maker}\u2019s drawing` : `${maker}\u2019s published figure`}${motorLabel ? ` for ${noteField(motorLabel)}` : ''}`}
           {!mixed && entry.nozzlePartNo ? `, nozzle ${entry.nozzlePartNo}` : ''}.
           {clustered && !mixed && ` One motor's exit: ${ui(entry.exitDiameterM)}.`}
           {clustered && ` Exit areas summed over the ${motors.reduce((n, m) => n + m.count, 0)} ${hasUnlitMotors ? exitDiameterM === null ? 'motors that can ignite' : 'installed motors' : 'motors'} ${parallel ? 'in one strap-on' : 'in this stage'}.`}
@@ -250,9 +261,10 @@ export function NozzleField({
       )}
       {differs && entry && (
         <p className="field-caution" style={{ margin: '3px 0 0' }} data-nozzle="disagrees">
-          <strong>This design says {ui(exitDiameterM)}; {clustered ? `the equivalent from the motor sources is ${ui(published)}` : fromDesignFile ? `the design file states ${ui(published)}` : fromFile
+          <strong>This design says {ui(exitDiameterM)}{tripoliCredit ? '. ' : '; '}
+            {clustered ? `${tripoliCredit ? 'The' : 'the'} equivalent ${tripoliCredit ?? 'from the motor sources'} is ${ui(published)}` : fromDesignFile ? `the design file states ${ui(published)}` : fromFile
             ? `the motor file you imported says ${ui(published)}`
-            : measured ? `a measurement of the nozzle says ${ui(published)}` : `${maker} publish ${ui(published)}`}</strong>
+            : measured ? `a measurement of the nozzle says ${ui(published)}` : tripoli ? `${TRIPOLI} lists ${ui(published)}` : `${maker} publish ${ui(published)}`}</strong>
           {!mixed && motorLabel ? ` for ${noteField(motorLabel)}` : ''}
           {!mixed && entry.nozzlePartNo ? ` (nozzle ${entry.nozzlePartNo})` : ''}.
           {firingMotors.length > 0 && ' Under Rogers Kbf, Auto, Supersonic and Hybrid, the exit area affects base drag and the pressure correction. That correction can raise thrust below standard sea-level pressure or lower it above, so the difference can change apogee.'}
@@ -265,7 +277,8 @@ export function NozzleField({
             onClick={event => {
               handoffFocusAfterCommit(event.currentTarget, () => onCommit(null, true), () => document.getElementById(inputId));
             }}>
-            {hasUnlitMotors ? `Use automatic${automatic === null ? '' : ` (${ui(automatic)})`}`
+            {tripoliCredit && !hasUnlitMotors ? `Use ${clustered ? 'equivalent ' : ''}${ui(published)} ${tripoliCredit}`
+              : hasUnlitMotors ? `Use automatic${automatic === null ? '' : ` (${ui(automatic)})`}${automaticTripoli ? ` with ${TRIPOLI} data` : ''}`
               : `Use ${clustered ? 'equivalent' : measured ? 'measured' : fromDesignFile ? "the design file's" : `${fromFile ? 'the file' : maker}’s`} ${ui(published)}`}
           </button>
         </p>
