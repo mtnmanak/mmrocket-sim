@@ -882,25 +882,26 @@ final class ComponentFactory {
         switch (str(node, "type", "")) {
             case "transition": {
                 Transition t = (Transition) child;
+                // Two automatic ends that face each other have no size: the kernel answers -1,
+                // and squares it. They fly at its default radius, the size at which the app
+                // draws them. The neighbour's end then follows this one.
+                if (t.getForeRadius() < 0) {
+                    t.setForeRadius(info.openrocket.core.rocketcomponent.SymmetricComponent.DEFAULT_RADIUS);
+                }
+                if (t.getAftRadius() < 0) {
+                    t.setAftRadius(info.openrocket.core.rocketcomponent.SymmetricComponent.DEFAULT_RADIUS);
+                }
                 // The body wall clamps to the wider end. create() has set it against the
                 // 25 mm default of an automatic end; here the ends are known. The filled
-                // flag follows, because setThickness clears it. Two automatic ends that
-                // face each other have no size at all (-1): then nothing here may clamp
-                // against them, and the default of create() stays.
-                if (Math.max(t.getForeRadius(), t.getAftRadius()) > 0) {
-                    t.setThickness(dbl(node, "thickness", 0.002));
-                    t.setFilled(bool(node, "filled", false));
-                }
+                // flag follows, because setThickness clears it.
+                t.setThickness(dbl(node, "thickness", 0.002));
+                t.setFilled(bool(node, "filled", false));
                 // K15: shoulder walls and caps need thickness to carry mass.
                 // Set it after radius, whose setter clamps the existing wall;
                 // absent keys must leave the kernel's zero default untouched.
                 double fShR = dbl(node, "foreShoulderRadius", Double.NaN);
                 if (!Double.isNaN(fShR)) {
-                    if (t.getForeRadius() >= 0) {
-                        t.setForeShoulderRadius(fShR);
-                    } else {
-                        t.setForeShoulderRadius(Math.min(fShR, info.openrocket.core.rocketcomponent.SymmetricComponent.DEFAULT_RADIUS), false);
-                    }
+                    t.setForeShoulderRadius(fShR);
                 }
                 double fShT = dbl(node, "foreShoulderThickness", Double.NaN);
                 if (!Double.isNaN(fShT)) {
@@ -908,11 +909,7 @@ final class ComponentFactory {
                 }
                 double aShR = dbl(node, "aftShoulderRadius", Double.NaN);
                 if (!Double.isNaN(aShR)) {
-                    if (t.getAftRadius() >= 0) {
-                        t.setAftShoulderRadius(aShR);
-                    } else {
-                        t.setAftShoulderRadius(Math.min(aShR, info.openrocket.core.rocketcomponent.SymmetricComponent.DEFAULT_RADIUS), false);
-                    }
+                    t.setAftShoulderRadius(aShR);
                 }
                 double aShT = dbl(node, "aftShoulderThickness", Double.NaN);
                 if (!Double.isNaN(aShT)) {

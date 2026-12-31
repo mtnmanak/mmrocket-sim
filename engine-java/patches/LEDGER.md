@@ -8,16 +8,17 @@
   transition end read the kernel's 25 mm default, so its shoulder was cut to 50 mm (SHOULDER-AUTO-1): 10.25 g instead of
   32.04 g on a 156 mm tube. A fin tab on a widening transition was cut to the radius at the wrong station.
 - **Change.** Bridge only (`api/ComponentFactory.java`, `api/OrkEngine.java`), no carved file. `attachChildren` queues these
-  setters, parents first. `buildRocket` attaches the whole tree, enables events (which places every part), runs the queue
-  with events off, and enables them again. One event per setter would be quadratic in the number of parts. The wall and the
+  setters, parents first. `buildRocket` attaches the whole tree and places every part, in two events (a clipped transition
+  keeps the profile of the first one). It runs the queue with events off and enables them again. One event per setter would be quadratic in the number of parts. The wall and the
   filled flag of a transition are set again there too, since the wall clamps to the wider end. Two automatic ends that face
-  each other have no size (-1): their shoulders keep the 25 mm limit of before (found in review: 107 kg otherwise).
+  each other have no size in the kernel (-1, which it squares: 67 kg for a body of 32 g, in 24.12's own rule too). They now
+  fly at the default radius of 25 mm, at which the app draws them.
 - **Reference.** OpenRocket 24.12 itself, loading 16 designs from `.ork` files: 15 equal to 0.002 g. Eight of them were wrong
-  before, and the seven that were right did not move. The sixteenth, a shoulder typed wider than its own part, is limited here on purpose (see the nose
-  branch of `create`).
-- **Who moves.** 1,069 design files opened with both kernels, 18,900 parts: none. The editor's
-  transition ends always hold a number, and the `.ork` reader turns `auto` into one. Automatic ends come only from a file
-  without the end's tag. The automatic diameter of a coupler or ring stays automatic on import.
+  before, and the seven that were right did not move. The sixteenth, a shoulder typed wider than its own part, is limited to that
+  end here on purpose (the comment in the nose branch of `create` covers both).
+- **Who moves.** 1,069 design files opened with both kernels, 18,900 parts: none. None of
+  them has an automatic transition end: a new transition starts with both diameters, and the `.ork` reader turns `auto` into
+  a number. Such an end comes only from a file without the tag. The automatic diameter of a coupler or ring stays automatic on import.
 - **Checks.** `packages/engine/src/settledDimensions.test.ts`.
 
 ## S4b-b1: canted fin roots beyond the tube radius

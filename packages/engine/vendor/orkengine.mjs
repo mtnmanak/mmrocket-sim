@@ -56149,27 +56149,21 @@ a_ComponentFactory_applySettledDimensions = ($child, $node) => {
             break b;
         }
         $t = $child;
-        if (jl_Math_max($t.$getForeRadius(), $t.$getAftRadius()) > 0.0) {
-            $t.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 0.002));
-            $t.$setFilled(a_JsonLite_bool($node, $rt_s(2085), 0));
-        }
+        if ($t.$getForeRadius() < 0.0)
+            $t.$setForeRadius(0.025);
+        if ($t.$getAftRadius() < 0.0)
+            $t.$setAftRadius(0.025);
+        $t.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 0.002));
+        $t.$setFilled(a_JsonLite_bool($node, $rt_s(2085), 0));
         $fShR = a_JsonLite_dbl($node, $rt_s(2177), NaN);
-        if (!(isNaN($fShR) ? 1 : 0)) {
-            if ($t.$getForeRadius() >= 0.0)
-                $t.$setForeShoulderRadius0($fShR);
-            else
-                $t.$setForeShoulderRadius(jl_Math_min($fShR, 0.025), 0);
-        }
+        if (!(isNaN($fShR) ? 1 : 0))
+            $t.$setForeShoulderRadius0($fShR);
         $fShT = a_JsonLite_dbl($node, $rt_s(2178), NaN);
         if (!(isNaN($fShT) ? 1 : 0))
             $t.$setForeShoulderThickness($fShT);
         $aShR = a_JsonLite_dbl($node, $rt_s(2179), NaN);
-        if (!(isNaN($aShR) ? 1 : 0)) {
-            if ($t.$getAftRadius() >= 0.0)
-                $t.$setAftShoulderRadius($aShR);
-            else
-                $t.$setAftShoulderRadius0(jl_Math_min($aShR, 0.025), 0);
-        }
+        if (!(isNaN($aShR) ? 1 : 0))
+            $t.$setAftShoulderRadius($aShR);
         $aShT = a_JsonLite_dbl($node, $rt_s(2180), NaN);
         if (!(isNaN($aShT) ? 1 : 0))
             $t.$setAftShoulderThickness($aShT);

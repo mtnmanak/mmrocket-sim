@@ -70,14 +70,21 @@ describe('dimensions set once every part has its place', () => {
     }
   });
 
-  it('keeps the 25 mm limit for two automatic ends that face each other', () => {
-    // The kernel gives such ends no size (-1). Only the shoulder is looked at: the body itself has no valid shape.
-    const facing = (n: Record<string, unknown>) => massG([stage(tube(0.05), transition(n),
-      node({ type: 'transition', shape: 'conical', length: 0.05, thickness: 0.002 }), tube(0.05))]);
-    const added = facing(shoulder('aft', 0.076)) - facing({});
-    const limited = massG([stage(tube(0.025), transition({ foreRadius: 0.025, aftRadius: 0.025, ...shoulder('aft', 0.025) }))])
-      - massG([stage(tube(0.025), transition({ foreRadius: 0.025, aftRadius: 0.025 }))]);
-    expect(added).toBeCloseTo(limited, 6);
+  it('flies two automatic ends that face each other at the default radius of 25 mm', () => {
+    // The kernel gives such ends no size (-1): the two bodies weighed 67 kg each, and a shoulder up to 107 kg more.
+    const pair = (end: Record<string, unknown>, next: Record<string, unknown>, extra: Record<string, unknown> = {}) => massG([stage(tube(0.05),
+      transition({ foreRadius: 0.05, ...end, ...extra }),
+      node({ type: 'transition', shape: 'conical', length: 0.05, thickness: 0.002, aftRadius: 0.05, ...next }), tube(0.05))]);
+    for (const extra of [{}, shoulder('aft', 0.076), { filled: true }, { thickness: 0.04 }]) {
+      const automatic = pair({}, {}, extra);
+      expect(automatic).toBeCloseTo(pair({ aftRadius: 0.025 }, { foreRadius: 0.025 }, extra), 9);
+      expect(automatic).toBeLessThan(500);
+    }
+    // The second of the two, seen from its own side.
+    const second = (end: Record<string, unknown>, own: Record<string, unknown>) => massG([stage(tube(0.05),
+      node({ type: 'transition', shape: 'conical', length: 0.05, thickness: 0.002, foreRadius: 0.05, ...end }),
+      transition({ aftRadius: 0.05, ...own }), tube(0.05))]);
+    expect(second({}, {})).toBeCloseTo(second({ aftRadius: 0.025 }, { foreRadius: 0.025 }), 9);
   });
 
   it('cuts a tab on a clipped transition by the final size of its automatic end', () => {
