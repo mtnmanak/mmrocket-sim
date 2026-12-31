@@ -170,6 +170,10 @@ const motorDia = (n: ComponentNode, defaultOuterRadius: number): number => {
 };
 const MASS = 1000; // g → kg
 
+// RockSim stores one construction flag and wall thickness for the whole part.
+const rktShoulderWall = (filled: boolean, bodyWall: number, shoulderRadius: number): number =>
+  filled ? shoulderRadius : bodyWall;
+
 /** Retaining the source count also retains diameter-derived packing on reopen. */
 export const rktRecoveryCount = (node: ComponentNode): number => {
   const count = nnum(node, 'rktRecoveryCount', 1);
@@ -1258,14 +1262,11 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     const radius = num(el, diameterTag, NaN) / RAD;
     if (Number.isFinite(length)) node[`${key}Length`] = length;
     if (Number.isFinite(radius)) node[`${key}Radius`] = radius;
-    // RockSim has one ConstructionType and WallThickness for the whole part,
-    // not a separate shoulder wall/solid flag (desktop *Handler.endHandler).
-    // In particular a hollow file must not acquire a solid catalogue shoulder.
-    if (node['filled'] === true) {
-      if (Number.isFinite(radius)) node[`${key}Thickness`] = radius;
-      else solidShouldersWithoutRadius.push({ node, key });
+    const filled = node['filled'] === true;
+    if (filled && !Number.isFinite(radius)) {
+      solidShouldersWithoutRadius.push({ node, key });
     } else {
-      node[`${key}Thickness`] = node['thickness'];
+      node[`${key}Thickness`] = rktShoulderWall(filled, nnum(node, 'thickness', 0.002), radius);
     }
   };
 
@@ -2858,7 +2859,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   // supplied. Even a hollow catalogue row cannot undo the file's solid flag.
   for (const { node, key } of solidShouldersWithoutRadius) {
     const radius = numOpt(node, `${key}Radius`);
-    if (radius !== undefined) node[`${key}Thickness`] = radius;
+    if (radius !== undefined) node[`${key}Thickness`] = rktShoulderWall(true, nnum(node, 'thickness', 0.002), radius);
   }
 
   // A nose cone's <BaseExtensionLen> becomes a real body tube directly behind it.
@@ -4413,6 +4414,25 @@ export function rktComponentInfo(
 const BULK_MATERIAL_TYPES = new Set(['nosecone', 'transition', 'bodytube', 'innertube', 'tubecoupler', 'centeringring',
   'bulkhead', 'engineblock', 'trapezoidfinset', 'ellipticalfinset', 'freeformfinset', 'tubefinset', 'launchlug']);
 
+// The kernel weighs a shoulder longer than Transition.MINFEATURE. If one shoulder of
+// a part has that length, it also counts the cap of a shorter one.
+const SHOULDER_MIN_FEATURE_M = 0.001;
+/**
+ * Does the shoulder come back with another wall, or without its cap? This compares the
+ * construction and not the mass: the kernel limits a shoulder to the end of its part, and
+ * an automatic end is another radius after the save. A wall and a cap can also trade the
+ * same mass and still move the balance point.
+ */
+function rktShoulderRebuilt(node: ComponentNode, key: string, bodyWall: number, hasSleeve: boolean): boolean {
+  const radius = nnum(node, `${key}Radius`, 0);
+  if (radius <= 0 || nnum(node, `${key}Length`, 0) <= 0 || !hasSleeve) return false;
+  const wall = Math.min(nnum(node, `${key}Thickness`, 0), radius);
+  const reopened = Math.min(rktShoulderWall(node['filled'] === true, bodyWall, radius), radius);
+  // A cap without a wall has no thickness, and a solid shoulder has no bore to close.
+  const capped = node[`${key}Capped`] === true && wall > 0 && wall < radius;
+  return capped || Math.abs(wall - reopened) > 1e-9;
+}
+
 /**
  * The material `node` flies for one density key (ComponentFactory): the
  * engine's default material when it states none — or, for a bulk density,
@@ -5034,7 +5054,26 @@ export function exportRkt(input: RktExportInput): string {
     return podAngle === null ? rotation : reducePi(rotation + podAngle);
   };
   let stampedPodAngles = false;
-  const emitPart = (node: ComponentNode, parent: ComponentNode | null) => {
+  const noteShoulderLoss = (node: ComponentNode, label: string, shoulders: string[], bodyWall: number) => {
+    if (!notes) return;
+    const hasSleeve = shoulders.some(key => nnum(node, `${key}Length`, 0) > SHOULDER_MIN_FEATURE_M);
+    const changed = shoulders.filter(key => rktShoulderRebuilt(node, key, bodyWall, hasSleeve));
+    if (!changed.length) return;
+    const key = changed[0];
+    const shoulder = changed.length > 1 ? 'Both shoulders' : key === 'foreShoulder' ? 'The front shoulder'
+      : key === 'aftShoulder' ? 'The rear shoulder' : 'The shoulder';
+    const construction = node['filled'] === true ? 'solid' : `with the ${label.toLowerCase()}'s wall thickness`;
+    const cap = changed.some(side => node[`${side}Capped`] === true) ? ' The file leaves out shoulder end caps.' : '';
+    const massOverride = numOpt(node, 'overrideMass') !== undefined;
+    const cgOverride = numOpt(node, 'overrideCGX') !== undefined;
+    const effect = massOverride && !cgOverride
+      ? ' The mass override can keep the mass fixed. The balance point can still change if recalculated.'
+      : massOverride || cgOverride ? ' This can change the mass and balance point when they are recalculated.'
+        : ' This can change the mass and balance point.';
+    notes.push(`${shoulder} on “${noteField(nameOr(node, label))}” will reopen ${construction} in .rkt.${cap}${effect} Save as .ork to keep the shoulder as designed.`);
+  };
+
+  const emitPart = (node: ComponentNode, parent: ComponentNode | null, shoulderLabel?: string) => {
     // common() takes `parent` for the middle-position conversion — passed on
     // every call, never held in a variable the children re-set (see rocksimXb).
     switch (node.type) {
@@ -5043,14 +5082,17 @@ export function exportRkt(input: RktExportInput): string {
         // transition it is (base forward, point aft, shoulder at the front),
         // exactly as desktop's exporter writes it (StageDTO.toNoseConeDTO).
         if (isTailCone(node)) {
-          emitPart(tailConeAsTransition(node), parent);
+          emitPart(tailConeAsTransition(node), parent, 'Tail cone');
           break;
         }
         emit('<NoseCone>');
+        const baseRadius = nnum(node, 'aftRadius', 0.012);
+        const bodyWall = nnum(node, 'thickness', 0.002);
+        noteShoulderLoss(node, 'Nose cone', ['shoulder'], bodyWall);
         common(node, parent, 'Nose cone');
         emit(`<Len>${axialLength(node) * LEN}</Len>`);
-        emit(`<BaseDia>${nnum(node, 'aftRadius', 0.012) * RAD}</BaseDia>`);
-        emit(`<WallThickness>${nnum(node, 'thickness', 0.002) * LEN}</WallThickness>`);
+        emit(`<BaseDia>${baseRadius * RAD}</BaseDia>`);
+        emit(`<WallThickness>${bodyWall * LEN}</WallThickness>`);
         emit(`<ShapeCode>${NOSE_SHAPE_TO_CODE[String(node['shape'] ?? 'ogive')] ?? 1}</ShapeCode>`);
         emit(`<ShapeParameter>${rktShapeParameter(String(node['shape'] ?? 'ogive'), node)}</ShapeParameter>`);
         emit(`<ConstructionType>${node['filled'] === true ? 0 : 1}</ConstructionType>`);
@@ -5069,27 +5111,18 @@ export function exportRkt(input: RktExportInput): string {
       }
       case 'transition': {
         emit('<Transition>');
-        // K15: RockSim has one wall thickness and no shoulder-cap fields.
-        if (['fore', 'aft'].some((side) => {
-          const key = `${side}Shoulder`;
-          const wall = node['filled'] === true
-            ? nnum(node, `${key}Radius`, 0) : nnum(node, 'thickness', 0.002);
-          return nnum(node, `${key}Length`, 0) > 0
-            && (nnum(node, `${key}Thickness`, 0) !== wall || node[`${key}Capped`] === true);
-        })) {
-          notes?.push(`Transition “${noteField(nameOr(node, 'Transition'))}”: .rkt uses the body wall thickness for both shoulders`
-            + ' (solid shoulders on a filled part) and cannot keep their end caps. Use .ork to preserve them.');
-        }
-        common(node, parent, 'Transition');
-        emit(`<Len>${axialLength(node) * LEN}</Len>`);
         // An automatic end goes out at the radius the kernel takes from the
         // neighbour (resolveTransitionRadii). Two automatic ends facing each
         // other use the same disclosed display/fabrication placeholder.
         const ends = transitionEnds(node);
         const displayed = displayTransitionEnds({ ...node, foreRadius: ends.fore, aftRadius: ends.aft });
+        const bodyWall = nnum(node, 'thickness', 0.002);
+        noteShoulderLoss(node, shoulderLabel ?? 'Transition', ['foreShoulder', 'aftShoulder'], bodyWall);
+        common(node, parent, 'Transition');
+        emit(`<Len>${axialLength(node) * LEN}</Len>`);
         emit(`<FrontDia>${displayed.fore * RAD}</FrontDia>`);
         emit(`<RearDia>${displayed.aft * RAD}</RearDia>`);
-        emit(`<WallThickness>${nnum(node, 'thickness', 0.002) * LEN}</WallThickness>`);
+        emit(`<WallThickness>${bodyWall * LEN}</WallThickness>`);
         emit(`<ShapeCode>${NOSE_SHAPE_TO_CODE[String(node['shape'] ?? 'conical')] ?? 0}</ShapeCode>`);
         // MUST follow <ShapeCode>: desktop's reader is SAX and its ShapeParameter
         // branch tests the shape type set when <ShapeCode> closed

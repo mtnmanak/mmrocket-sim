@@ -244,7 +244,6 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     parts(n => n.type === 'railbutton', 'Rail buttons, including their mass and drag, are omitted');
     parts(n => (n.type as string) === 'protuberance', 'Protuberances, including their mass and drag, are omitted');
     parts(n => n.type === 'fairing', 'Camera shrouds become mass objects; shape, aerodynamics and any separate mass override are not kept');
-    parts(n => n.type === 'nosecone' && has(n, 'shoulderThickness', 'shoulderCapped'), 'Nose shoulder walls and caps are not kept');
     parts(n => ['nosecone', 'transition'].includes(n.type) && String(n['shape'] ?? (n.type === 'nosecone' ? 'ogive' : 'conical')) === 'ogive'
       && has(n, 'shapeParameter'), 'Ogive shape parameters are not kept');
     parts(n => n.type === 'transition' && (has(n, 'clipped') || ['fore', 'aft'].some(side =>

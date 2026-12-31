@@ -751,7 +751,6 @@ const cases: [LossyFormat, string, ComponentNode, ComponentNode][] = [
   ['rkt', 'Rail buttons', { type: 'railbutton' }, { type: 'bodytube' }],
   ['rkt', 'Protuberances', { type: 'protuberance' } as unknown as ComponentNode, { type: 'bodytube' }],
   ['rkt', 'Camera shrouds', { type: 'fairing' }, { type: 'bodytube' }],
-  ['rkt', 'shoulder walls', { type: 'nosecone', shoulderThickness: 0.001 }, { type: 'nosecone' }],
   ['rkt', 'Ogive shape', { type: 'nosecone', shape: 'ogive', shapeParameter: 0.5 }, { type: 'nosecone' }],
   ['rkt', 'clipping', { type: 'transition', clipped: true }, { type: 'transition' }],
   ['rkt', 'Supersonic fin', { type: 'trapezoidfinset', airfoilSection: 'hexagonal' }, { type: 'trapezoidfinset', crossSection: 'rounded' }],
