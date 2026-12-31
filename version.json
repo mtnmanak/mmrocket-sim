@@ -1,5 +1,5 @@
 {
   "version": "0.295",
   "released": "2026-12-31",
-  "note": "Applying a RASAero simulation without a launch weight now says which stage has no figure; two false cautions are gone."
+  "note": "Applying a RASAero simulation that states no launch weight now names the stage without a figure; two false cautions are gone."
 }

@@ -1496,7 +1496,10 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // App.save covers it. The case fit moved with the shared CDX1 name matcher.
     // Lane B covers negative and zero transition fin dimensions, omitted negative drag
     // area, and the reported capped stage mass in the RASAero import tests.
-    'services/rasaeroFile.ts': 313,
+    // D30 F6-1: 313 -> 314, "far too low" in the note for a stage without a stated weight. Scope
+    // exemption: static advice about a missing figure; nothing is compared and no threshold changed.
+    // rasaeroConfigMass.test covers weight, CG, both, a refused figure and hand entry.
+    'services/rasaeroFile.ts': 314,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,
@@ -1679,7 +1682,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // RKT-12-1 adds a version explanation and splits the omitted-parts text from the shared entry.
     // rkt280 adds static help for omitted pods and guide records and rejected densities.
     // S1b-b4 adds “More than one” to explain how many mounts were free, with no physical threshold.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1 + 4 + 1,
+    // D30 F6-1: the last + 1 is the same static advice in the note's explanation.
+    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1 + 4 + 1 + 1,
     'services/motorMatch.ts': 11,
     // v0.276: the nested-mass note names the setting that decides. Same condition, one more sentence. preflightAudit.test holds the text.
     // BX26-12 adds two geometry comparisons. preflightAudit.test covers a different radius and wall.
