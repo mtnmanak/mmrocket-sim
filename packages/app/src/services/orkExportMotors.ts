@@ -153,8 +153,11 @@ export function toOrkMotor(
     ?? loadedType;
   const maker = mm.meta?.manufacturer;
   const fileMaker = sameMotor ? mm.meta?.orkManufacturer ?? maker : maker;
+  // Use the installed ID that stageMotors compares. The bundle copies this export model before writing XML.
+  const nozzleMotorId = mm.meta?.motorId ?? mm.meta?.exMotorId;
   return {
     designation,
+    ...(nozzleMotorId ? { nozzleMotorId } : {}),
     ...(mm.meta.statedNozzleExitM === undefined ? {} : { statedNozzleExitM: mm.meta.statedNozzleExitM }),
     ...(ex ? { exMotorSpec: mm.spec } : {}),
     ...(!ex && (mm.spec as RepairedMotorSpec | undefined)?.curveAsFiled === true ? { curveAsFiled: true as const } : {}),

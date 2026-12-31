@@ -670,6 +670,42 @@ describe('Dec21:A0922:34 nozzle ownership on configurations without snapshots', 
   const lastSavedOrk = () => vi.mocked(exportOrk).mock.results.filter((_, i) =>
     !vi.mocked(exportOrk).mock.calls[i]![0].forFingerprint).at(-1)!.value as string;
 
+  it('keeps the typed exit on Launch after switching to a replaced EX curve with the same ID', async () => {
+    const original = parseEng('D30 18 70 5 0.012 0.024 Fixture\n0 0\n0.1 30\n0.9 30\n1 0\n')[0]!;
+    const replacement = parseEng('D30 18 70 5 0.012 0.024 Fixture\n0 0\n0.1 40\n0.9 40\n1 0\n')[0]!;
+    addExMotors([original]);
+    expect(addExMotors([replacement]).replaced).toEqual([original.designation]);
+    const tree = defaultTree();
+    const mount = motorMounts(tree)[0]!.id!;
+    const motors = (definition: typeof original): Record<string, MountMotor> => ({ [mount]: {
+      spec: exToMotorSpec(definition, 5), label: definition.designation,
+      meta: { label: definition.designation, manufacturer: 'EX', exMotorId: definition.motorId },
+      ignition: { event: 'automatic', delay: 0 },
+    } });
+    const working = motors(original);
+    seedSession(tree, working, { activeConfigId: 'A', configLayers: 1, savedConfigs: [
+      { id: 'A', name: 'A', isDefault: true, motors: working },
+      { id: 'B', name: 'B', isDefault: false, motors: working },
+      { id: 'C', name: 'C', isDefault: false, motors: motors(replacement) },
+    ] });
+    const host = await mountApp();
+    await openTab(host, 'Motors & Configuration');
+    await type(field(host), '12');
+    await select(host, 'C');
+    expect(field(host).value).toBe('12');
+    await launch(host);
+    expect(storedRuns().at(-1)).toMatchObject({ flightConfigId: 'C', nozzleStages: ['Sustainer'] });
+    const built = vi.mocked(buildDesign).mock.calls.at(-1)![0];
+    expect(built.assigned[0]?.[1].spec.thrusts).toEqual(exToMotorSpec(replacement, 5).thrusts);
+    await openTab(host, 'Motors & Configuration');
+    await select(host, 'A');
+    await fileAction(host, 'Save .ork');
+    const saved = importOrk(lastSavedOrk());
+    const stage = saved.tree.components[0]!.id!;
+    expect(saved.configs.map(cfg => cfg.nozzles?.[stage])).toEqual([0.012, 0.012, 0.012]);
+    expect(saved.storedSimulations?.find(sim => sim.configId === 'C')?.status).toBe('uptodate');
+  }, 30000);
+
   const replaceSustainerMotor = async (host: HTMLElement, replacement?: MountMotor) => {
     const previous = readSession();
     const stage = previous.tree.components[0]!;

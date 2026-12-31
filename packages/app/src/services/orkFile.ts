@@ -3033,7 +3033,7 @@ function readLaunchConditions(
 // ============================ EXPORT ============================
 
 export interface OrkExportMotor {
-  /** Mounted catalogue or EX id for deciding which configuration keeps a typed exit. */
+  /** Installed ID for nozzle inheritance. The writer emits the archive's EX ID separately. */
   nozzleMotorId?: string;
   curveAsFiled?: true;
   statedNozzleExitM?: number;
@@ -4086,23 +4086,22 @@ export function exportOrk({
     emit(depth, `<shapeparameter>${n(node, 'shapeParameter', dflt)}</shapeparameter>`);
   };
 
-  const nozzleXml = (depth: number, node: ComponentNode) => {
+  const liveNozzle = (node: ComponentNode) => {
     const value = node['nozzleExitDiameter'];
-    const nozzle = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+  };
+  const configNozzleExits = new Map<ComponentNode, (number | null)[]>();
+  const nozzleXml = (depth: number, node: ComponentNode) => {
+    const nozzle = liveNozzle(node);
     if (!forFingerprint) {
       if (nozzle !== null) emit(depth, `<nozzleexitdiameter>${nozzle}</nozzleexitdiameter>`);
     }
-    if (!forFingerprint && !writeConfigs.some(c => node.id && Object.hasOwn(c.nozzles ?? {}, node.id))) return;
-    const inherited = orkNozzleInheritance(node, nozzle, motorMap, active !== null);
-    const exits = writeConfigs.map((c): number | null => {
-      const owns = node.id && c.nozzles && Object.hasOwn(c.nozzles, node.id);
-      return forFingerprint
-        ? owns ? boundedNozzleDiameter(c.nozzles![node.id!]) : nozzle
-        : c.id === active?.id ? nozzle : owns ? boundedNozzleDiameter(c.nozzles![node.id!])
-          : inherited(c.motors);
-    });
-    // Automatic everywhere needs no entry, and desktop OpenRocket warns about an element it does not know.
-    if (!forFingerprint && exits.every(exit => exit === null)) return;
+    const stageId = node.id;
+    const exits = forFingerprint
+      ? writeConfigs.map(c => stageId && c.nozzles && Object.hasOwn(c.nozzles, stageId)
+        ? boundedNozzleDiameter(c.nozzles[stageId]) : nozzle)
+      : configNozzleExits.get(node);
+    if (!exits) return;
     writeConfigs.forEach((c, i) => {
       emit(depth, `<nozzleconfiguration configid="${escapeXmlAttr(c.id)}">${exits[i] ?? 'auto'}</nozzleconfiguration>`);
     });
@@ -4638,6 +4637,16 @@ export function exportOrk({
   };
 
   emit(0, "<?xml version='1.0' encoding='utf-8'?>");
+  // Stage nodes at the top level export as siblings. Legacy flat trees wrap into one implicit stage.
+  const stageNodes = asStageNodes(tree);
+  const numberedStages: ComponentNode[] = [];
+  const collectStages = (nodes: ComponentNode[]) => {
+    for (const node of nodes) {
+      if (node.type === 'stage' || node.type === 'parallelstage') numberedStages.push(node);
+      collectStages(node.children ?? []);
+    }
+  };
+  collectStages(stageNodes);
   emit(0, `<openrocket version="1.10" creator="${ORK_CREATOR}"${forFingerprint ? '' : currentPlacementStamp(tree)}>`);
   emit(1, '<rocket>');
   emit(2, `<name${!forFingerprint && fromCdx1(configs) ? CDX1_STAGING_STAMP : ''}>${forFingerprint ? escapeXml(name) : nameXml(name, 'Rocket')}</name>`);
@@ -4651,6 +4660,26 @@ export function exportOrk({
   const exNotes: string[] = [];
   const exArchive = forFingerprint ? undefined : archiveExMotors(writeConfigs.flatMap(c => Object.values(c.motors)), exNotes, exLibrary);
   if (exArchive && [...exArchive.ids.values()].some(id => id === null)) onOmittedMotor?.();
+  if (!forFingerprint) {
+    const nozzleOwners = new Set(writeConfigs.flatMap(c => Object.keys(c.nozzles ?? {})));
+    // The archive can rename two captured definitions of one installed motor.
+    // Decide which exit each configuration flies using the installed IDs.
+    for (const stage of numberedStages) {
+      const stageId = stage.id;
+      if (!stageId || !nozzleOwners.has(stageId)) continue;
+      const nozzle = liveNozzle(stage);
+      const inherited = orkNozzleInheritance(stage, nozzle, motorMap, active !== null);
+      const exits = writeConfigs.map(c => {
+        if (c.id === active?.id) return nozzle;
+        if (c.nozzles && Object.hasOwn(c.nozzles, stageId)) return boundedNozzleDiameter(c.nozzles[stageId]);
+        // A motor that could not be embedded is gone when the file is reopened, and an
+        // exit inherited for the whole loadout would no longer fit what is left.
+        return inherited(Object.fromEntries(Object.entries(c.motors).filter(([, motor]) => exArchive?.ids.get(motor) !== null)));
+      });
+      // Desktop warns about this extension. Automatic everywhere needs no entry.
+      if (exits.some(exit => exit !== null)) configNozzleExits.set(stage, exits);
+    }
+  }
   const configsMissingMotor = new Set<string>();
   // Copy only EX maps: never rewrite caller-owned configurations or loaded ids.
   for (const c of writeConfigs) {
@@ -4714,17 +4743,6 @@ export function exportOrk({
       emit(2, `<measuredpadmass configid="${escapeXmlAttr(c.id)}"${path}>${pm}</measuredpadmass>`);
     }
   }
-  // Stage nodes at the top level export as sibling <stage> blocks (the
-  // desktop model); legacy flat trees wrap into one implicit stage.
-  const stageNodes = asStageNodes(tree);
-  const numberedStages: ComponentNode[] = [];
-  const collectStages = (nodes: ComponentNode[]) => {
-    for (const node of nodes) {
-      if (node.type === 'stage' || node.type === 'parallelstage') numberedStages.push(node);
-      collectStages(node.children ?? []);
-    }
-  };
-  collectStages(stageNodes);
   if (writeConfigs.some((c) => numberedStages.some((s) => c.stageActiveness?.[s.id!] === false))) {
     notes?.push('Inactive stages are preserved in this .ork file. The app does not apply stage activeness, so all stages fly in its simulation. Results for configurations with inactive stages are written as outdated because the app flew all stages; run them again in OpenRocket.');
   }
