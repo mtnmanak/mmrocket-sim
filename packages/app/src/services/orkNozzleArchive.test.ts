@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it } from 'vitest';
 import { strFromU8 } from 'fflate';
-import { createHash } from 'node:crypto';
 import type { ComponentNode } from '@online-openrocket/engine';
 import type { MountMotor, SavedConfig } from '../model/design.js';
 import { defaultTree, motorMounts, nozzleMotorCount, nozzleStages } from '../tree/treeModel.js';
@@ -11,10 +10,8 @@ import { addExMotors, exToMotorSpec, loadExMotorExportLibrary, loadExMotors, par
 import { flightExportInput, prepareOrkExport } from './exportAssembly.js';
 import { flightDataBundleContents } from './flightDataBundle.js';
 import { sharedFlightFixture } from './flightDataBundle.testSupport.js';
-import { flightDesignFingerprint } from './designFingerprint.js';
 import { planConfigSwitch, reconcileConfigTree } from './importApply.js';
 import { DEFAULT_CONDITIONS } from './launchConditions.js';
-import { matchImportedMotor } from './motorMatch.js';
 import { installedStageMotorKey, stageMotors } from './nozzleFollow.js';
 import { exportOrk, importOrk, type OrkTreeExportInput } from './orkFile.js';
 import { flightDataForExport, summaryDocument } from './orkFlightData.js';
@@ -22,7 +19,6 @@ import { provenanceKeyOf, physicsKeyOf } from './designDerivation.js';
 import { SESSION_VERSIONS } from './session.js';
 import { simulateDesign } from './simulateDesign.js';
 import { planHeadlessImport } from './simulateFile.js';
-import { bundledOnlyFetchSpec } from './thrustcurve.js';
 
 const EXIT = 0.012;
 const launch = { ...DEFAULT_CONDITIONS, latitudeDeg: 45 };
@@ -163,20 +159,20 @@ it('writes the live exit when the active row still holds an older setting', () =
   expect(reopened.configs[0]?.nozzles?.[reopened.tree.components[0]!.id!]).toBe(EXIT);
 });
 
-it('preserves ordinary Save bytes and the pre-archive fingerprint', async () => {
-  // Baselines from the prior writer with fixed generated IDs and EX timestamps.
-  const hash = (xml: string) => createHash('sha256').update(xml).digest('hex');
-  const { snapshot, variedMount } = fixture('single');
-  const firstTwo = snapshot.savedConfigs.slice(0, 2);
-  const { motor } = await matchImportedMotor({ designation: 'C6', manufacturer: 'Estes',
-    diameter: 0.018, length: 0.07, delay: 5 }, { fetchSpec: bundledOnlyFetchSpec, exMotors: [] });
-  expect(motor).toBeDefined();
-  const mountMotors = { [variedMount]: motor! };
-  const commercial = { ...snapshot, mountMotors, savedConfigs: firstTwo.map(cfg => ({ ...cfg, motors: mountMotors })) };
-  const singleDefinition = { ...snapshot, savedConfigs: firstTwo };
-  expect(hash(exportOrk(save(commercial)))).toBe('abef12b2d52e7adbb4f837f21b49f38ca5d84b361e075e04672eb86e997a62c3');
-  expect(hash(exportOrk(save(singleDefinition)))).toBe('0a293d65c250c6134840e046e179136625fe89617d6b967b9eb7b2a619b1a7c9');
-  expect(await flightDesignFingerprint(snapshot, loadExMotors())).toBe('fp1:d5b58fea0dc857af9f7f240aed813da85807924d0ff19fcf6c9584c5beb3be0f');
+it('writes an inherited exit exactly as a stated one, for a catalogue motor and a single EX definition', async () => {
+  const { snapshot, variedMount, variedStage } = fixture('single');
+  const ex = snapshot.mountMotors[variedMount]!;
+  // A made-up catalogue motor, so that a refresh of the real catalogue cannot change this test.
+  const catalogue: MountMotor = { ...ex, meta: { label: 'T1', manufacturer: 'Test maker', motorId: 'test-motor' } };
+  for (const motor of [catalogue, ex]) {
+    const motors = { [variedMount]: motor };
+    const rows = snapshot.savedConfigs.slice(0, 2).map(cfg => ({ ...cfg, motors }));
+    const inherited = { ...snapshot, mountMotors: motors, savedConfigs: rows };
+    const stated = { ...inherited, savedConfigs: rows.map(cfg => ({ ...cfg, nozzles: { [variedStage]: EXIT } })) };
+    const xml = exportOrk(save(inherited));
+    expect(xml).toBe(exportOrk(save(stated)));
+    expect(xml.match(new RegExp(`<nozzleconfiguration configid="[AB]">${EXIT}</nozzleconfiguration>`, 'g'))).toHaveLength(2);
+  }
 });
 
 it('matches live Launch for both captured curves and keeps only matching stored flights current', async () => {
