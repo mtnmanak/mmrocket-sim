@@ -395,6 +395,16 @@ it('D30 F6-1 says on a switch that the simulation states no weight or CG, once a
   expect(applied(switchTo(a, 1), 0).text).not.toContain('states no usable');
 });
 
+it('D30 F6-1 stops once the mass and CG are entered by hand', async () => {
+  const b = switchTo(await open(importCdx1(cdx(A, sim('L1000  (AT)', 0, 0)))), 1);
+  const weighed = (own: Record<string, number>) => {
+    const s = { ...b, tree: { ...b.tree, components: [{ ...b.tree.components[0]!, ...own }] } };
+    return applied(switchTo(s, 0), 1).text;
+  };
+  expect(weighed({ overrideMass: 2 })).toContain('states no usable');
+  expect(weighed({ overrideMass: 2, overrideCGX: 0.4 })).not.toContain('states no usable');
+});
+
 it.each([['CG', 9, 0, false], ['launch weight', 0, 40, true]] as const)('D30 F6-1 names only the missing %s', async (figure, weight, cg, low) => {
   const text = applied(await open(importCdx1(cdx(A, sim('L1000  (AT)', weight, cg)))), 1).text;
   expect(text).toContain(`states no usable ${figure} for “Sustainer”.`);

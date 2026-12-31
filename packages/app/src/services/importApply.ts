@@ -197,8 +197,12 @@ export function retainedLaunchNote(
 export function configurationImportNotes(config: SavedConfig | undefined): ImportNote[] {
   if (!isStringNoteArray(config?.stageMassNotes)) return [];
   const kinds = isStringNoteArray(config.stageMassNoteKinds) ? config.stageMassNoteKinds : [];
+  // Mass and CG entered by hand since then: nothing is computed with default walls any more.
+  const computed = Object.entries(config.stageMassOverrides ?? {}).some(([id, own]) => config.stageActiveness?.[id] !== false
+    && (own.overrideMass === undefined || own.overrideCGX === undefined));
   return config.stageMassNotes.flatMap((note, index): ImportNote[] => {
     const kind = kinds[index] ?? 'I17.override-not-applied';
+    if (kind === 'I17.computed-stage' && !computed) return [];
     return isStatedGuideNote(kind) ? [] : [{ kind, tier: 'caution', text: `At file import: ${noteText(note)}` }];
   });
 }
