@@ -129,32 +129,17 @@ final class ComponentFactory {
                 }
                 t.setThickness(dbl(node, "thickness", 0.002));
                 t.setFilled(bool(node, "filled", false));
-                double fShR = dbl(node, "foreShoulderRadius", Double.NaN);
-                if (!Double.isNaN(fShR)) {
-                    t.setForeShoulderRadius(fShR);
-                }
+                // Shoulder radii and walls are NOT set here: see applySettledDimensions.
+                // An automatic end takes its radius from its neighbour, and until the
+                // whole tree is attached it reads the kernel's 25 mm default, to which
+                // setForeShoulderRadius clamps.
                 double fShL = dbl(node, "foreShoulderLength", Double.NaN);
                 if (!Double.isNaN(fShL)) {
                     t.setForeShoulderLength(fShL);
                 }
-                // K15: shoulder walls and caps need thickness to carry mass.
-                // Set it after radius, whose setter clamps the existing wall;
-                // absent keys must leave the kernel's zero default untouched.
-                double fShT = dbl(node, "foreShoulderThickness", Double.NaN);
-                if (!Double.isNaN(fShT)) {
-                    t.setForeShoulderThickness(fShT);
-                }
-                double aShR = dbl(node, "aftShoulderRadius", Double.NaN);
-                if (!Double.isNaN(aShR)) {
-                    t.setAftShoulderRadius(aShR);
-                }
                 double aShL = dbl(node, "aftShoulderLength", Double.NaN);
                 if (!Double.isNaN(aShL)) {
                     t.setAftShoulderLength(aShL);
-                }
-                double aShT = dbl(node, "aftShoulderThickness", Double.NaN);
-                if (!Double.isNaN(aShT)) {
-                    t.setAftShoulderThickness(aShT);
                 }
                 // A CAPPED shoulder is closed off by a disc of the component's
                 // own material, so it is mass, not just geometry. The nose-cone
@@ -261,7 +246,7 @@ final class ComponentFactory {
                 InnerTube tube = new InnerTube();
                 tube.setLength(dbl(node, "length", 0.07));
                 tube.setOuterRadius(dbl(node, "outerRadius", 0.0095));
-                // Wall thickness is NOT set here — see applyPostAttachDimensions.
+                // Wall thickness is NOT set here — see applySettledDimensions.
                 // An inner tube's outer radius is ALWAYS explicit (the line
                 // above), so its clamp was already real and moving the call is
                 // provably mass-neutral today. It moves anyway so that every
@@ -313,7 +298,7 @@ final class ComponentFactory {
                 } else {
                     tc.setOuterRadius(or);
                 }
-                // Wall thickness is NOT set here — see applyPostAttachDimensions.
+                // Wall thickness is NOT set here — see applySettledDimensions.
                 // With the automatic radius above, getOuterRadius() falls through
                 // to the raw 0 field until the coupler has a RadialParent
                 // (ThicknessRingComponent.java:40-51), and setThickness clamps to
@@ -330,7 +315,7 @@ final class ComponentFactory {
                 ring.setRadialDirection(dbl(node, "radialDirection", 0));
                 ring.setLength(dbl(node, "length", 0.002));
                 applyLineInstances(ring, node);
-                // BOTH radii are set post-attach by applyPostAttachDimensions,
+                // BOTH radii are set post-attach by applySettledDimensions,
                 // and the centering ring is the ONE ring type whose OUTER radius
                 // has to move as well. RadiusRingComponent.setOuterRadius:66
                 // clamps against getInnerRadius(), and CenteringRing overrides
@@ -366,7 +351,7 @@ final class ComponentFactory {
                 if (!Double.isNaN(or)) {
                     eb.setOuterRadius(or);
                 }
-                // Wall thickness is NOT set here — see applyPostAttachDimensions.
+                // Wall thickness is NOT set here — see applySettledDimensions.
                 // EngineBlock's constructor sets the automatic radius itself
                 // (EngineBlock.java:13-20), so an engine block that states no
                 // outer radius — which is EVERY engine block the app's own UI
@@ -799,30 +784,35 @@ final class ComponentFactory {
 
     /** Builds and attaches the node's children recursively. */
     static WarningSet attachChildren(RocketComponent parent, Map<String, Object> node,
-            Map<String, RocketComponent> idIndex) {
+            Map<String, RocketComponent> idIndex, List<Runnable> settle) {
         WarningSet warnings = new WarningSet();
-        attachChildren(parent, node, idIndex, warnings);
+        attachChildren(parent, node, idIndex, warnings, settle);
         return warnings;
     }
 
     private static void attachChildren(RocketComponent parent, Map<String, Object> node,
-            Map<String, RocketComponent> idIndex, WarningSet warnings) {
+            Map<String, RocketComponent> idIndex, WarningSet warnings, List<Runnable> settle) {
         List<Map<String, Object>> kids = JsonLite.objList(node, "children");
         for (Map<String, Object> kid : kids) {
             RocketComponent child = create(kid);
             parent.addChild(child);
-            // Assemblies and fin tabs configure AFTER addChild (they read the
-            // parent for reprojection / radius clamping). Guard on
+            // Assemblies configure AFTER addChild (they read the parent for
+            // reprojection). Guard on
             // ComponentAssembly, NOT RingInstanceable — FinSet/SymmetricComponent
             // ALSO implement RingInstanceable, and applyAssembly would clobber
             // their instance count with the pod default.
             if (child instanceof ComponentAssembly) {
                 applyAssembly(child, kid);
             }
-            if (child instanceof FinSet) {
-                applyFinTabs((FinSet) child, kid);
-            }
-            // Ring dimensions run POST-ATTACH for the same reason.
+            // Ring walls and bores, transition shoulders and fin tabs wait until the
+            // WHOLE tree is attached and the kernel has placed every part
+            // (OrkEngine.settle; audit F1-1 and SHOULDER-AUTO-1, 2026-12-31). Until
+            // then a part sits at its raw offset, so "bottom 0" in a nose cone is the
+            // tip and a ring there got no wall; a tab on a transition was cut to the
+            // radius at the wrong station; and an automatic transition end has no
+            // neighbour yet. The list keeps the order of this walk, parents first.
+            //
+            // Setting them before the attach was wrong for one more reason.
             // ThicknessRingComponent.setThickness (:82-100) clamps to
             // getOuterRadius(), and RadiusRingComponent.setInnerRadius (:81-102)
             // freezes an automatic outer radius at the inner radius. While the
@@ -835,11 +825,16 @@ final class ComponentFactory {
             // Desktop never hits this: importt/ComponentHandler.java:51 calls
             // parent.addChild(c) on element OPEN, before ComponentParameterHandler
             // applies any setter.
-            // MUST precede the recursion below: TubeCoupler is itself a
+            // MUST be queued before the recursion below: TubeCoupler is itself a
             // RadialParent (TubeCoupler.java:8, :50-52), so a bulkhead or ring
             // nested INSIDE a coupler reads the inner radius this call
             // establishes.
-            applyPostAttachDimensions(child, kid);
+            settle.add(() -> {
+                applySettledDimensions(child, kid);
+                if (child instanceof FinSet) {
+                    applyFinTabs((FinSet) child, kid);
+                }
+            });
             if (child instanceof TubeFinSet) {
                 applyTubeFinThickness((TubeFinSet) child, kid);
             }
@@ -848,14 +843,14 @@ final class ComponentFactory {
                 idIndex.put(id, child);
             }
             applySurfaceRoughness(child, kid, warnings);
-            attachChildren(child, kid, idIndex, warnings);
+            attachChildren(child, kid, idIndex, warnings, settle);
         }
     }
 
     /**
-     * Fin tabs (through-the-wall mounting). Applied AFTER the fin set is
-     * attached: setTabHeight() clamps against the parent body radius, which
-     * is only known post-attach. Keys: tabHeight, tabLength (both > 0 to
+     * Fin tabs (through-the-wall mounting). Applied once every part has its
+     * place: setTabHeight() clamps against the parent body radius AT THE FIN'S
+     * STATION, which on a transition is known only then. Keys: tabHeight, tabLength (both > 0 to
      * enable), tabOffset, tabOffsetMethod (top|middle|bottom).
      */
     private static void applyFinTabs(FinSet fins, Map<String, Object> node) {
@@ -871,9 +866,10 @@ final class ComponentFactory {
     }
 
     /**
-     * Ring dimensions that must be applied AFTER parent.addChild(): every one of
-     * them clamps against a radius that is only knowable once the component has
-     * a parent. See the comment at the call site in attachChildren.
+     * Dimensions that must be applied AFTER the whole tree is attached and
+     * placed: every one of them clamps against a radius that depends on the
+     * parent, on the part's station or on its neighbour. See the comment at the
+     * call site in attachChildren.
      *
      * Dispatch is on the node's "type" string, NOT instanceof. That keeps each
      * default beside the type that owns it, it does not rest on a carved class
@@ -882,8 +878,31 @@ final class ComponentFactory {
      * the ones the create() switch used to carry, or a node that omits
      * "thickness" changes mass.
      */
-    private static void applyPostAttachDimensions(RocketComponent child, Map<String, Object> node) {
+    private static void applySettledDimensions(RocketComponent child, Map<String, Object> node) {
         switch (str(node, "type", "")) {
+            case "transition": {
+                Transition t = (Transition) child;
+                // K15: shoulder walls and caps need thickness to carry mass.
+                // Set it after radius, whose setter clamps the existing wall;
+                // absent keys must leave the kernel's zero default untouched.
+                double fShR = dbl(node, "foreShoulderRadius", Double.NaN);
+                if (!Double.isNaN(fShR)) {
+                    t.setForeShoulderRadius(fShR);
+                }
+                double fShT = dbl(node, "foreShoulderThickness", Double.NaN);
+                if (!Double.isNaN(fShT)) {
+                    t.setForeShoulderThickness(fShT);
+                }
+                double aShR = dbl(node, "aftShoulderRadius", Double.NaN);
+                if (!Double.isNaN(aShR)) {
+                    t.setAftShoulderRadius(aShR);
+                }
+                double aShT = dbl(node, "aftShoulderThickness", Double.NaN);
+                if (!Double.isNaN(aShT)) {
+                    t.setAftShoulderThickness(aShT);
+                }
+                break;
+            }
             case "innertube":
                 ((InnerTube) child).setThickness(dbl(node, "thickness", 0.0005));
                 break;
@@ -1155,7 +1174,7 @@ final class ComponentFactory {
      * line numbers the app's comments cite (position.ts, treeModel.ts). They
      * are set here, last in create(), and live at the end of the file for the
      * same reason setOutline does: so those citations stay true. Dispatch is
-     * on the node's type string, as in applyPostAttachDimensions.
+     * on the node's type string, as in applySettledDimensions.
      */
     private static void applyTypeExtras(RocketComponent c, Map<String, Object> node) {
         switch (str(node, "type", "")) {
@@ -1245,7 +1264,7 @@ final class ComponentFactory {
      * 2.25 V2's plywood baffle, 5.569 g for RockSim's 4.402 g (KB5,
      * 2026-10-01). Clearing the flag first makes the stated value stand.
      *
-     * Called from applyPostAttachDimensions in place of the bare setter, and
+     * Called from applySettledDimensions in place of the bare setter, and
      * kept down here so the line numbers the app cites into this file stay true.
      */
     private static void setStatedInnerRadius(CenteringRing ring, double r) {

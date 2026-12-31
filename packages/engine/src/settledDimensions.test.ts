@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { OrkRocket, type ComponentNode } from './orkEngine.js';
+
+// Requires rebuilding the Java bridge into vendor/orkengine.mjs: a stale kernel must fail here.
+//
+// Ring walls and bores, transition shoulders and fin tabs clamp against a radius that depends
+// on the parent, the part's station or its neighbour. The bridge used to set them while the
+// tree was still being put together: a coupler at "bottom 0" of a nose cone flew at 0 g, and
+// the shoulder of a transition with an automatic end was cut to the kernel's 25 mm default.
+// The masses below were read from OpenRocket 24.12 itself, which loaded the same designs from
+// .ork files (31 December 2026). They hold to 0.002 g.
+const density = 680;
+const node = (n: Record<string, unknown>) => ({ density, ...n }) as unknown as ComponentNode;
+const part = (n: Record<string, unknown>) => node({ id: 'x', ...n });
+const tube = (outerRadius: number, children: ComponentNode[] = []) =>
+  node({ type: 'bodytube', length: 0.3, outerRadius, thickness: 0.001, children });
+const nose = (child: ComponentNode) =>
+  node({ type: 'nosecone', shape: 'ogive', length: 0.3, aftRadius: 0.05, thickness: 0.002, children: [child] });
+const transition = (n: Record<string, unknown>) =>
+  part({ type: 'transition', shape: 'conical', length: 0.05, thickness: 0.002, ...n });
+const shoulder = (side: 'fore' | 'aft', radius: number, capped = false) => ({ [`${side}ShoulderRadius`]: radius,
+  [`${side}ShoulderLength`]: 0.05, [`${side}ShoulderThickness`]: 0.002, [`${side}ShoulderCapped`]: capped });
+const at = (method: string, offset: number) => ({ position: { method, offset } });
+const fins = (n: Record<string, unknown>) => part({ type: 'freeformfinset', finCount: 3, thickness: 0.003,
+  points: [[0, 0], [0.02, 0.05], [0.05, 0.05], [0.06, 0]], tabHeight: 0.02, tabLength: 0.03, tabOffset: 0, tabOffsetMethod: 'middle',
+  ...at('bottom', 0), ...n });
+
+function massG(components: ComponentNode[]): number {
+  const rocket = OrkRocket.buildTree({ name: 'settled', components });
+  try { return rocket.componentInfo('x').mass * 1000; } finally { rocket.release(); }
+}
+const stage = (...children: ComponentNode[]) => node({ type: 'stage', children });
+
+describe('dimensions set once every part has its place', () => {
+  it.each([
+    ['coupler, automatic diameter, bottom of a nose cone', [nose(part({ type: 'tubecoupler', length: 0.1, thickness: 0.001, ...at('bottom', 0) }))], 17.978],
+    ['engine block, bottom of a nose cone', [nose(part({ type: 'engineblock', length: 0.02, thickness: 0.002, ...at('bottom', 0) }))], 7.995],
+    ['ring with a stated bore, bottom of a nose cone', [nose(part({ type: 'centeringring', length: 0.003, innerRadius: 0.012, ...at('bottom', 0) }))], 13.840],
+    ['capped fore shoulder, automatic end', [tube(0.078), transition({ aftRadius: 0.03, ...shoulder('fore', 0.076, true) })], 86.602],
+    ['aft shoulder, automatic end', [tube(0.03), transition({ foreRadius: 0.03, ...shoulder('aft', 0.076) }), tube(0.078)], 63.206],
+    ['both ends automatic', [tube(0.06), transition({ ...shoulder('fore', 0.058), ...shoulder('aft', 0.037) }), tube(0.039)], 62.171],
+    // Right before the change too: these must not move.
+    ['coupler, middle of a nose cone', [nose(part({ type: 'tubecoupler', length: 0.05, thickness: 0.001, ...at('middle', 0.05) }))], 8.335],
+    ['coupler in a body tube', [tube(0.05, [part({ type: 'tubecoupler', length: 0.1, thickness: 0.001, ...at('bottom', 0) })])], 20.722],
+    ['fin tab on a body tube', [tube(0.03, [fins({})])], 17.442],
+  ])('weighs like OpenRocket 24.12: %s', (_name, components, expected) => {
+    expect(Math.abs(massG([stage(...components)]) - expected)).toBeLessThan(0.002);
+  });
+
+  it('takes an automatic end from the neighbouring stage', () => {
+    const aft = [stage(tube(0.03), transition({ foreRadius: 0.03, ...shoulder('aft', 0.058) })), stage(tube(0.06))];
+    const fore = [stage(tube(0.06)), stage(transition({ aftRadius: 0.03, ...shoulder('fore', 0.058) }), tube(0.03))];
+    for (const design of [aft, fore]) expect(Math.abs(massG(design) - 46.194)).toBeLessThan(0.002);
+  });
+
+  it('does not cut a fin tab that fits at the fin\'s own station', () => {
+    // A widening transition, 15 mm at the front and 50 mm at the back. The fin starts 30 mm behind the front.
+    const host = (child: ComponentNode) => node({ type: 'transition', shape: 'conical', length: 0.1, thickness: 0.002,
+      foreRadius: 0.015, aftRadius: 0.05, children: [child] });
+    const top = massG([stage(host(fins({ ...at('top', 0.03), tabOffsetMethod: 'top' })))]);
+    expect(Math.abs(top - 15.193)).toBeLessThan(0.002);
+    // The same place, stated from the back.
+    expect(massG([stage(host(fins({ ...at('bottom', -0.01), tabOffsetMethod: 'top' })))])).toBeCloseTo(top, 9);
+  });
+
+  it('gives a ring inside a coupler the coupler\'s own bore, without stages in the tree', () => {
+    const coupler = (thickness: number) => [nose(node({ type: 'tubecoupler', length: 0.1, thickness, ...at('bottom', 0),
+      children: [part({ type: 'centeringring', length: 0.003, innerRadius: 0.012, ...at('bottom', 0) })] }))];
+    const thin = massG(coupler(0.001)), thick = massG(coupler(0.01));
+    expect(thick).toBeGreaterThan(1);
+    expect(thin - thick).toBeGreaterThan(1);
+  });
+
+  it('counts these masses in the rocket, not only in the part', () => {
+    const total = (thickness: number) => {
+      const rocket = OrkRocket.buildTree({ name: 'settled', components: [stage(
+        nose(part({ type: 'tubecoupler', length: 0.1, thickness, ...at('bottom', 0) })))] });
+      try { return [rocket.staticInfo().mass * 1000, rocket.componentInfo('x').mass * 1000] as const; } finally { rocket.release(); }
+    };
+    const [none] = total(0), [all, coupler] = total(0.001);
+    expect(all - none).toBeCloseTo(coupler, 6);
+  });
+});

@@ -240,6 +240,7 @@ public final class OrkEngine {
         }
 
         Map<String, RocketComponent> ids = new HashMap<>();
+        java.util.List<Runnable> settle = new java.util.ArrayList<>();
         WarningSet buildWarnings = new WarningSet();
         AxialStage firstStage = null;
         if (staged) {
@@ -269,7 +270,7 @@ public final class OrkEngine {
                 // stage". The factory applies these for components it
                 // builds; the stage is built here, so it needs the call too.
                 ComponentFactory.applyOverrides(stage, stageNode);
-                buildWarnings.addAll(ComponentFactory.attachChildren(stage, stageNode, ids));
+                buildWarnings.addAll(ComponentFactory.attachChildren(stage, stageNode, ids, settle));
             }
             if (firstStage == null) {
                 throw new IllegalArgumentException("Staged rocket has no stages");
@@ -290,10 +291,20 @@ public final class OrkEngine {
             // The root node's "components" behave like children of the stage.
             Map<String, Object> stageNode = new java.util.LinkedHashMap<>();
             stageNode.put("children", tree.get("components"));
-            ctx.buildWarnings.addAll(ComponentFactory.attachChildren(firstStage, stageNode, ctx.ids));
+            ctx.buildWarnings.addAll(ComponentFactory.attachChildren(firstStage, stageNode, ctx.ids, settle));
         }
 
+        // The first event puts every part at its real station. Then the dimensions that
+        // depend on stations and neighbours are set, silently, parents first, and a second
+        // event tells the configurations. One event per setter would be quadratic in parts.
         rocket.enableEvents();
+        if (!settle.isEmpty()) {
+            rocket.enableEvents(false);
+            for (Runnable dimension : settle) {
+                dimension.run();
+            }
+            rocket.enableEvents();
+        }
         return register(ctx);
     }
 

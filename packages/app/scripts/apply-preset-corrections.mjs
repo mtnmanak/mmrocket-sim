@@ -106,7 +106,7 @@ export const CORRECTIONS = [
     key: `Parachute|locprecision|${partNo}`,
     why: 'locprecision.com sells it as 14 in. and says that the canopy is really 15 in. in diameter.',
     fields: { diameter: { bad: 0.3556, good: 0.381 } },
-    unwatched: 'upstream states the trade size 14 in., which is no error there; the real size is on the maker\'s page',
+    unwatched: 'upstream has the trade size 14 in. in the field its drag is worked out from; reported through @thzero on 31 December 2026',
   })),
   {
     key: 'Parachute|rocketman|tc24',

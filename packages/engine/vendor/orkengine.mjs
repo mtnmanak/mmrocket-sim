@@ -31802,11 +31802,11 @@ iocab_TubeFinSetCalc__clinit_ = () => {
 };
 function iocmw_MultiLevelPinkNoiseWindModel$addWindLevel$lambda$_30_0() {
     jl_Object.call(this);
-    this.$_09 = null;
+    this.$_010 = null;
 }
 let iocmw_MultiLevelPinkNoiseWindModel$addWindLevel$lambda$_30_0__init_ = (var$0, var$1) => {
     jl_Object__init_(var$0);
-    var$0.$_09 = var$1;
+    var$0.$_010 = var$1;
 },
 iocmw_MultiLevelPinkNoiseWindModel$addWindLevel$lambda$_30_0__init_0 = var_0 => {
     let var_1 = new iocmw_MultiLevelPinkNoiseWindModel$addWindLevel$lambda$_30_0();
@@ -31814,7 +31814,7 @@ iocmw_MultiLevelPinkNoiseWindModel$addWindLevel$lambda$_30_0__init_0 = var_0 => 
     return var_1;
 },
 iocmw_MultiLevelPinkNoiseWindModel$addWindLevel$lambda$_30_0_stateChanged = (var$0, var$1) => {
-    iocmw_MultiLevelPinkNoiseWindModel_lambda$addWindLevel$5(var$0.$_09, var$1);
+    iocmw_MultiLevelPinkNoiseWindModel_lambda$addWindLevel$5(var$0.$_010, var$1);
 },
 iocmw_MultiLevelPinkNoiseWindModel$addWindLevel$lambda$_30_1 = $rt_classWithoutFields(),
 iocmw_MultiLevelPinkNoiseWindModel$addWindLevel$lambda$_30_1__init_ = var$0 => {
@@ -32420,7 +32420,7 @@ a_OrkEngine_newRocket = () => {
     return a_OrkEngine_register0(a_OrkEngine$RocketCtx__init_($rocket, $stage, $fcid));
 },
 a_OrkEngine_buildRocket = $treeJson => {
-    let $tree, $rocket, $name, $comps, $topLevel, $staged, var$8, $o, $ids, $buildWarnings, $firstStage, var$13, $stage, $stageName, $stageId, $fcid, $ctx, $stageNode;
+    let $tree, $rocket, $name, $comps, $topLevel, $staged, var$8, $o, $ids, $settle, $buildWarnings, $firstStage, var$14, var$15, $stage, $stageName, $stageId, $fcid, $ctx, $stageNode, $dimension;
     a_OrkEngine_$callClinit();
     $tree = a_JsonLite_parseObject($treeJson);
     $rocket = iocr_Rocket__init_();
@@ -32442,38 +32442,39 @@ a_OrkEngine_buildRocket = $treeJson => {
     }
     b: {
         $ids = ju_HashMap__init_();
+        $settle = ju_ArrayList__init_();
         $buildWarnings = iocl_WarningSet__init_();
         $firstStage = null;
         if (!$staged) {
             $firstStage = iocr_AxialStage__init_();
             iocr_RocketComponent_addChild($rocket, $firstStage);
         } else {
-            var$13 = $topLevel.$iterator();
+            var$14 = $topLevel.$iterator();
             while (true) {
-                if (!var$13.$hasNext()) {
+                if (!var$14.$hasNext()) {
                     if ($firstStage === null)
                         $rt_throw(jl_IllegalArgumentException__init_0($rt_s(951)));
                     break b;
                 }
-                $o = var$13.$next();
+                $o = var$14.$next();
                 if (!$rt_isInstance($o, ju_Map))
                     break;
-                var$8 = $o;
-                if (!jl_String_equals($rt_s(949), var$8.$get($rt_s(950))))
+                var$15 = $o;
+                if (!jl_String_equals($rt_s(949), var$15.$get($rt_s(950))))
                     break;
                 $stage = iocr_AxialStage__init_();
-                $stageName = a_JsonLite_str(var$8, $rt_s(947), null);
+                $stageName = a_JsonLite_str(var$15, $rt_s(947), null);
                 if ($stageName !== null)
                     iocr_RocketComponent_setName($stage, $stageName);
                 iocr_RocketComponent_addChild($rocket, $stage);
                 if ($firstStage === null)
                     $firstStage = $stage;
-                $stageId = a_JsonLite_str(var$8, $rt_s(952), null);
+                $stageId = a_JsonLite_str(var$15, $rt_s(952), null);
                 if ($stageId !== null)
                     $ids.$put($stageId, $stage);
-                a_OrkEngine_applySeparationConfig($stage, var$8);
-                a_ComponentFactory_applyOverrides($stage, var$8);
-                $buildWarnings.$addAll(a_ComponentFactory_attachChildren($stage, var$8, $ids));
+                a_OrkEngine_applySeparationConfig($stage, var$15);
+                a_ComponentFactory_applyOverrides($stage, var$15);
+                $buildWarnings.$addAll(a_ComponentFactory_attachChildren($stage, var$15, $ids, $settle));
             }
             $rt_throw(jl_IllegalArgumentException__init_0($rt_s(953)));
         }
@@ -32487,9 +32488,18 @@ a_OrkEngine_buildRocket = $treeJson => {
     if (!$staged) {
         $stageNode = ju_LinkedHashMap__init_();
         $stageNode.$put($rt_s(954), $tree.$get($rt_s(948)));
-        $ctx.$buildWarnings.$addAll(a_ComponentFactory_attachChildren($firstStage, $stageNode, $ctx.$ids));
+        $ctx.$buildWarnings.$addAll(a_ComponentFactory_attachChildren($firstStage, $stageNode, $ctx.$ids, $settle));
     }
     $rocket.$enableEvents0();
+    if (!$settle.$isEmpty()) {
+        $rocket.$enableEvents(0);
+        var$15 = $settle.$iterator();
+        while (var$15.$hasNext()) {
+            $dimension = var$15.$next();
+            $dimension.$run();
+        }
+        $rocket.$enableEvents0();
+    }
     return a_OrkEngine_register0($ctx);
 };
 let a_OrkEngine_applySeparationConfig = ($stage, $stageNode) => {
@@ -36419,6 +36429,10 @@ jl_Thread_setCurrentThread = $thread_0 => {
         jl_Thread_currentThread0 = $thread_0;
     jl_Thread_currentThread0.$timeSliceStart = jl_System_currentTimeMillis();
 },
+jl_Thread_run = $this => {
+    if ($this.$target !== null)
+        $this.$target.$run();
+},
 jl_Thread_currentThread = () => {
     jl_Thread_$callClinit();
     return jl_Thread_currentThread0;
@@ -36794,8 +36808,8 @@ jl_IndexOutOfBoundsException__init_2 = var_0 => {
 jl_StringIndexOutOfBoundsException = $rt_classWithoutFields(jl_IndexOutOfBoundsException),
 jl_StringIndexOutOfBoundsException__init_0 = $this => {
     jl_IndexOutOfBoundsException__init_0($this);
-},
-jl_StringIndexOutOfBoundsException__init_ = () => {
+};
+let jl_StringIndexOutOfBoundsException__init_ = () => {
     let var_0 = new jl_StringIndexOutOfBoundsException();
     jl_StringIndexOutOfBoundsException__init_0(var_0);
     return var_0;
@@ -52173,6 +52187,24 @@ otrfm_InMemoryVirtualFileSystem__init_0 = () => {
 otrfm_InMemoryVirtualFileSystem_isWindows = $this => {
     return 0;
 };
+function a_ComponentFactory$attachChildren$lambda$_8_0() {
+    let a = this; jl_Object.call(a);
+    a.$_08 = null;
+    a.$_10 = null;
+}
+let a_ComponentFactory$attachChildren$lambda$_8_0__init_ = (var$0, var$1, var$2) => {
+    jl_Object__init_(var$0);
+    var$0.$_08 = var$1;
+    var$0.$_10 = var$2;
+},
+a_ComponentFactory$attachChildren$lambda$_8_0__init_0 = (var_0, var_1) => {
+    let var_2 = new a_ComponentFactory$attachChildren$lambda$_8_0();
+    a_ComponentFactory$attachChildren$lambda$_8_0__init_(var_2, var_0, var_1);
+    return var_2;
+},
+a_ComponentFactory$attachChildren$lambda$_8_0_run = var$0 => {
+    a_ComponentFactory_lambda$attachChildren$0(var$0.$_08, var$0.$_10);
+};
 function jur_AbstractCharClass$LazyJavaWhitespace$1() {
     jur_AbstractCharClass.call(this);
     this.$this$047 = null;
@@ -55239,7 +55271,7 @@ otcic_JSStderrPrintStream_print = ($this, $s) => {
 },
 a_ComponentFactory = $rt_classWithoutFields(),
 a_ComponentFactory_create = $node => {
-    let $type, var$3, $c, var$5, var$6, $shapeParam, $shR, $shL, $shT, var$11, var$12, $rawPoints, $list, $pts, $i, $row, var$18, var$19, $or, $tubeRot, $clusterName, $cc, var$24, $known, $od, $id, $th, $bh, $fh, $sh, $cd, $chuteSurf, $chuteLine, $streamerSurf, $cordLine, $clippedRaw, $fore, $aft, $fShR, $fShL, $fShT, $aShR, $aShL, $aShT, $name, $density, $m, $external, $finish, $fs, $rot, $section, $s, $filletRadius, $filletDensity, $nozzleWeight, $throat, $copyExit, $position;
+    let $type, var$3, $c, var$5, var$6, $shapeParam, $shR, $shL, $shT, $clippedRaw, $fore, $aft, $fShL, $aShL, var$16, var$17, $rawPoints, $list, $pts, $i, $row, var$23, var$24, var$25, $or, $tubeRot, $clusterName, $cc, var$30, $known, $od, $id, $th, $bh, $fh, $sh, $cd, $chuteSurf, $chuteLine, $streamerSurf, $cordLine, $name, $density, $m, $external, $finish, $fs, $rot, $section, $s, $filletRadius, $filletDensity, $nozzleWeight, $throat, $copyExit, $position;
     a: {
         $type = a_JsonLite_str($node, $rt_s(950), $rt_s(13));
         var$3 = (-1);
@@ -55371,43 +55403,72 @@ a_ComponentFactory_create = $node => {
                 $c.$setAftShoulderCapped(a_JsonLite_bool($node, $rt_s(2089), 0));
                 break b;
             case 1:
-                break;
+                $c = iocr_Transition__init_0();
+                $c.$setShapeType(a_ComponentFactory_shapeOf(a_JsonLite_str($node, $rt_s(2081), $rt_s(1111))));
+                $shapeParam = a_JsonLite_dbl($node, $rt_s(2084), NaN);
+                if (!(isNaN($shapeParam) ? 1 : 0))
+                    $c.$setShapeParameter($shapeParam);
+                $clippedRaw = $node.$get($rt_s(2090));
+                if ($clippedRaw instanceof jl_Boolean)
+                    $c.$setClipped($clippedRaw.$booleanValue());
+                $c.$setLength(a_JsonLite_dbl($node, $rt_s(1012), 0.05));
+                $fore = a_JsonLite_dbl($node, $rt_s(2091), NaN);
+                if (!(isNaN($fore) ? 1 : 0))
+                    $c.$setForeRadius($fore);
+                else
+                    $c.$setForeRadiusAutomatic(1);
+                $aft = a_JsonLite_dbl($node, $rt_s(2082), NaN);
+                if (!(isNaN($aft) ? 1 : 0))
+                    $c.$setAftRadius($aft);
+                else
+                    $c.$setAftRadiusAutomatic(1);
+                $c.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 0.002));
+                $c.$setFilled(a_JsonLite_bool($node, $rt_s(2085), 0));
+                $fShL = a_JsonLite_dbl($node, $rt_s(2092), NaN);
+                if (!(isNaN($fShL) ? 1 : 0))
+                    $c.$setForeShoulderLength($fShL);
+                $aShL = a_JsonLite_dbl($node, $rt_s(2093), NaN);
+                if (!(isNaN($aShL) ? 1 : 0))
+                    $c.$setAftShoulderLength($aShL);
+                $c.$setForeShoulderCapped(a_JsonLite_bool($node, $rt_s(2094), 0));
+                $c.$setAftShoulderCapped(a_JsonLite_bool($node, $rt_s(2095), 0));
+                break b;
             case 2:
                 $c = new iocr_BodyTube;
                 var$6 = a_JsonLite_dbl($node, $rt_s(1012), 0.3);
-                var$11 = a_JsonLite_dbl($node, $rt_s(2090), 0.012);
-                iocr_BodyTube__init_1($c, var$6, var$11, a_JsonLite_dbl($node, $rt_s(2083), 3.0E-4));
-                $c.$setMotorMount(a_JsonLite_bool($node, $rt_s(2091), 0));
-                $c.$setMotorOverhang(a_JsonLite_dbl($node, $rt_s(2092), 0.0));
+                var$16 = a_JsonLite_dbl($node, $rt_s(2096), 0.012);
+                iocr_BodyTube__init_1($c, var$6, var$16, a_JsonLite_dbl($node, $rt_s(2083), 3.0E-4));
+                $c.$setMotorMount(a_JsonLite_bool($node, $rt_s(2097), 0));
+                $c.$setMotorOverhang(a_JsonLite_dbl($node, $rt_s(2098), 0.0));
                 break b;
             case 3:
                 $c = new iocr_TrapezoidFinSet;
-                var$3 = a_JsonLite_dbl($node, $rt_s(2093), 3.0) | 0;
-                var$6 = a_JsonLite_dbl($node, $rt_s(2094), 0.05);
-                var$11 = a_JsonLite_dbl($node, $rt_s(2095), 0.03);
-                var$12 = a_JsonLite_dbl($node, $rt_s(2096), 0.02);
-                iocr_TrapezoidFinSet__init_0($c, var$3, var$6, var$11, var$12, a_JsonLite_dbl($node, $rt_s(2097), 0.03));
+                var$3 = a_JsonLite_dbl($node, $rt_s(2099), 3.0) | 0;
+                var$6 = a_JsonLite_dbl($node, $rt_s(2100), 0.05);
+                var$16 = a_JsonLite_dbl($node, $rt_s(2101), 0.03);
+                var$17 = a_JsonLite_dbl($node, $rt_s(2102), 0.02);
+                iocr_TrapezoidFinSet__init_0($c, var$3, var$6, var$16, var$17, a_JsonLite_dbl($node, $rt_s(2103), 0.03));
                 $c.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 0.003));
-                $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2098), 0.0));
-                $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2099), $rt_s(1655))));
+                $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2104), 0.0));
+                $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2105), $rt_s(1655))));
                 break b;
             case 4:
                 $c = iocr_EllipticalFinSet__init_0();
-                $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2093), 3.0) | 0);
-                $c.$setLength(a_JsonLite_dbl($node, $rt_s(2094), 0.05));
-                $c.$setHeight(a_JsonLite_dbl($node, $rt_s(2097), 0.03));
+                $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2099), 3.0) | 0);
+                $c.$setLength(a_JsonLite_dbl($node, $rt_s(2100), 0.05));
+                $c.$setHeight(a_JsonLite_dbl($node, $rt_s(2103), 0.03));
                 $c.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 0.003));
-                $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2098), 0.0));
-                $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2099), $rt_s(1655))));
+                $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2104), 0.0));
+                $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2105), $rt_s(1655))));
                 break b;
             case 5:
                 c: {
                     $c = iocr_FreeformFinSet__init_();
-                    $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2093), 3.0) | 0);
+                    $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2099), 3.0) | 0);
                     $c.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 0.003));
-                    $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2098), 0.0));
-                    $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2099), $rt_s(1655))));
-                    $rawPoints = $node.$get($rt_s(2100));
+                    $c.$setCantAngle(a_JsonLite_dbl($node, $rt_s(2104), 0.0));
+                    $c.$setCrossSection(a_ComponentFactory_crossSectionOf(a_JsonLite_str($node, $rt_s(2105), $rt_s(1655))));
+                    $rawPoints = $node.$get($rt_s(2106));
                     if ($rt_isInstance($rawPoints, ju_List)) {
                         $list = $rawPoints;
                         $pts = $rt_createArray(iocu_Coordinate, $list.$size());
@@ -55415,87 +55476,87 @@ a_ComponentFactory_create = $node => {
                         while (true) {
                             if ($i >= $list.$size()) {
                                 if ($pts.data.length < 3)
-                                    $rt_throw(jl_IllegalArgumentException__init_0($rt_s(2101)));
+                                    $rt_throw(jl_IllegalArgumentException__init_0($rt_s(2107)));
                                 a_ComponentFactory_setOutline($c, $pts, $node);
                                 break c;
                             }
                             $row = $list.$get0($i);
                             if (!$rt_isInstance($row, ju_List))
                                 break;
-                            var$5 = $row;
-                            if (var$5.$size() < 2)
+                            var$23 = $row;
+                            if (var$23.$size() < 2)
                                 break;
-                            if (!(var$5.$get0(0) instanceof jl_Double))
+                            if (!(var$23.$get0(0) instanceof jl_Double))
                                 break;
-                            if (!(var$5.$get0(1) instanceof jl_Double))
+                            if (!(var$23.$get0(1) instanceof jl_Double))
                                 break;
-                            var$18 = $pts.data;
-                            var$19 = new iocu_Coordinate;
-                            var$6 = (var$5.$get0(0)).$doubleValue();
-                            iocu_Coordinate__init_2(var$19, var$6, (var$5.$get0(1)).$doubleValue(), 0.0);
-                            var$18[$i] = var$19;
+                            var$24 = $pts.data;
+                            var$5 = new iocu_Coordinate;
+                            var$25 = (var$23.$get0(0)).$doubleValue();
+                            iocu_Coordinate__init_2(var$5, var$25, (var$23.$get0(1)).$doubleValue(), 0.0);
+                            var$24[$i] = var$5;
                             $i = $i + 1 | 0;
                         }
-                        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(2102)));
+                        $rt_throw(jl_IllegalArgumentException__init_0($rt_s(2108)));
                     }
                 }
                 break b;
             case 6:
                 $c = iocr_TubeFinSet__init_0();
-                $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2093), 6.0) | 0);
+                $c.$setFinCount(a_JsonLite_dbl($node, $rt_s(2099), 6.0) | 0);
                 $c.$setLength(a_JsonLite_dbl($node, $rt_s(1012), 0.1));
-                $or = a_JsonLite_dbl($node, $rt_s(2090), NaN);
+                $or = a_JsonLite_dbl($node, $rt_s(2096), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $c.$setOuterRadius($or);
-                $tubeRot = a_JsonLite_dbl($node, $rt_s(2103), 0.0);
+                $tubeRot = a_JsonLite_dbl($node, $rt_s(2109), 0.0);
                 if ($tubeRot !== 0.0)
                     $c.$setBaseRotation($tubeRot);
                 break b;
             case 7:
                 $c = iocr_InnerTube__init_();
                 iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(1012), 0.07));
-                $c.$setOuterRadius(a_JsonLite_dbl($node, $rt_s(2090), 0.0095));
-                $c.$setMotorMount(a_JsonLite_bool($node, $rt_s(2091), 0));
-                $c.$setMotorOverhang(a_JsonLite_dbl($node, $rt_s(2092), 0.0));
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2105), 0.0));
-                $clusterName = a_JsonLite_str($node, $rt_s(2106), null);
+                $c.$setOuterRadius(a_JsonLite_dbl($node, $rt_s(2096), 0.0095));
+                $c.$setMotorMount(a_JsonLite_bool($node, $rt_s(2097), 0));
+                $c.$setMotorOverhang(a_JsonLite_dbl($node, $rt_s(2098), 0.0));
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2111), 0.0));
+                $clusterName = a_JsonLite_str($node, $rt_s(2112), null);
                 if ($clusterName !== null && !jl_String_isEmpty($clusterName)) {
                     $cc = null;
                     iocr_ClusterConfiguration_$callClinit();
-                    var$18 = iocr_ClusterConfiguration_CONFIGURATIONS.data;
-                    var$3 = var$18.length;
-                    var$24 = 0;
+                    var$24 = iocr_ClusterConfiguration_CONFIGURATIONS.data;
+                    var$3 = var$24.length;
+                    var$30 = 0;
                     d: {
                         while (true) {
-                            if (var$24 >= var$3) {
+                            if (var$30 >= var$3) {
                                 $known = $cc;
                                 break d;
                             }
-                            $known = var$18[var$24];
+                            $known = var$24[var$30];
                             if (jl_String_equals($known.$getXMLName(), $clusterName))
                                 break;
-                            var$24 = var$24 + 1 | 0;
+                            var$30 = var$30 + 1 | 0;
                         }
                     }
                     if ($known === null) {
-                        var$19 = new jl_IllegalArgumentException;
+                        var$23 = new jl_IllegalArgumentException;
                         var$5 = jl_StringBuilder__init_();
-                        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2107)), $clusterName);
-                        jl_IllegalArgumentException__init_(var$19, jl_StringBuilder_toString(var$5));
-                        $rt_throw(var$19);
+                        jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2113)), $clusterName);
+                        jl_IllegalArgumentException__init_(var$23, jl_StringBuilder_toString(var$5));
+                        $rt_throw(var$23);
                     }
                     $c.$setClusterConfiguration($known);
-                    $c.$setClusterScale(a_JsonLite_dbl($node, $rt_s(2108), 1.0));
-                    $c.$setClusterRotation(a_JsonLite_dbl($node, $rt_s(2109), 0.0));
+                    $c.$setClusterScale(a_JsonLite_dbl($node, $rt_s(2114), 1.0));
+                    $c.$setClusterRotation(a_JsonLite_dbl($node, $rt_s(2115), 0.0));
                 }
                 break b;
             case 8:
                 $c = iocr_TubeCoupler__init_0();
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2105), 0.0));
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2111), 0.0));
                 iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(1012), 0.05));
-                $or = a_JsonLite_dbl($node, $rt_s(2090), NaN);
+                $or = a_JsonLite_dbl($node, $rt_s(2096), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $c.$setOuterRadius($or);
                 else
@@ -55503,58 +55564,58 @@ a_ComponentFactory_create = $node => {
                 break b;
             case 9:
                 $c = iocr_CenteringRing__init_0();
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2105), 0.0));
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2111), 0.0));
                 iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(1012), 0.002));
                 a_ComponentFactory_applyLineInstances($c, $node);
                 break b;
             case 10:
                 $c = iocr_Bulkhead__init_0();
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2105), 0.0));
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2111), 0.0));
                 iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(1012), 0.002));
                 a_ComponentFactory_applyLineInstances($c, $node);
-                $or = a_JsonLite_dbl($node, $rt_s(2090), NaN);
+                $or = a_JsonLite_dbl($node, $rt_s(2096), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $c.$setOuterRadius($or);
                 break b;
             case 11:
                 $c = iocr_EngineBlock__init_0();
-                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2105), 0.0));
+                $c.$setRadialPosition(a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                $c.$setRadialDirection(a_JsonLite_dbl($node, $rt_s(2111), 0.0));
                 iocr_RingComponent_setLength($c, a_JsonLite_dbl($node, $rt_s(1012), 0.005));
-                $or = a_JsonLite_dbl($node, $rt_s(2090), NaN);
+                $or = a_JsonLite_dbl($node, $rt_s(2096), NaN);
                 if (!(isNaN($or) ? 1 : 0))
                     $c.$setOuterRadius($or);
                 break b;
             case 12:
                 $c = iocr_LaunchLug__init_0();
                 $c.$setLength(a_JsonLite_dbl($node, $rt_s(1012), 0.05));
-                $c.$setOuterRadius(a_JsonLite_dbl($node, $rt_s(2090), 0.0022));
+                $c.$setOuterRadius(a_JsonLite_dbl($node, $rt_s(2096), 0.0022));
                 $c.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 3.0E-4));
                 a_ComponentFactory_applyMountAngle($c, $node);
                 a_ComponentFactory_applyLineInstances($c, $node);
                 break b;
             case 13:
                 $c = iocr_RailButton__init_0();
-                if (!a_JsonLite_bool($node, $rt_s(2110), 1))
+                if (!a_JsonLite_bool($node, $rt_s(2116), 1))
                     iocr_RocketComponent_setComment($c, $rt_s(2037));
-                $od = a_JsonLite_dbl($node, $rt_s(2111), NaN);
+                $od = a_JsonLite_dbl($node, $rt_s(2117), NaN);
                 if (!(isNaN($od) ? 1 : 0))
                     $c.$setOuterDiameter($od);
-                $id = a_JsonLite_dbl($node, $rt_s(2112), NaN);
+                $id = a_JsonLite_dbl($node, $rt_s(2118), NaN);
                 if (!(isNaN($id) ? 1 : 0))
                     $c.$setInnerDiameter($id);
-                $th = a_JsonLite_dbl($node, $rt_s(2113), NaN);
+                $th = a_JsonLite_dbl($node, $rt_s(2119), NaN);
                 if (!(isNaN($th) ? 1 : 0))
                     $c.$setTotalHeight($th);
-                $bh = a_JsonLite_dbl($node, $rt_s(2114), NaN);
+                $bh = a_JsonLite_dbl($node, $rt_s(2120), NaN);
                 if (!(isNaN($bh) ? 1 : 0))
                     $c.$setBaseHeight($bh);
-                $fh = a_JsonLite_dbl($node, $rt_s(2115), NaN);
+                $fh = a_JsonLite_dbl($node, $rt_s(2121), NaN);
                 if (!(isNaN($fh) ? 1 : 0))
                     $c.$setFlangeHeight($fh);
-                $sh = a_JsonLite_dbl($node, $rt_s(2116), NaN);
+                $sh = a_JsonLite_dbl($node, $rt_s(2122), NaN);
                 if (!(isNaN($sh) ? 1 : 0))
                     $c.$setScrewHeight($sh);
                 a_ComponentFactory_applyMountAngle($c, $node);
@@ -55562,68 +55623,68 @@ a_ComponentFactory_create = $node => {
                 break b;
             case 14:
                 $c = iocr_Parachute__init_();
-                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2105), 0.0));
-                $c.$setDiameter(a_JsonLite_dbl($node, $rt_s(2117), 0.3));
-                $cd = a_JsonLite_dbl($node, $rt_s(2118), NaN);
+                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2111), 0.0));
+                $c.$setDiameter(a_JsonLite_dbl($node, $rt_s(2123), 0.3));
+                $cd = a_JsonLite_dbl($node, $rt_s(2124), NaN);
                 if (!(isNaN($cd) ? 1 : 0))
                     $c.$setCD($cd);
-                iocr_Parachute_setLineCount($c, a_JsonLite_dbl($node, $rt_s(2119), 6.0) | 0);
-                iocr_Parachute_setLineLength($c, a_JsonLite_dbl($node, $rt_s(2120), 0.3));
-                $chuteSurf = a_JsonLite_dbl($node, $rt_s(2121), NaN);
+                iocr_Parachute_setLineCount($c, a_JsonLite_dbl($node, $rt_s(2125), 6.0) | 0);
+                iocr_Parachute_setLineLength($c, a_JsonLite_dbl($node, $rt_s(2126), 0.3));
+                $chuteSurf = a_JsonLite_dbl($node, $rt_s(2127), NaN);
                 if (!(isNaN($chuteSurf) ? 1 : 0)) {
                     iocm_Material$Type_$callClinit();
-                    var$19 = iocm_Material$Type_SURFACE;
-                    var$5 = a_JsonLite_str($node, $rt_s(2122), $rt_s(972));
-                    iocr_RecoveryDevice_setMaterial($c, iocm_Material_newMaterial(var$19, var$5, $chuteSurf, 1));
+                    var$23 = iocm_Material$Type_SURFACE;
+                    var$5 = a_JsonLite_str($node, $rt_s(2128), $rt_s(972));
+                    iocr_RecoveryDevice_setMaterial($c, iocm_Material_newMaterial(var$23, var$5, $chuteSurf, 1));
                 }
-                $chuteLine = a_JsonLite_dbl($node, $rt_s(2123), NaN);
+                $chuteLine = a_JsonLite_dbl($node, $rt_s(2129), NaN);
                 if (!(isNaN($chuteLine) ? 1 : 0)) {
                     iocm_Material$Type_$callClinit();
-                    var$19 = iocm_Material$Type_LINE;
-                    var$5 = a_JsonLite_str($node, $rt_s(2124), $rt_s(972));
-                    iocr_Parachute_setLineMaterial($c, iocm_Material_newMaterial(var$19, var$5, $chuteLine, 1));
+                    var$23 = iocm_Material$Type_LINE;
+                    var$5 = a_JsonLite_str($node, $rt_s(2130), $rt_s(972));
+                    iocr_Parachute_setLineMaterial($c, iocm_Material_newMaterial(var$23, var$5, $chuteLine, 1));
                 }
                 a_ComponentFactory_applyDeployment($c, $node);
                 break b;
             case 15:
                 $c = iocr_Streamer__init_0();
-                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2105), 0.0));
-                $c.$setStripLength(a_JsonLite_dbl($node, $rt_s(2125), 0.5));
-                $c.$setStripWidth(a_JsonLite_dbl($node, $rt_s(2126), 0.05));
-                $cd = a_JsonLite_dbl($node, $rt_s(2118), NaN);
+                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2111), 0.0));
+                $c.$setStripLength(a_JsonLite_dbl($node, $rt_s(2131), 0.5));
+                $c.$setStripWidth(a_JsonLite_dbl($node, $rt_s(2132), 0.05));
+                $cd = a_JsonLite_dbl($node, $rt_s(2124), NaN);
                 if (!(isNaN($cd) ? 1 : 0))
                     $c.$setCD($cd);
-                $streamerSurf = a_JsonLite_dbl($node, $rt_s(2121), NaN);
+                $streamerSurf = a_JsonLite_dbl($node, $rt_s(2127), NaN);
                 if (!(isNaN($streamerSurf) ? 1 : 0)) {
                     iocm_Material$Type_$callClinit();
-                    var$19 = iocm_Material$Type_SURFACE;
-                    var$5 = a_JsonLite_str($node, $rt_s(2122), $rt_s(972));
-                    iocr_RecoveryDevice_setMaterial($c, iocm_Material_newMaterial(var$19, var$5, $streamerSurf, 1));
+                    var$23 = iocm_Material$Type_SURFACE;
+                    var$5 = a_JsonLite_str($node, $rt_s(2128), $rt_s(972));
+                    iocr_RecoveryDevice_setMaterial($c, iocm_Material_newMaterial(var$23, var$5, $streamerSurf, 1));
                 }
                 a_ComponentFactory_applyDeployment($c, $node);
                 break b;
             case 16:
                 $c = iocr_ShockCord__init_0();
-                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2105), 0.0));
-                $c.$setCordLength(a_JsonLite_dbl($node, $rt_s(2127), 0.3));
-                $cordLine = a_JsonLite_dbl($node, $rt_s(2123), NaN);
+                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2111), 0.0));
+                $c.$setCordLength(a_JsonLite_dbl($node, $rt_s(2133), 0.3));
+                $cordLine = a_JsonLite_dbl($node, $rt_s(2129), NaN);
                 if (!(isNaN($cordLine) ? 1 : 0)) {
                     iocm_Material$Type_$callClinit();
-                    var$19 = iocm_Material$Type_LINE;
-                    var$5 = a_JsonLite_str($node, $rt_s(2124), $rt_s(972));
-                    $c.$setMaterial(iocm_Material_newMaterial(var$19, var$5, $cordLine, 1));
+                    var$23 = iocm_Material$Type_LINE;
+                    var$5 = a_JsonLite_str($node, $rt_s(2130), $rt_s(972));
+                    $c.$setMaterial(iocm_Material_newMaterial(var$23, var$5, $cordLine, 1));
                 }
                 break b;
             case 17:
                 $c = iocr_MassComponent__init_0();
                 $c.$setComponentMass(a_JsonLite_dbl($node, $rt_s(1014), 0.01));
                 $c.$setLength(a_JsonLite_dbl($node, $rt_s(1012), 0.02));
-                $c.$setRadius(a_JsonLite_dbl($node, $rt_s(2128), 0.005));
-                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2104), 0.0));
-                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2105), 0.0));
+                $c.$setRadius(a_JsonLite_dbl($node, $rt_s(2134), 0.005));
+                iocr_MassObject_setRadialPosition($c, a_JsonLite_dbl($node, $rt_s(2110), 0.0));
+                iocr_MassObject_setRadialDirection($c, a_JsonLite_dbl($node, $rt_s(2111), 0.0));
                 break b;
             case 18:
                 $c = iocr_PodSet__init_();
@@ -55632,63 +55693,22 @@ a_ComponentFactory_create = $node => {
                 $c = iocr_ParallelStage__init_0();
                 break b;
             default:
-                var$19 = new jl_IllegalArgumentException;
-                var$5 = jl_StringBuilder__init_();
-                jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2129)), $type), 39);
-                jl_IllegalArgumentException__init_(var$19, jl_StringBuilder_toString(var$5));
-                $rt_throw(var$19);
         }
-        $c = iocr_Transition__init_0();
-        $c.$setShapeType(a_ComponentFactory_shapeOf(a_JsonLite_str($node, $rt_s(2081), $rt_s(1111))));
-        $shapeParam = a_JsonLite_dbl($node, $rt_s(2084), NaN);
-        if (!(isNaN($shapeParam) ? 1 : 0))
-            $c.$setShapeParameter($shapeParam);
-        $clippedRaw = $node.$get($rt_s(2130));
-        if ($clippedRaw instanceof jl_Boolean)
-            $c.$setClipped($clippedRaw.$booleanValue());
-        $c.$setLength(a_JsonLite_dbl($node, $rt_s(1012), 0.05));
-        $fore = a_JsonLite_dbl($node, $rt_s(2131), NaN);
-        if (!(isNaN($fore) ? 1 : 0))
-            $c.$setForeRadius($fore);
-        else
-            $c.$setForeRadiusAutomatic(1);
-        $aft = a_JsonLite_dbl($node, $rt_s(2082), NaN);
-        if (!(isNaN($aft) ? 1 : 0))
-            $c.$setAftRadius($aft);
-        else
-            $c.$setAftRadiusAutomatic(1);
-        $c.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 0.002));
-        $c.$setFilled(a_JsonLite_bool($node, $rt_s(2085), 0));
-        $fShR = a_JsonLite_dbl($node, $rt_s(2132), NaN);
-        if (!(isNaN($fShR) ? 1 : 0))
-            $c.$setForeShoulderRadius0($fShR);
-        $fShL = a_JsonLite_dbl($node, $rt_s(2133), NaN);
-        if (!(isNaN($fShL) ? 1 : 0))
-            $c.$setForeShoulderLength($fShL);
-        $fShT = a_JsonLite_dbl($node, $rt_s(2134), NaN);
-        if (!(isNaN($fShT) ? 1 : 0))
-            $c.$setForeShoulderThickness($fShT);
-        $aShR = a_JsonLite_dbl($node, $rt_s(2135), NaN);
-        if (!(isNaN($aShR) ? 1 : 0))
-            $c.$setAftShoulderRadius($aShR);
-        $aShL = a_JsonLite_dbl($node, $rt_s(2136), NaN);
-        if (!(isNaN($aShL) ? 1 : 0))
-            $c.$setAftShoulderLength($aShL);
-        $aShT = a_JsonLite_dbl($node, $rt_s(2137), NaN);
-        if (!(isNaN($aShT) ? 1 : 0))
-            $c.$setAftShoulderThickness($aShT);
-        $c.$setForeShoulderCapped(a_JsonLite_bool($node, $rt_s(2138), 0));
-        $c.$setAftShoulderCapped(a_JsonLite_bool($node, $rt_s(2139), 0));
+        var$23 = new jl_IllegalArgumentException;
+        var$5 = jl_StringBuilder__init_();
+        jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2135)), $type), 39);
+        jl_IllegalArgumentException__init_(var$23, jl_StringBuilder_toString(var$5));
+        $rt_throw(var$23);
     }
     $name = a_JsonLite_str($node, $rt_s(947), null);
     if ($name !== null)
         iocr_RocketComponent_setName($c, $name);
-    $density = a_JsonLite_dbl($node, $rt_s(2140), NaN);
+    $density = a_JsonLite_dbl($node, $rt_s(2136), NaN);
     if (!(isNaN($density) ? 1 : 0) && $density > 0.0) {
         iocm_Material$Type_$callClinit();
-        var$19 = iocm_Material$Type_BULK;
-        var$5 = a_JsonLite_str($node, $rt_s(2141), $rt_s(972));
-        $m = iocm_Material_newMaterial(var$19, var$5, $density, 1);
+        var$23 = iocm_Material$Type_BULK;
+        var$5 = a_JsonLite_str($node, $rt_s(2137), $rt_s(972));
+        $m = iocm_Material_newMaterial(var$23, var$5, $density, 1);
         if ($c instanceof iocr_ExternalComponent)
             $c.$setMaterial($m);
         else if ($c instanceof iocr_StructuralComponent)
@@ -55696,17 +55716,17 @@ a_ComponentFactory_create = $node => {
     }
     if ($c instanceof iocr_ExternalComponent) {
         $external = $c;
-        $finish = a_JsonLite_str($node, $rt_s(2142), null);
+        $finish = a_JsonLite_str($node, $rt_s(2138), null);
         if ($finish !== null)
             $external.$setFinish(a_ComponentFactory_finishOf($finish));
     }
     if ($c instanceof iocr_FinSet) {
         $fs = $c;
-        $rot = a_JsonLite_dbl($node, $rt_s(2103), 0.0);
+        $rot = a_JsonLite_dbl($node, $rt_s(2109), 0.0);
         if ($rot !== 0.0)
             $fs.$setBaseRotation($rot);
         e: {
-            $section = a_JsonLite_str($node, $rt_s(2143), null);
+            $section = a_JsonLite_str($node, $rt_s(2139), null);
             if ($section !== null) {
                 f: {
                     $s = jl_String_toLowerCase($section);
@@ -55756,93 +55776,93 @@ a_ComponentFactory_create = $node => {
                         break e;
                     default:
                 }
-                var$19 = new jl_IllegalArgumentException;
+                var$23 = new jl_IllegalArgumentException;
                 var$5 = jl_StringBuilder__init_();
-                jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2144)), $section), 39);
-                jl_IllegalArgumentException__init_(var$19, jl_StringBuilder_toString(var$5));
-                $rt_throw(var$19);
+                jl_StringBuilder_append1(jl_StringBuilder_append(jl_StringBuilder_append(var$5, $rt_s(2140)), $section), 39);
+                jl_IllegalArgumentException__init_(var$23, jl_StringBuilder_toString(var$5));
+                $rt_throw(var$23);
             }
         }
-        $fs.$setAirfoilLeDiamond(a_JsonLite_dbl($node, $rt_s(2145), 0.0));
-        $fs.$setAirfoilTeDiamond(a_JsonLite_dbl($node, $rt_s(2146), 0.0));
-        $fs.$setFinLeRadius(a_JsonLite_dbl($node, $rt_s(2147), 0.0));
-        $filletRadius = a_JsonLite_dbl($node, $rt_s(2148), 0.0);
+        $fs.$setAirfoilLeDiamond(a_JsonLite_dbl($node, $rt_s(2141), 0.0));
+        $fs.$setAirfoilTeDiamond(a_JsonLite_dbl($node, $rt_s(2142), 0.0));
+        $fs.$setFinLeRadius(a_JsonLite_dbl($node, $rt_s(2143), 0.0));
+        $filletRadius = a_JsonLite_dbl($node, $rt_s(2144), 0.0);
         if ($filletRadius > 0.0) {
             $fs.$setFilletRadius($filletRadius);
-            $filletDensity = a_JsonLite_dbl($node, $rt_s(2149), NaN);
+            $filletDensity = a_JsonLite_dbl($node, $rt_s(2145), NaN);
             if (!(isNaN($filletDensity) ? 1 : 0) && $filletDensity > 0.0) {
                 iocm_Material$Type_$callClinit();
-                var$19 = iocm_Material$Type_BULK;
-                var$5 = a_JsonLite_str($node, $rt_s(2150), $rt_s(972));
-                $fs.$setFilletMaterial(iocm_Material_newMaterial(var$19, var$5, $filletDensity, 1));
+                var$23 = iocm_Material$Type_BULK;
+                var$5 = a_JsonLite_str($node, $rt_s(2146), $rt_s(972));
+                $fs.$setFilletMaterial(iocm_Material_newMaterial(var$23, var$5, $filletDensity, 1));
             }
         }
     }
     a_ComponentFactory_applyOverrides($c, $node);
-    $nozzleWeight = a_JsonLite_dbl($node, $rt_s(2151), NaN);
+    $nozzleWeight = a_JsonLite_dbl($node, $rt_s(2147), NaN);
     var$3 = $rt_isInstance($c, iocr_MotorMount);
     if (var$3 && (isFinite($nozzleWeight) ? 1 : 0) && $nozzleWeight >= 0.0 && $nozzleWeight <= 1000000.0)
         iocr_RocketComponent_setNozzleExitWeight($c, $nozzleWeight);
     if (var$3) {
-        $throat = a_JsonLite_dbl($node, $rt_s(2152), NaN);
-        $copyExit = a_JsonLite_dbl($node, $rt_s(2153), NaN);
+        $throat = a_JsonLite_dbl($node, $rt_s(2148), NaN);
+        $copyExit = a_JsonLite_dbl($node, $rt_s(2149), NaN);
         if ((isFinite($copyExit) ? 1 : 0) && $copyExit > 0.0 && $copyExit <= 1.0) {
             iocr_RocketComponent_setNozzleCopyExitDiameter($c, $copyExit);
             if ((isFinite($throat) ? 1 : 0) && $throat > 0.0 && $throat <= 1.0)
                 iocr_RocketComponent_setNozzleThroatDiameter($c, $throat);
         }
     }
-    $position = a_JsonLite_obj($node, $rt_s(2154));
+    $position = a_JsonLite_obj($node, $rt_s(2150));
     if ($position !== null && !($c instanceof iocr_ComponentAssembly)) {
-        $c.$setAxialMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($position, $rt_s(2155), $rt_s(1275))));
-        $c.$setAxialOffset0(a_JsonLite_dbl($position, $rt_s(2156), 0.0));
+        $c.$setAxialMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($position, $rt_s(2151), $rt_s(1275))));
+        $c.$setAxialOffset0(a_JsonLite_dbl($position, $rt_s(2152), 0.0));
     }
     a_ComponentFactory_applyTypeExtras($c, $node);
     return $c;
 },
 a_ComponentFactory_applyOverrides = ($c, $node) => {
     let $overrideMass, $overrideCGX, $overrideCD, $bodyRatio, $referenceRadius;
-    $overrideMass = a_JsonLite_dbl($node, $rt_s(2157), NaN);
+    $overrideMass = a_JsonLite_dbl($node, $rt_s(2153), NaN);
     if (!(isNaN($overrideMass) ? 1 : 0)) {
         iocr_RocketComponent_setOverrideMass($c, $overrideMass);
         iocr_RocketComponent_setMassOverridden($c, 1);
     }
-    $overrideCGX = a_JsonLite_dbl($node, $rt_s(2158), NaN);
+    $overrideCGX = a_JsonLite_dbl($node, $rt_s(2154), NaN);
     if (!(isNaN($overrideCGX) ? 1 : 0)) {
         iocr_RocketComponent_setOverrideCGX($c, $overrideCGX);
         iocr_RocketComponent_setCGOverridden($c, 1);
     }
-    $overrideCD = a_JsonLite_dbl($node, $rt_s(2159), NaN);
+    $overrideCD = a_JsonLite_dbl($node, $rt_s(2155), NaN);
     if (!(isNaN($overrideCD) ? 1 : 0)) {
         iocr_RocketComponent_setOverrideCD($c, $overrideCD);
         iocr_RocketComponent_setCDOverridden($c, 1);
     }
-    $bodyRatio = a_JsonLite_dbl($node, $rt_s(2160), NaN);
+    $bodyRatio = a_JsonLite_dbl($node, $rt_s(2156), NaN);
     if (!(isNaN($bodyRatio) ? 1 : 0)) {
         iocr_RocketComponent_setOverrideCDBodyRatio($c, $bodyRatio);
-        iocr_RocketComponent_setOverrideCDBodyIncludesBase($c, a_JsonLite_bool($node, $rt_s(2161), 1));
-        iocr_RocketComponent_setOverrideCDBodyNormalized($c, a_JsonLite_bool($node, $rt_s(2162), 0));
+        iocr_RocketComponent_setOverrideCDBodyIncludesBase($c, a_JsonLite_bool($node, $rt_s(2157), 1));
+        iocr_RocketComponent_setOverrideCDBodyNormalized($c, a_JsonLite_bool($node, $rt_s(2158), 0));
     }
-    $referenceRadius = a_JsonLite_dbl($node, $rt_s(2163), NaN);
+    $referenceRadius = a_JsonLite_dbl($node, $rt_s(2159), NaN);
     if ((isFinite($referenceRadius) ? 1 : 0) && $referenceRadius > 0.0)
         iocr_RocketComponent_setOverrideCDReferenceRadius($c, $referenceRadius);
-    if (a_JsonLite_bool($node, $rt_s(2164), 0))
+    if (a_JsonLite_bool($node, $rt_s(2160), 0))
         $c.$setSubcomponentsOverriddenMass(1);
-    if (a_JsonLite_bool($node, $rt_s(2165), 0))
+    if (a_JsonLite_bool($node, $rt_s(2161), 0))
         $c.$setSubcomponentsOverriddenCG(1);
-    if (a_JsonLite_bool($node, $rt_s(2166), 0))
+    if (a_JsonLite_bool($node, $rt_s(2162), 0))
         $c.$setSubcomponentsOverriddenCD(1);
 },
 a_ComponentFactory_applyDeployment = ($device, $node) => {
     let $config, $event, $altitude, $delay;
     $config = ($device.$getDeploymentConfigurations()).$getDefault();
-    $event = a_JsonLite_str($node, $rt_s(2167), null);
+    $event = a_JsonLite_str($node, $rt_s(2163), null);
     if ($event !== null)
         $config.$setDeployEvent(a_ComponentFactory_deployEventOf($event));
-    $altitude = a_JsonLite_dbl($node, $rt_s(2168), NaN);
+    $altitude = a_JsonLite_dbl($node, $rt_s(2164), NaN);
     if (!(isNaN($altitude) ? 1 : 0))
         $config.$setDeployAltitude($altitude);
-    $delay = a_JsonLite_dbl($node, $rt_s(2169), NaN);
+    $delay = a_JsonLite_dbl($node, $rt_s(2165), NaN);
     if (!(isNaN($delay) ? 1 : 0))
         $config.$setDeployDelay($delay);
 },
@@ -55951,7 +55971,7 @@ a_ComponentFactory_finishOf = $name => {
                 var$3 = 2;
                 break a;
             case 1086463900:
-                if (!jl_String_equals(var$2, $rt_s(2170)))
+                if (!jl_String_equals(var$2, $rt_s(2166)))
                     break a;
                 var$3 = 9;
                 break a;
@@ -56002,9 +56022,9 @@ a_ComponentFactory_finishOf = $name => {
 },
 a_ComponentFactory_applySurfaceRoughness = ($child, $node, $warnings) => {
     let $external, $roughness, $max, $radius, var$8, var$9, var$10, var$11;
-    if ($child instanceof iocr_ExternalComponent && $node.$containsKey($rt_s(2171))) {
+    if ($child instanceof iocr_ExternalComponent && $node.$containsKey($rt_s(2167))) {
         $external = $child;
-        $roughness = a_JsonLite_dbl($node, $rt_s(2171), NaN);
+        $roughness = a_JsonLite_dbl($node, $rt_s(2167), NaN);
         $max = 5.0E-4;
         if (!(!($child instanceof iocr_LaunchLug) && !($child instanceof iocr_TubeFinSet))) {
             $radius = $child.$getInnerRadius();
@@ -56015,109 +56035,130 @@ a_ComponentFactory_applySurfaceRoughness = ($child, $node, $warnings) => {
             $external.$setCustomSurfaceRoughness($roughness);
         else {
             var$8 = iocr_RocketComponent_getName($child);
-            var$9 = jl_String_valueOf($node.$get($rt_s(2171)));
+            var$9 = jl_String_valueOf($node.$get($rt_s(2167)));
             var$10 = iocr_ExternalComponent$Finish_getRoughnessSize($external.$getFinish());
             var$11 = jl_StringBuilder__init_();
-            jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$11, var$8), $rt_s(2172)), var$9), $rt_s(2173)), var$10), $rt_s(2174));
+            jl_StringBuilder_append(jl_StringBuilder_append0(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(jl_StringBuilder_append(var$11, var$8), $rt_s(2168)), var$9), $rt_s(2169)), var$10), $rt_s(2170));
             var$8 = jl_StringBuilder_toString(var$11);
             $warnings.$add10(var$8);
         }
         return;
     }
 },
-a_ComponentFactory_attachChildren = ($parent, $node, $idIndex) => {
+a_ComponentFactory_attachChildren = ($parent, $node, $idIndex, $settle) => {
     let $warnings;
     $warnings = iocl_WarningSet__init_();
-    a_ComponentFactory_attachChildren0($parent, $node, $idIndex, $warnings);
+    a_ComponentFactory_attachChildren0($parent, $node, $idIndex, $warnings, $settle);
     return $warnings;
 },
-a_ComponentFactory_attachChildren0 = ($parent, $node, $idIndex, $warnings) => {
-    let $kids, var$6, $kid, $child, $id;
+a_ComponentFactory_attachChildren0 = ($parent, $node, $idIndex, $warnings, $settle) => {
+    let $kids, var$7, $kid, $child, $id;
     $kids = a_JsonLite_objList($node, $rt_s(954));
-    var$6 = $kids.$iterator();
-    while (var$6.$hasNext()) {
-        $kid = var$6.$next();
+    var$7 = $kids.$iterator();
+    while (var$7.$hasNext()) {
+        $kid = var$7.$next();
         $child = a_ComponentFactory_create($kid);
         iocr_RocketComponent_addChild($parent, $child);
         if ($child instanceof iocr_ComponentAssembly)
             a_ComponentFactory_applyAssembly($child, $kid);
-        if ($child instanceof iocr_FinSet)
-            a_ComponentFactory_applyFinTabs($child, $kid);
-        a_ComponentFactory_applyPostAttachDimensions($child, $kid);
+        $settle.$add(a_ComponentFactory$attachChildren$lambda$_8_0__init_0($child, $kid));
         if ($child instanceof iocr_TubeFinSet)
             a_ComponentFactory_applyTubeFinThickness($child, $kid);
         $id = a_JsonLite_str($kid, $rt_s(952), null);
         if ($id !== null)
             $idIndex.$put($id, $child);
         a_ComponentFactory_applySurfaceRoughness($child, $kid, $warnings);
-        a_ComponentFactory_attachChildren0($child, $kid, $idIndex, $warnings);
+        a_ComponentFactory_attachChildren0($child, $kid, $idIndex, $warnings, $settle);
     }
 },
 a_ComponentFactory_applyFinTabs = ($fins, $node) => {
     let $tabHeight, $tabLength;
-    $tabHeight = a_JsonLite_dbl($node, $rt_s(2175), 0.0);
-    $tabLength = a_JsonLite_dbl($node, $rt_s(2176), 0.0);
+    $tabHeight = a_JsonLite_dbl($node, $rt_s(2171), 0.0);
+    $tabLength = a_JsonLite_dbl($node, $rt_s(2172), 0.0);
     if (!($tabHeight <= 0.0) && !($tabLength <= 0.0)) {
-        $fins.$setTabOffsetMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($node, $rt_s(2177), $rt_s(2178))));
+        $fins.$setTabOffsetMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($node, $rt_s(2173), $rt_s(2174))));
         $fins.$setTabLength0($tabLength);
-        $fins.$setTabOffset(a_JsonLite_dbl($node, $rt_s(2179), 0.0));
+        $fins.$setTabOffset(a_JsonLite_dbl($node, $rt_s(2175), 0.0));
         $fins.$setTabHeight0($tabHeight);
         return;
     }
 },
-a_ComponentFactory_applyPostAttachDimensions = ($child, $node) => {
-    let var$3, var$4, $ring, $or, $ir;
+a_ComponentFactory_applySettledDimensions = ($child, $node) => {
+    let var$3, var$4, $ring, $or, $ir, $t, $fShR, $fShT, $aShR, $aShT;
     a: {
         var$3 = a_JsonLite_str($node, $rt_s(950), $rt_s(13));
         var$4 = (-1);
         switch (jl_String_hashCode(var$3)) {
+            case -1724158635:
+                if (!jl_String_equals(var$3, $rt_s(2062)))
+                    break a;
+                var$4 = 0;
+                break a;
             case -526994982:
                 if (!jl_String_equals(var$3, $rt_s(2069)))
                     break a;
-                var$4 = 0;
+                var$4 = 1;
                 break a;
             case 340985262:
                 if (!jl_String_equals(var$3, $rt_s(2070)))
                     break a;
-                var$4 = 1;
+                var$4 = 2;
                 break a;
             case 647486237:
                 if (!jl_String_equals(var$3, $rt_s(2073)))
                     break a;
-                var$4 = 3;
+                var$4 = 4;
                 break a;
             case 1703666571:
                 if (!jl_String_equals(var$3, $rt_s(2076)))
                     break a;
-                var$4 = 2;
+                var$4 = 3;
                 break a;
             default:
         }
     }
     b: {
-        switch (var$4) {
-            case 0:
-                break;
-            case 1:
-                $child.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 5.0E-4));
-                break b;
-            case 2:
-                $child.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 9.5E-4));
-                break b;
-            case 3:
-                $ring = $child;
-                $or = a_JsonLite_dbl($node, $rt_s(2090), NaN);
-                if (!(isNaN($or) ? 1 : 0))
-                    $ring.$setOuterRadius($or);
-                $ir = a_JsonLite_dbl($node, $rt_s(2180), NaN);
-                if (isNaN($ir) ? 1 : 0)
+        c: {
+            switch (var$4) {
+                case 0:
+                    break c;
+                case 1:
+                    break;
+                case 2:
+                    $child.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 5.0E-4));
                     break b;
-                a_ComponentFactory_setStatedInnerRadius($ring, $ir);
-                break b;
-            default:
-                break b;
+                case 3:
+                    $child.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 9.5E-4));
+                    break b;
+                case 4:
+                    $ring = $child;
+                    $or = a_JsonLite_dbl($node, $rt_s(2096), NaN);
+                    if (!(isNaN($or) ? 1 : 0))
+                        $ring.$setOuterRadius($or);
+                    $ir = a_JsonLite_dbl($node, $rt_s(2176), NaN);
+                    if (isNaN($ir) ? 1 : 0)
+                        break b;
+                    a_ComponentFactory_setStatedInnerRadius($ring, $ir);
+                    break b;
+                default:
+                    break b;
+            }
+            $child.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 5.0E-4));
+            break b;
         }
-        $child.$setThickness(a_JsonLite_dbl($node, $rt_s(2083), 5.0E-4));
+        $t = $child;
+        $fShR = a_JsonLite_dbl($node, $rt_s(2177), NaN);
+        if (!(isNaN($fShR) ? 1 : 0))
+            $t.$setForeShoulderRadius0($fShR);
+        $fShT = a_JsonLite_dbl($node, $rt_s(2178), NaN);
+        if (!(isNaN($fShT) ? 1 : 0))
+            $t.$setForeShoulderThickness($fShT);
+        $aShR = a_JsonLite_dbl($node, $rt_s(2179), NaN);
+        if (!(isNaN($aShR) ? 1 : 0))
+            $t.$setAftShoulderRadius($aShR);
+        $aShT = a_JsonLite_dbl($node, $rt_s(2180), NaN);
+        if (!(isNaN($aShT) ? 1 : 0))
+            $t.$setAftShoulderThickness($aShT);
     }
 },
 a_ComponentFactory_applyTubeFinThickness = ($fins, $node) => {
@@ -56147,10 +56188,10 @@ a_ComponentFactory_applyAssembly = ($child, $node) => {
     var$4 = $child instanceof iocr_ParallelStage;
     if (var$4)
         $ring.$setAngleMethod(a_ComponentFactory_angleMethodOf(a_JsonLite_str($node, $rt_s(2187), $rt_s(2185))));
-    $position = a_JsonLite_obj($node, $rt_s(2154));
+    $position = a_JsonLite_obj($node, $rt_s(2150));
     if ($position !== null) {
-        $child.$setAxialMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($position, $rt_s(2155), $rt_s(1273))));
-        $child.$setAxialOffset0(a_JsonLite_dbl($position, $rt_s(2156), 0.0));
+        $child.$setAxialMethod(a_ComponentFactory_axialMethodOf(a_JsonLite_str($position, $rt_s(2151), $rt_s(1273))));
+        $child.$setAxialOffset0(a_JsonLite_dbl($position, $rt_s(2152), 0.0));
     }
     if (var$4)
         a_OrkEngine_applySeparationConfig($child, $node);
@@ -56359,7 +56400,7 @@ a_ComponentFactory_axialMethodOf = $name => {
                 var$3 = 2;
                 break a;
             case -1074341483:
-                if (!jl_String_equals(var$2, $rt_s(2178)))
+                if (!jl_String_equals(var$2, $rt_s(2174)))
                     break a;
                 var$3 = 1;
                 break a;
@@ -56481,6 +56522,11 @@ a_ComponentFactory_applyPackedSize = ($m, $node) => {
 a_ComponentFactory_setStatedInnerRadius = ($ring, $r) => {
     $ring.$setInnerRadiusAutomatic(0);
     $ring.$setInnerRadius($r);
+},
+a_ComponentFactory_lambda$attachChildren$0 = ($child, $kid) => {
+    a_ComponentFactory_applySettledDimensions($child, $kid);
+    if ($child instanceof iocr_FinSet)
+        a_ComponentFactory_applyFinTabs($child, $kid);
 },
 oti_AsyncCallback = $rt_classWithoutFields(0);
 function a_ActiveLengthListener() {
@@ -62100,11 +62146,11 @@ iocm_MotorConfiguration__clinit_ = () => {
 };
 function ju_Random$nextGaussian$lambda$_8_0() {
     jl_Object.call(this);
-    this.$_08 = null;
+    this.$_09 = null;
 }
 let ju_Random$nextGaussian$lambda$_8_0__init_ = (var$0, var$1) => {
     jl_Object__init_(var$0);
-    var$0.$_08 = var$1;
+    var$0.$_09 = var$1;
 },
 ju_Random$nextGaussian$lambda$_8_0__init_0 = var_0 => {
     let var_1 = new ju_Random$nextGaussian$lambda$_8_0();
@@ -62112,7 +62158,7 @@ ju_Random$nextGaussian$lambda$_8_0__init_0 = var_0 => {
     return var_1;
 },
 ju_Random$nextGaussian$lambda$_8_0_getAsDouble = var$0 => {
-    return var$0.$_08.$nextDouble();
+    return var$0.$_09.$nextDouble();
 };
 function iocs_FlightEvent() {
     let a = this; jl_Object.call(a);
@@ -63216,7 +63262,7 @@ jur_AbstractCharClass$LazyCharClass, "AbstractCharClass$LazyCharClass", 2, jl_Ob
 jur_AbstractCharClass$LazyBlank, "AbstractCharClass$LazyBlank", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyBlank__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyBlank_computeValue)],
 jur_AbstractCharClass$LazyCntrl, "AbstractCharClass$LazyCntrl", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyCntrl__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyCntrl_computeValue)],
 ju_Iterator, 0, jl_Object, [], 1537, 0, 0, 0,
-ju_AbstractMap$Values$1, "AbstractMap$Values$1", 1, jl_Object, [ju_Iterator], 0, [ju_AbstractMap$Values,0,0], 0, ["$_init_204", $rt_wrapFunction2(ju_AbstractMap$Values$1__init_), "$hasNext", $rt_wrapFunction0(ju_AbstractMap$Values$1_hasNext), "$next", $rt_wrapFunction0(ju_AbstractMap$Values$1_next), "$remove0", $rt_wrapFunction0(ju_AbstractMap$Values$1_remove)],
+ju_AbstractMap$Values$1, "AbstractMap$Values$1", 1, jl_Object, [ju_Iterator], 0, [ju_AbstractMap$Values,0,0], 0, ["$_init_205", $rt_wrapFunction2(ju_AbstractMap$Values$1__init_), "$hasNext", $rt_wrapFunction0(ju_AbstractMap$Values$1_hasNext), "$next", $rt_wrapFunction0(ju_AbstractMap$Values$1_next), "$remove0", $rt_wrapFunction0(ju_AbstractMap$Values$1_remove)],
 iocu_UnitValue, 0, jl_Object, [], 1537, 0, 0, 0,
 iocs_Application, 0, jl_Object, [], 17, 0, () => iocs_Application_$callClinit(), 0,
 jl_Iterable, 0, jl_Object, [], 1537, 0, 0, 0,
@@ -63228,7 +63274,7 @@ ju_AbstractSet, "AbstractSet", 1, ju_AbstractCollection, [ju_Set], 1025, [0,0,0]
 juc_ConcurrentHashMap$HashMapEntrySet, "ConcurrentHashMap$HashMapEntrySet", 3, ju_AbstractSet, [], 0, [juc_ConcurrentHashMap,0,0], 0, ["$_init_4", $rt_wrapFunction1(juc_ConcurrentHashMap$HashMapEntrySet__init_), "$size", $rt_wrapFunction0(juc_ConcurrentHashMap$HashMapEntrySet_size), "$clear", $rt_wrapFunction0(juc_ConcurrentHashMap$HashMapEntrySet_clear), "$contains", $rt_wrapFunction1(juc_ConcurrentHashMap$HashMapEntrySet_contains), "$iterator", $rt_wrapFunction0(juc_ConcurrentHashMap$HashMapEntrySet_iterator)],
 iocr_FlightConfigurableParameterSet, "FlightConfigurableParameterSet", 48, jl_Object, [jl_Iterable], 1, [0,0,0], 0, ["$_init_6", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet__init_), "$_init_140", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet__init_2), "$getDefault", $rt_wrapFunction0(iocr_FlightConfigurableParameterSet_getDefault), "$setDefault0", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet_setDefault), "$containsId", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet_containsId),
 "$iterator", $rt_wrapFunction0(iocr_FlightConfigurableParameterSet_iterator), "$get6", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet_get), "$getIds", $rt_wrapFunction0(iocr_FlightConfigurableParameterSet_getIds), "$set", $rt_wrapFunction2(iocr_FlightConfigurableParameterSet_set), "$isDefault", $rt_wrapFunction1(iocr_FlightConfigurableParameterSet_isDefault), "$update", $rt_wrapFunction0(iocr_FlightConfigurableParameterSet_update)],
-iocm_MotorConfigurationSet, "MotorConfigurationSet", 34, iocr_FlightConfigurableParameterSet, [], 1, [0,0,0], () => iocm_MotorConfigurationSet_$callClinit(), ["$_init_188", $rt_wrapFunction1(iocm_MotorConfigurationSet__init_0), "$_init_189", $rt_wrapFunction2(iocm_MotorConfigurationSet__init_2), "$setDefault", $rt_wrapFunction1(iocm_MotorConfigurationSet_setDefault0), "$setDefault0", $rt_wrapFunction1(iocm_MotorConfigurationSet_setDefault)],
+iocm_MotorConfigurationSet, "MotorConfigurationSet", 34, iocr_FlightConfigurableParameterSet, [], 1, [0,0,0], () => iocm_MotorConfigurationSet_$callClinit(), ["$_init_189", $rt_wrapFunction1(iocm_MotorConfigurationSet__init_0), "$_init_190", $rt_wrapFunction2(iocm_MotorConfigurationSet__init_2), "$setDefault", $rt_wrapFunction1(iocm_MotorConfigurationSet_setDefault0), "$setDefault0", $rt_wrapFunction1(iocm_MotorConfigurationSet_setDefault)],
 ji_Serializable, 0, jl_Object, [], 1537, 0, 0, 0,
 jl_Number, "Number", 8, jl_Object, [ji_Serializable], 1025, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_Number__init_)],
 jl_Comparable, 0, jl_Object, [], 1537, 0, 0, 0,
@@ -63371,7 +63417,7 @@ ju_SequencedCollection, 0, jl_Object, [ju_Collection], 1537, 0, 0, 0]);
 $rt_metadata([ju_LinkedHashMapValues, "LinkedHashMapValues", 1, ju_AbstractCollection, [ju_SequencedCollection], 0, [0,0,0], 0, ["$_init_36", $rt_wrapFunction2(ju_LinkedHashMapValues__init_), "$size", $rt_wrapFunction0(ju_LinkedHashMapValues_size), "$clear", $rt_wrapFunction0(ju_LinkedHashMapValues_clear), "$iterator", $rt_wrapFunction0(ju_LinkedHashMapValues_iterator)],
 iocu_Unit, "Unit", 44, jl_Object, [], 1025, [0,0,0], () => iocu_Unit_$callClinit(), ["$_init_49", $rt_wrapFunction2(iocu_Unit__init_), "$toUnit", $rt_wrapFunction1(iocu_Unit_toUnit), "$getUnit", $rt_wrapFunction0(iocu_Unit_getUnit), "$hasSpace", $rt_wrapFunction0(iocu_Unit_hasSpace), "$toString", $rt_wrapFunction0(iocu_Unit_toString), "$toString2", $rt_wrapFunction1(iocu_Unit_toString0), "$roundForDecimalFormat", $rt_wrapFunction1(iocu_Unit_roundForDecimalFormat), "$toStringUnit", $rt_wrapFunction1(iocu_Unit_toStringUnit),
 "$equals1", $rt_wrapFunction1(iocu_Unit_equals), "$hashCode", $rt_wrapFunction0(iocu_Unit_hashCode)],
-iocu_FractionalUnit, "FractionalUnit", 44, iocu_Unit, [], 1, [0,0,0], () => iocu_FractionalUnit_$callClinit(), ["$_init_206", function(var_1, var_2, var_3, var_4, var_5, var_6) { iocu_FractionalUnit__init_(this, var_1, var_2, var_3, var_4, var_5, var_6); }, "$round", $rt_wrapFunction1(iocu_FractionalUnit_round), "$toString2", $rt_wrapFunction1(iocu_FractionalUnit_toString), "$toStringUnit", $rt_wrapFunction1(iocu_FractionalUnit_toStringUnit)],
+iocu_FractionalUnit, "FractionalUnit", 44, iocu_Unit, [], 1, [0,0,0], () => iocu_FractionalUnit_$callClinit(), ["$_init_207", function(var_1, var_2, var_3, var_4, var_5, var_6) { iocu_FractionalUnit__init_(this, var_1, var_2, var_3, var_4, var_5, var_6); }, "$round", $rt_wrapFunction1(iocu_FractionalUnit_round), "$toString2", $rt_wrapFunction1(iocu_FractionalUnit_toString), "$toStringUnit", $rt_wrapFunction1(iocu_FractionalUnit_toStringUnit)],
 jur_AbstractCharClass$LazyDigit, "AbstractCharClass$LazyDigit", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyDigit__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyDigit_computeValue)],
 jur_AbstractCharClass$LazyJavaLetter, "AbstractCharClass$LazyJavaLetter", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaLetter__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaLetter_computeValue)],
 iocr_FlightConfigurableParameter, 0, jl_Object, [], 1537, 0, 0, 0,
@@ -63445,7 +63491,7 @@ iocr_RadiusRingComponent, "RadiusRingComponent", 48, iocr_RingComponent, [iocr_C
 $rt_wrapFunction1(iocr_RadiusRingComponent_setThickness), "$setInstanceSeparation", $rt_wrapFunction1(iocr_RadiusRingComponent_setInstanceSeparation), "$setInstanceCount", $rt_wrapFunction1(iocr_RadiusRingComponent_setInstanceCount), "$getInstanceOffsets", $rt_wrapFunction0(iocr_RadiusRingComponent_getInstanceOffsets), "$getInstanceCount", $rt_wrapFunction0(iocr_RadiusRingComponent_getInstanceCount)],
 iocr_Bulkhead, "Bulkhead", 48, iocr_RadiusRingComponent, [], 1, [0,0,0], () => iocr_Bulkhead_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocr_Bulkhead__init_), "$getInnerRadius", $rt_wrapFunction0(iocr_Bulkhead_getInnerRadius), "$setInnerRadius", $rt_wrapFunction1(iocr_Bulkhead_setInnerRadius), "$setOuterRadiusAutomatic", $rt_wrapFunction1(iocr_Bulkhead_setOuterRadiusAutomatic), "$getComponentName", $rt_wrapFunction0(iocr_Bulkhead_getComponentName), "$isCompatible", $rt_wrapFunction1(iocr_Bulkhead_isCompatible)],
 jur_MatchResult, 0, jl_Object, [], 1537, 0, 0, 0,
-jur_MatchResultImpl, "MatchResultImpl", 2, jl_Object, [jur_MatchResult], 0, [0,0,0], 0, ["$_init_192", function(var_1, var_2, var_3, var_4, var_5, var_6, var_7) { jur_MatchResultImpl__init_(this, var_1, var_2, var_3, var_4, var_5, var_6, var_7); }, "$setConsumed", $rt_wrapFunction2(jur_MatchResultImpl_setConsumed), "$getConsumed", $rt_wrapFunction1(jur_MatchResultImpl_getConsumed), "$end0", $rt_wrapFunction0(jur_MatchResultImpl_end0), "$end", $rt_wrapFunction1(jur_MatchResultImpl_end), "$setStart", $rt_wrapFunction2(jur_MatchResultImpl_setStart),
+jur_MatchResultImpl, "MatchResultImpl", 2, jl_Object, [jur_MatchResult], 0, [0,0,0], 0, ["$_init_193", function(var_1, var_2, var_3, var_4, var_5, var_6, var_7) { jur_MatchResultImpl__init_(this, var_1, var_2, var_3, var_4, var_5, var_6, var_7); }, "$setConsumed", $rt_wrapFunction2(jur_MatchResultImpl_setConsumed), "$getConsumed", $rt_wrapFunction1(jur_MatchResultImpl_getConsumed), "$end0", $rt_wrapFunction0(jur_MatchResultImpl_end0), "$end", $rt_wrapFunction1(jur_MatchResultImpl_end), "$setStart", $rt_wrapFunction2(jur_MatchResultImpl_setStart),
 "$setEnd", $rt_wrapFunction2(jur_MatchResultImpl_setEnd), "$getStart", $rt_wrapFunction1(jur_MatchResultImpl_getStart), "$getEnd", $rt_wrapFunction1(jur_MatchResultImpl_getEnd), "$group", $rt_wrapFunction1(jur_MatchResultImpl_group), "$getGroupNoCheck", $rt_wrapFunction1(jur_MatchResultImpl_getGroupNoCheck), "$start0", $rt_wrapFunction0(jur_MatchResultImpl_start0), "$start", $rt_wrapFunction1(jur_MatchResultImpl_start), "$finalizeMatch", $rt_wrapFunction0(jur_MatchResultImpl_finalizeMatch), "$getEnterCounter",
 $rt_wrapFunction1(jur_MatchResultImpl_getEnterCounter), "$setEnterCounter", $rt_wrapFunction2(jur_MatchResultImpl_setEnterCounter), "$setValid", $rt_wrapFunction0(jur_MatchResultImpl_setValid), "$isValid", $rt_wrapFunction0(jur_MatchResultImpl_isValid), "$reset0", $rt_wrapFunction3(jur_MatchResultImpl_reset0), "$reset", $rt_wrapFunction0(jur_MatchResultImpl_reset), "$setStartIndex", $rt_wrapFunction1(jur_MatchResultImpl_setStartIndex), "$getLeftBound", $rt_wrapFunction0(jur_MatchResultImpl_getLeftBound), "$getRightBound",
 $rt_wrapFunction0(jur_MatchResultImpl_getRightBound), "$setMode", $rt_wrapFunction1(jur_MatchResultImpl_setMode), "$mode", $rt_wrapFunction0(jur_MatchResultImpl_mode), "$useAnchoringBounds", $rt_wrapFunction1(jur_MatchResultImpl_useAnchoringBounds), "$hasAnchoringBounds", $rt_wrapFunction0(jur_MatchResultImpl_hasAnchoringBounds), "$hasTransparentBounds", $rt_wrapFunction0(jur_MatchResultImpl_hasTransparentBounds), "$getPreviousMatchEnd", $rt_wrapFunction0(jur_MatchResultImpl_getPreviousMatchEnd)],
@@ -63455,7 +63501,7 @@ jur_AbstractCharClass$LazyJavaJavaIdentifierPart$1, "AbstractCharClass$LazyJavaJ
 ju_IdentityHashMap$AbstractMapIterator, "IdentityHashMap$AbstractMapIterator", 1, jl_Object, [], 0, [ju_IdentityHashMap,0,0], 0, ["$_init_67", $rt_wrapFunction1(ju_IdentityHashMap$AbstractMapIterator__init_), "$hasNext", $rt_wrapFunction0(ju_IdentityHashMap$AbstractMapIterator_hasNext), "$checkConcurrentMod", $rt_wrapFunction0(ju_IdentityHashMap$AbstractMapIterator_checkConcurrentMod), "$makeNext", $rt_wrapFunction0(ju_IdentityHashMap$AbstractMapIterator_makeNext), "$remove0", $rt_wrapFunction0(ju_IdentityHashMap$AbstractMapIterator_remove)],
 ju_IdentityHashMap$EntryIterator, "IdentityHashMap$EntryIterator", 1, ju_IdentityHashMap$AbstractMapIterator, [ju_Iterator], 0, [ju_IdentityHashMap,0,0], 0, ["$_init_67", $rt_wrapFunction1(ju_IdentityHashMap$EntryIterator__init_), "$next0", $rt_wrapFunction0(ju_IdentityHashMap$EntryIterator_next), "$next", $rt_wrapFunction0(ju_IdentityHashMap$EntryIterator_next0)],
 iocu_GeneralUnit, "GeneralUnit", 44, iocu_Unit, [], 1, [0,0,0], () => iocu_GeneralUnit_$callClinit(), ["$_init_49", $rt_wrapFunction2(iocu_GeneralUnit__init_0), "$_init_48", $rt_wrapFunction3(iocu_GeneralUnit__init_3), "$_init_68", $rt_wrapFunction4(iocu_GeneralUnit__init_1), "$_init_69", function(var_1, var_2, var_3, var_4, var_5) { iocu_GeneralUnit__init_2(this, var_1, var_2, var_3, var_4, var_5); }],
-iocu_InchUnit, "InchUnit", 44, iocu_GeneralUnit, [], 1, [0,0,0], 0, ["$_init_205", $rt_wrapFunction3(iocu_InchUnit__init_), "$roundForDecimalFormat", $rt_wrapFunction1(iocu_InchUnit_roundForDecimalFormat)],
+iocu_InchUnit, "InchUnit", 44, iocu_GeneralUnit, [], 1, [0,0,0], 0, ["$_init_206", $rt_wrapFunction3(iocu_InchUnit__init_), "$roundForDecimalFormat", $rt_wrapFunction1(iocu_InchUnit_roundForDecimalFormat)],
 jnc_Charset, 0, jl_Object, [jl_Comparable], 1025, 0, 0, 0,
 iocl_MessagePriority, "MessagePriority", 51, jl_Enum, [], 65553, [0,0,0], () => iocl_MessagePriority_$callClinit(), ["$getExportLabel", $rt_wrapFunction0(iocl_MessagePriority_getExportLabel)],
 jur_DecomposedCharSet, "DecomposedCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_141", $rt_wrapFunction2(jur_DecomposedCharSet__init_), "$setNext", $rt_wrapFunction1(jur_DecomposedCharSet_setNext), "$matches1", $rt_wrapFunction3(jur_DecomposedCharSet_matches), "$getName", $rt_wrapFunction0(jur_DecomposedCharSet_getName), "$codePointAt", $rt_wrapFunction3(jur_DecomposedCharSet_codePointAt), "$first", $rt_wrapFunction1(jur_DecomposedCharSet_first), "$hasConsumed", $rt_wrapFunction1(jur_DecomposedCharSet_hasConsumed)],
@@ -63548,7 +63594,7 @@ $rt_wrapFunction0(iocu_Coordinate_toString), "$toPreciseString", $rt_wrapFunctio
 iocu_PinkNoise, "PinkNoise", 46, jl_Object, [], 1, [0,0,0], 0, ["$_init_22", $rt_wrapFunction3(iocu_PinkNoise__init_), "$nextValue", $rt_wrapFunction0(iocu_PinkNoise_nextValue)],
 ju_LinkedHashMapIterator, "LinkedHashMapIterator", 1, jl_Object, [], 0, [0,0,0], 0, ["$_init_36", $rt_wrapFunction2(ju_LinkedHashMapIterator__init_), "$hasNext", $rt_wrapFunction0(ju_LinkedHashMapIterator_hasNext), "$checkConcurrentMod", $rt_wrapFunction0(ju_LinkedHashMapIterator_checkConcurrentMod), "$makeNext", $rt_wrapFunction0(ju_LinkedHashMapIterator_makeNext), "$remove0", $rt_wrapFunction0(ju_LinkedHashMapIterator_remove)],
 iocr_DesignType, "DesignType", 48, jl_Enum, [], 65553, [0,0,0], () => iocr_DesignType_$callClinit(), 0,
-jur_AbstractCharClass$LazyJavaISOControl$1, "AbstractCharClass$LazyJavaISOControl$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaISOControl,0,0], 0, ["$_init_198", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaISOControl$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaISOControl$1_contains)],
+jur_AbstractCharClass$LazyJavaISOControl$1, "AbstractCharClass$LazyJavaISOControl$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaISOControl,0,0], 0, ["$_init_199", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaISOControl$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaISOControl$1_contains)],
 jur_AtomicFSet, "AtomicFSet", 2, jur_FSet, [], 0, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_AtomicFSet__init_), "$matches1", $rt_wrapFunction3(jur_AtomicFSet_matches), "$getIndex", $rt_wrapFunction0(jur_AtomicFSet_getIndex), "$getName", $rt_wrapFunction0(jur_AtomicFSet_getName), "$hasConsumed", $rt_wrapFunction1(jur_AtomicFSet_hasConsumed)],
 jur_LowSurrogateCharSet, "LowSurrogateCharSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_160", $rt_wrapFunction1(jur_LowSurrogateCharSet__init_), "$setNext", $rt_wrapFunction1(jur_LowSurrogateCharSet_setNext), "$matches1", $rt_wrapFunction3(jur_LowSurrogateCharSet_matches), "$find", $rt_wrapFunction3(jur_LowSurrogateCharSet_find), "$findBack", $rt_wrapFunction4(jur_LowSurrogateCharSet_findBack), "$getName", $rt_wrapFunction0(jur_LowSurrogateCharSet_getName), "$first", $rt_wrapFunction1(jur_LowSurrogateCharSet_first),
 "$hasConsumed", $rt_wrapFunction1(jur_LowSurrogateCharSet_hasConsumed)],
@@ -63575,7 +63621,7 @@ ju_Dictionary, "Dictionary", 1, jl_Object, [], 1025, [0,0,0], 0, ["$_init_0", $r
 ju_Hashtable, "Hashtable", 1, ju_Dictionary, [ju_Map, jl_Cloneable, ji_Serializable], 1, [0,0,0], () => ju_Hashtable_$callClinit(), ["$getOrDefault", $rt_wrapFunction2(ju_Map_getOrDefault), "$putIfAbsent", $rt_wrapFunction2(ju_Map_putIfAbsent), "$computeIfAbsent", $rt_wrapFunction2(ju_Map_computeIfAbsent), "$_init_0", $rt_wrapFunction0(ju_Hashtable__init_), "$_init_8", $rt_wrapFunction1(ju_Hashtable__init_0), "$clear", $rt_wrapFunction0(ju_Hashtable_clear), "$containsKey", $rt_wrapFunction1(ju_Hashtable_containsKey),
 "$entrySet", $rt_wrapFunction0(ju_Hashtable_entrySet), "$equals1", $rt_wrapFunction1(ju_Hashtable_equals), "$get", $rt_wrapFunction1(ju_Hashtable_get), "$getEntry0", $rt_wrapFunction1(ju_Hashtable_getEntry), "$hashCode", $rt_wrapFunction0(ju_Hashtable_hashCode), "$isEmpty", $rt_wrapFunction0(ju_Hashtable_isEmpty), "$keySet", $rt_wrapFunction0(ju_Hashtable_keySet), "$put", $rt_wrapFunction2(ju_Hashtable_put), "$putAll", $rt_wrapFunction1(ju_Hashtable_putAll), "$rehash", $rt_wrapFunction0(ju_Hashtable_rehash),
 "$remove2", $rt_wrapFunction1(ju_Hashtable_remove), "$size", $rt_wrapFunction0(ju_Hashtable_size), "$toString", $rt_wrapFunction0(ju_Hashtable_toString), "$values", $rt_wrapFunction0(ju_Hashtable_values)],
-ju_Properties, "Properties", 1, ju_Hashtable, [], 1, [0,0,0], 0, ["$getOrDefault", $rt_wrapFunction2(ju_Map_getOrDefault), "$putIfAbsent", $rt_wrapFunction2(ju_Map_putIfAbsent), "$computeIfAbsent", $rt_wrapFunction2(ju_Map_computeIfAbsent), "$_init_0", $rt_wrapFunction0(ju_Properties__init_0), "$_init_187", $rt_wrapFunction1(ju_Properties__init_), "$getProperty", $rt_wrapFunction1(ju_Properties_getProperty)],
+ju_Properties, "Properties", 1, ju_Hashtable, [], 1, [0,0,0], 0, ["$getOrDefault", $rt_wrapFunction2(ju_Map_getOrDefault), "$putIfAbsent", $rt_wrapFunction2(ju_Map_putIfAbsent), "$computeIfAbsent", $rt_wrapFunction2(ju_Map_computeIfAbsent), "$_init_0", $rt_wrapFunction0(ju_Properties__init_0), "$_init_188", $rt_wrapFunction1(ju_Properties__init_), "$getProperty", $rt_wrapFunction1(ju_Properties_getProperty)],
 jt_DecimalFormat$TextField, "DecimalFormat$TextField", 7, jl_Object, [jt_DecimalFormat$FormatField], 0, [jt_DecimalFormat,0,0], 0, ["$_init_", $rt_wrapFunction1(jt_DecimalFormat$TextField__init_0), "$render", $rt_wrapFunction2(jt_DecimalFormat$TextField_render), "$equals1", $rt_wrapFunction1(jt_DecimalFormat$TextField_equals), "$hashCode", $rt_wrapFunction0(jt_DecimalFormat$TextField_hashCode)],
 juf_Function, 0, jl_Object, [], 1537, 0, 0, 0,
 iocs_AbstractSimulationStepper$applyThrustState$lambda$_3_0, "AbstractSimulationStepper$applyThrustState$lambda$_3_0", 38, jl_Object, [juf_Function], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(iocs_AbstractSimulationStepper$applyThrustState$lambda$_3_0__init_), "$apply", $rt_wrapFunction1(iocs_AbstractSimulationStepper$applyThrustState$lambda$_3_0_apply0), "$apply0", $rt_wrapFunction1(iocs_AbstractSimulationStepper$applyThrustState$lambda$_3_0_apply)],
@@ -63654,7 +63700,7 @@ iocu_LinearInterpolator, "LinearInterpolator", 46, jl_Object, [jl_Cloneable], 1,
 juc_MapEntry, "MapEntry", 3, jl_Object, [ju_Map$Entry, jl_Cloneable], 0, [0,0,0], 0, ["$_init_86", $rt_wrapFunction2(juc_MapEntry__init_), "$equals1", $rt_wrapFunction1(juc_MapEntry_equals), "$getKey", $rt_wrapFunction0(juc_MapEntry_getKey), "$getValue", $rt_wrapFunction0(juc_MapEntry_getValue), "$hashCode", $rt_wrapFunction0(juc_MapEntry_hashCode), "$setValue0", $rt_wrapFunction1(juc_MapEntry_setValue), "$toString", $rt_wrapFunction0(juc_MapEntry_toString)],
 juc_ConcurrentHashMap$HashEntry, "ConcurrentHashMap$HashEntry", 3, juc_MapEntry, [], 0, [juc_ConcurrentHashMap,0,0], 0, ["$_init_35", $rt_wrapFunction2(juc_ConcurrentHashMap$HashEntry__init_)],
 ju_PriorityQueue$1, "PriorityQueue$1", 1, jl_Object, [ju_Iterator], 0, [ju_PriorityQueue,0,0], 0, ["$_init_145", $rt_wrapFunction1(ju_PriorityQueue$1__init_), "$hasNext", $rt_wrapFunction0(ju_PriorityQueue$1_hasNext), "$next", $rt_wrapFunction0(ju_PriorityQueue$1_next), "$remove0", $rt_wrapFunction0(ju_PriorityQueue$1_remove)],
-jm_BigInteger, "BigInteger", 6, jl_Number, [jl_Comparable, ji_Serializable], 1, [0,0,0], () => jm_BigInteger_$callClinit(), ["$_init_45", $rt_wrapFunction2(jm_BigInteger__init_3), "$_init_85", $rt_wrapFunction3(jm_BigInteger__init_4), "$_init_102", $rt_wrapFunction2(jm_BigInteger__init_2), "$_init_195", $rt_wrapFunction2(jm_BigInteger__init_5), "$abs2", $rt_wrapFunction0(jm_BigInteger_abs), "$negate", $rt_wrapFunction0(jm_BigInteger_negate), "$add16", $rt_wrapFunction1(jm_BigInteger_add), "$subtract2", $rt_wrapFunction1(jm_BigInteger_subtract),
+jm_BigInteger, "BigInteger", 6, jl_Number, [jl_Comparable, ji_Serializable], 1, [0,0,0], () => jm_BigInteger_$callClinit(), ["$_init_45", $rt_wrapFunction2(jm_BigInteger__init_3), "$_init_85", $rt_wrapFunction3(jm_BigInteger__init_4), "$_init_102", $rt_wrapFunction2(jm_BigInteger__init_2), "$_init_196", $rt_wrapFunction2(jm_BigInteger__init_5), "$abs2", $rt_wrapFunction0(jm_BigInteger_abs), "$negate", $rt_wrapFunction0(jm_BigInteger_negate), "$add16", $rt_wrapFunction1(jm_BigInteger_add), "$subtract2", $rt_wrapFunction1(jm_BigInteger_subtract),
 "$signum0", $rt_wrapFunction0(jm_BigInteger_signum), "$shiftRight1", $rt_wrapFunction1(jm_BigInteger_shiftRight), "$shiftLeft1", $rt_wrapFunction1(jm_BigInteger_shiftLeft), "$shiftLeftOneBit1", $rt_wrapFunction0(jm_BigInteger_shiftLeftOneBit), "$bitLength2", $rt_wrapFunction0(jm_BigInteger_bitLength), "$testBit", $rt_wrapFunction1(jm_BigInteger_testBit), "$getLowestSetBit", $rt_wrapFunction0(jm_BigInteger_getLowestSetBit), "$intValue", $rt_wrapFunction0(jm_BigInteger_intValue), "$longValue", $rt_wrapFunction0(jm_BigInteger_longValue),
 "$doubleValue", $rt_wrapFunction0(jm_BigInteger_doubleValue), "$compareTo3", $rt_wrapFunction1(jm_BigInteger_compareTo), "$hashCode", $rt_wrapFunction0(jm_BigInteger_hashCode), "$equals1", $rt_wrapFunction1(jm_BigInteger_equals), "$equalsArrays", $rt_wrapFunction1(jm_BigInteger_equalsArrays), "$toString", $rt_wrapFunction0(jm_BigInteger_toString), "$multiply1", $rt_wrapFunction1(jm_BigInteger_multiply), "$pow1", $rt_wrapFunction1(jm_BigInteger_pow), "$divideAndRemainder", $rt_wrapFunction1(jm_BigInteger_divideAndRemainder),
 "$divide0", $rt_wrapFunction1(jm_BigInteger_divide), "$remainder", $rt_wrapFunction1(jm_BigInteger_remainder), "$cutOffLeadingZeroes", $rt_wrapFunction0(jm_BigInteger_cutOffLeadingZeroes), "$isOne", $rt_wrapFunction0(jm_BigInteger_isOne), "$getFirstNonzeroDigit", $rt_wrapFunction0(jm_BigInteger_getFirstNonzeroDigit), "$compareTo2", $rt_wrapFunction1(jm_BigInteger_compareTo0)],
@@ -63773,7 +63819,7 @@ jur_AbstractCharClass$LazyJavaTitleCase, "AbstractCharClass$LazyJavaTitleCase", 
 jur_PreviousMatch, "PreviousMatch", 2, jur_AbstractSet, [], 0, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_PreviousMatch__init_), "$matches1", $rt_wrapFunction3(jur_PreviousMatch_matches), "$hasConsumed", $rt_wrapFunction1(jur_PreviousMatch_hasConsumed), "$getName", $rt_wrapFunction0(jur_PreviousMatch_getName)],
 juf_DoubleSupplier, 0, jl_Object, [], 1537, 0, 0, 0,
 jur_NonCapFSet, "NonCapFSet", 2, jur_FSet, [], 0, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_NonCapFSet__init_), "$matches1", $rt_wrapFunction3(jur_NonCapFSet_matches), "$getName", $rt_wrapFunction0(jur_NonCapFSet_getName), "$hasConsumed", $rt_wrapFunction1(jur_NonCapFSet_hasConsumed)],
-iocr_FlightConfiguration$StageFlags, "FlightConfiguration$StageFlags", 48, jl_Object, [jl_Cloneable], 0, [iocr_FlightConfiguration,0,"StageFlags"], 0, ["$_init_193", $rt_wrapFunction4(iocr_FlightConfiguration$StageFlags__init_0)],
+iocr_FlightConfiguration$StageFlags, "FlightConfiguration$StageFlags", 48, jl_Object, [jl_Cloneable], 0, [iocr_FlightConfiguration,0,"StageFlags"], 0, ["$_init_194", $rt_wrapFunction4(iocr_FlightConfiguration$StageFlags__init_0)],
 iocm_RigidBody, "RigidBody", 47, jl_Object, [], 1, [0,0,0], () => iocm_RigidBody_$callClinit(), ["$_init_116", $rt_wrapFunction4(iocm_RigidBody__init_1), "$_init_115", function(var_1, var_2, var_3, var_4, var_5) { iocm_RigidBody__init_0(this, var_1, var_2, var_3, var_4, var_5); }, "$add5", $rt_wrapFunction1(iocm_RigidBody_add), "$getCenterOfMass", $rt_wrapFunction0(iocm_RigidBody_getCenterOfMass), "$getCM", $rt_wrapFunction0(iocm_RigidBody_getCM), "$getIyy", $rt_wrapFunction0(iocm_RigidBody_getIyy), "$getIxx",
 $rt_wrapFunction0(iocm_RigidBody_getIxx), "$getIzz", $rt_wrapFunction0(iocm_RigidBody_getIzz), "$getLongitudinalInertia", $rt_wrapFunction0(iocm_RigidBody_getLongitudinalInertia), "$getMass", $rt_wrapFunction0(iocm_RigidBody_getMass), "$getRotationalInertia", $rt_wrapFunction0(iocm_RigidBody_getRotationalInertia), "$hashCode", $rt_wrapFunction0(iocm_RigidBody_hashCode), "$equals1", $rt_wrapFunction1(iocm_RigidBody_equals), "$rebase0", $rt_wrapFunction1(iocm_RigidBody_rebase), "$rebase", $rt_wrapFunction2(iocm_RigidBody_rebase0),
 "$toString", $rt_wrapFunction0(iocm_RigidBody_toString), "$toCMString", $rt_wrapFunction0(iocm_RigidBody_toCMString), "$toMOIString", $rt_wrapFunction0(iocm_RigidBody_toMOIString), "$translateInertia", $rt_wrapFunction1(iocm_RigidBody_translateInertia)],
@@ -63784,8 +63830,8 @@ ju_AbstractQueue, "AbstractQueue", 1, ju_AbstractCollection, [ju_Queue], 1025, [
 jur_AbstractCharClass$LazyRange, "AbstractCharClass$LazyRange", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_45", $rt_wrapFunction2(jur_AbstractCharClass$LazyRange__init_0), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyRange_computeValue)],
 jur_AltQuantifierSet, "AltQuantifierSet", 2, jur_LeafQuantifierSet, [], 0, [0,0,0], 0, ["$_init_72", $rt_wrapFunction3(jur_AltQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_AltQuantifierSet_matches), "$setNext", $rt_wrapFunction1(jur_AltQuantifierSet_setNext)],
 jur_AbstractCharClass$LazyJavaLowerCase$1, "AbstractCharClass$LazyJavaLowerCase$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaLowerCase,0,0], 0, ["$_init_176", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLowerCase$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaLowerCase$1_contains)],
-iocu_FixedPrecisionUnit, "FixedPrecisionUnit", 44, iocu_Unit, [], 1, [0,0,0], 0, ["$_init_207", $rt_wrapFunction2(iocu_FixedPrecisionUnit__init_3), "$_init_117", $rt_wrapFunction3(iocu_FixedPrecisionUnit__init_2), "$_init_118", $rt_wrapFunction4(iocu_FixedPrecisionUnit__init_0), "$toString2", $rt_wrapFunction1(iocu_FixedPrecisionUnit_toString)],
-iocu_TemperatureUnit, "TemperatureUnit", 44, iocu_FixedPrecisionUnit, [], 1, [0,0,0], 0, ["$_init_208", $rt_wrapFunction4(iocu_TemperatureUnit__init_), "$hasSpace", $rt_wrapFunction0(iocu_TemperatureUnit_hasSpace), "$toUnit", $rt_wrapFunction1(iocu_TemperatureUnit_toUnit)],
+iocu_FixedPrecisionUnit, "FixedPrecisionUnit", 44, iocu_Unit, [], 1, [0,0,0], 0, ["$_init_208", $rt_wrapFunction2(iocu_FixedPrecisionUnit__init_3), "$_init_117", $rt_wrapFunction3(iocu_FixedPrecisionUnit__init_2), "$_init_118", $rt_wrapFunction4(iocu_FixedPrecisionUnit__init_0), "$toString2", $rt_wrapFunction1(iocu_FixedPrecisionUnit_toString)],
+iocu_TemperatureUnit, "TemperatureUnit", 44, iocu_FixedPrecisionUnit, [], 1, [0,0,0], 0, ["$_init_209", $rt_wrapFunction4(iocu_TemperatureUnit__init_), "$hasSpace", $rt_wrapFunction0(iocu_TemperatureUnit_hasSpace), "$toUnit", $rt_wrapFunction1(iocu_TemperatureUnit_toUnit)],
 iocs_ThrustState$1, "ThrustState$1", 38, iocs_ThrustState, [], 65552, [iocs_ThrustState,0,0], 0, 0,
 iocs_ThrustState$2, "ThrustState$2", 38, iocs_ThrustState, [], 65552, [iocs_ThrustState,0,0], 0, ["$isThrusting", $rt_wrapFunction0(iocs_ThrustState$2_isThrusting)],
 jl_Object$monitorExit$lambda$_8_1, "Object$monitorExit$lambda$_8_1", 8, jl_Object, [otp_PlatformRunnable], 1, [0,0,0], 0, ["$_init_2", $rt_wrapFunction1(jl_Object$monitorExit$lambda$_8_1__init_), "$run", $rt_wrapFunction0(jl_Object$monitorExit$lambda$_8_1_run)],
@@ -63871,7 +63917,7 @@ ju_Collections, 0, jl_Object, [], 17, 0, () => ju_Collections_$callClinit(), 0,
 ju_Enumeration, 0, jl_Object, [], 1537, 0, 0, 0,
 jl_AbstractStringBuilder$Constants, 0, jl_Object, [], 0, 0, () => jl_AbstractStringBuilder$Constants_$callClinit(), 0,
 jur_SingleSet, "SingleSet", 2, jur_JointSet, [], 0, [0,0,0], 0, ["$_init_139", $rt_wrapFunction2(jur_SingleSet__init_), "$matches1", $rt_wrapFunction3(jur_SingleSet_matches), "$find", $rt_wrapFunction3(jur_SingleSet_find), "$findBack", $rt_wrapFunction4(jur_SingleSet_findBack), "$first", $rt_wrapFunction1(jur_SingleSet_first), "$processBackRefReplacement", $rt_wrapFunction0(jur_SingleSet_processBackRefReplacement), "$processSecondPass", $rt_wrapFunction0(jur_SingleSet_processSecondPass)],
-jl_Thread, "Thread", 8, jl_Object, [jl_Runnable], 1, [0,0,0], () => jl_Thread_$callClinit(), ["$_init_", $rt_wrapFunction1(jl_Thread__init_0), "$_init_138", $rt_wrapFunction2(jl_Thread__init_)],
+jl_Thread, "Thread", 8, jl_Object, [jl_Runnable], 1, [0,0,0], () => jl_Thread_$callClinit(), ["$_init_", $rt_wrapFunction1(jl_Thread__init_0), "$_init_138", $rt_wrapFunction2(jl_Thread__init_), "$run", $rt_wrapFunction0(jl_Thread_run)],
 jur_BackReferencedSingleSet, "BackReferencedSingleSet", 2, jur_SingleSet, [], 0, [0,0,0], 0, ["$_init_137", $rt_wrapFunction1(jur_BackReferencedSingleSet__init_), "$find", $rt_wrapFunction3(jur_BackReferencedSingleSet_find), "$findBack", $rt_wrapFunction4(jur_BackReferencedSingleSet_findBack), "$processBackRefReplacement", $rt_wrapFunction0(jur_BackReferencedSingleSet_processBackRefReplacement)],
 otciu_CLDRHelper, 0, jl_Object, [], 17, 0, 0, 0,
 jl_IndexOutOfBoundsException, "IndexOutOfBoundsException", 8, jl_RuntimeException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_IndexOutOfBoundsException__init_0), "$_init_", $rt_wrapFunction1(jl_IndexOutOfBoundsException__init_1)],
@@ -63899,7 +63945,7 @@ iocu_Inertia, 0, jl_Object, [], 17, 0, 0, 0,
 ju_PriorityQueue, "PriorityQueue", 1, ju_AbstractQueue, [ji_Serializable], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(ju_PriorityQueue__init_0), "$_init_8", $rt_wrapFunction1(ju_PriorityQueue__init_1), "$_init_144", $rt_wrapFunction2(ju_PriorityQueue__init_), "$offer", $rt_wrapFunction1(ju_PriorityQueue_offer), "$poll", $rt_wrapFunction0(ju_PriorityQueue_poll), "$peek", $rt_wrapFunction0(ju_PriorityQueue_peek), "$size", $rt_wrapFunction0(ju_PriorityQueue_size), "$iterator", $rt_wrapFunction0(ju_PriorityQueue_iterator),
 "$clear", $rt_wrapFunction0(ju_PriorityQueue_clear)],
 otcit_DoubleAnalyzer$Result, "DoubleAnalyzer$Result", 17, jl_Object, [], 1, [otcit_DoubleAnalyzer,0,"Result"], 0, ["$_init_0", $rt_wrapFunction0(otcit_DoubleAnalyzer$Result__init_0)],
-iocr_InstanceContext, "InstanceContext", 48, jl_Object, [], 1, [0,0,0], 0, ["$equals1", $rt_wrapFunction1(iocr_InstanceContext_equals), "$hashCode", $rt_wrapFunction0(iocr_InstanceContext_hashCode), "$_init_209", $rt_wrapFunction3(iocr_InstanceContext__init_), "$toString", $rt_wrapFunction0(iocr_InstanceContext_toString), "$getLocation", $rt_wrapFunction0(iocr_InstanceContext_getLocation)],
+iocr_InstanceContext, "InstanceContext", 48, jl_Object, [], 1, [0,0,0], 0, ["$equals1", $rt_wrapFunction1(iocr_InstanceContext_equals), "$hashCode", $rt_wrapFunction0(iocr_InstanceContext_hashCode), "$_init_210", $rt_wrapFunction3(iocr_InstanceContext__init_), "$toString", $rt_wrapFunction0(iocr_InstanceContext_toString), "$getLocation", $rt_wrapFunction0(iocr_InstanceContext_getLocation)],
 iocr_ParallelStage, "ParallelStage", 48, iocr_AxialStage, [iocr_FlightConfigurableComponent, iocr_RingInstanceable], 1, [0,0,0], () => iocr_ParallelStage_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocr_ParallelStage__init_), "$getComponentName", $rt_wrapFunction0(iocr_ParallelStage_getComponentName), "$getComponentBounds", $rt_wrapFunction0(iocr_ParallelStage_getComponentBounds), "$isCompatible", $rt_wrapFunction1(iocr_ParallelStage_isCompatible), "$copyWithOriginalID", $rt_wrapFunction0(iocr_ParallelStage_copyWithOriginalID),
 "$getAngleOffset", $rt_wrapFunction0(iocr_ParallelStage_getAngleOffset), "$getInstanceCount", $rt_wrapFunction0(iocr_ParallelStage_getInstanceCount), "$isAfter", $rt_wrapFunction0(iocr_ParallelStage_isAfter), "$isLaunchStage", $rt_wrapFunction1(iocr_ParallelStage_isLaunchStage), "$setInstanceCount", $rt_wrapFunction1(iocr_ParallelStage_setInstanceCount), "$getRadiusOffset", $rt_wrapFunction0(iocr_ParallelStage_getRadiusOffset), "$getInstanceAngles", $rt_wrapFunction0(iocr_ParallelStage_getInstanceAngles), "$getInstanceAngleIncrement",
 $rt_wrapFunction0(iocr_ParallelStage_getInstanceAngleIncrement), "$getInstanceOffsets", $rt_wrapFunction0(iocr_ParallelStage_getInstanceOffsets), "$setAxialMethod", $rt_wrapFunction1(iocr_ParallelStage_setAxialMethod), "$setRadiusOffset", $rt_wrapFunction1(iocr_ParallelStage_setRadiusOffset), "$setAngleOffset", $rt_wrapFunction1(iocr_ParallelStage_setAngleOffset), "$setRadius0", $rt_wrapFunction2(iocr_ParallelStage_setRadius), "$setAngleMethod", $rt_wrapFunction1(iocr_ParallelStage_setAngleMethod), "$getRadiusMethod",
@@ -63963,13 +64009,13 @@ juc_ConcurrentHashMap$ValueIterator, "ConcurrentHashMap$ValueIterator", 3, juc_C
 iocr_ReferenceType, "ReferenceType", 48, jl_Enum, [], 66561, [0,0,0], () => iocr_ReferenceType_$callClinit(), 0,
 iocr_ReferenceType$3, "ReferenceType$3", 48, iocr_ReferenceType, [], 65552, [iocr_ReferenceType,0,0], 0, ["$getReferenceLength0", $rt_wrapFunction1(iocr_ReferenceType$3_getReferenceLength)],
 iocl_Warning$EventAfterLanding, "Warning$EventAfterLanding", 51, iocl_Warning, [], 1, [iocl_Warning,0,"EventAfterLanding"], 0, ["$_init_174", $rt_wrapFunction1(iocl_Warning$EventAfterLanding__init_), "$equals1", $rt_wrapFunction1(iocl_Warning$EventAfterLanding_equals), "$getMessageDescription", $rt_wrapFunction0(iocl_Warning$EventAfterLanding_getMessageDescription), "$replaceBy", $rt_wrapFunction1(iocl_Warning$EventAfterLanding_replaceBy), "$clone0", $rt_wrapFunction0(iocl_Warning$EventAfterLanding_clone)],
-jur_AbstractCharClass$LazyJavaMirrored$1, "AbstractCharClass$LazyJavaMirrored$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaMirrored,0,0], 0, ["$_init_197", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaMirrored$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaMirrored$1_contains)],
+jur_AbstractCharClass$LazyJavaMirrored$1, "AbstractCharClass$LazyJavaMirrored$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaMirrored,0,0], 0, ["$_init_198", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaMirrored$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaMirrored$1_contains)],
 iocr_ReferenceType$1, "ReferenceType$1", 48, iocr_ReferenceType, [], 65552, [iocr_ReferenceType,0,0], 0, ["$getReferenceLength0", $rt_wrapFunction1(iocr_ReferenceType$1_getReferenceLength)],
 iocr_ReferenceType$2, "ReferenceType$2", 48, iocr_ReferenceType, [], 65552, [iocr_ReferenceType,0,0], 0, ["$getReferenceLength0", $rt_wrapFunction1(iocr_ReferenceType$2_getReferenceLength)],
 ju_AbstractMap$KeySet, "AbstractMap$KeySet", 1, ju_AbstractSet, [], 0, [ju_AbstractMap,0,0], 0, ["$iterator", $rt_wrapFunction0(ju_AbstractMap$KeySet_iterator), "$size", $rt_wrapFunction0(ju_AbstractMap$KeySet_size)],
 jur_UEOLSet, "UEOLSet", 2, jur_AbstractSet, [], 16, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_UEOLSet__init_), "$matches1", $rt_wrapFunction3(jur_UEOLSet_matches), "$hasConsumed", $rt_wrapFunction1(jur_UEOLSet_hasConsumed), "$getName", $rt_wrapFunction0(jur_UEOLSet_getName)],
 jur_UCICharSet, "UCICharSet", 2, jur_LeafSet, [], 0, [0,0,0], 0, ["$_init_160", $rt_wrapFunction1(jur_UCICharSet__init_), "$accepts", $rt_wrapFunction2(jur_UCICharSet_accepts), "$getName", $rt_wrapFunction0(jur_UCICharSet_getName)],
-ju_FormatFlagsConversionMismatchException, "FormatFlagsConversionMismatchException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_200", $rt_wrapFunction2(ju_FormatFlagsConversionMismatchException__init_)],
+ju_FormatFlagsConversionMismatchException, "FormatFlagsConversionMismatchException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_201", $rt_wrapFunction2(ju_FormatFlagsConversionMismatchException__init_)],
 jur_CompositeGroupQuantifierSet, "CompositeGroupQuantifierSet", 2, jur_GroupQuantifierSet, [], 0, [0,0,0], 0, ["$_init_151", function(var_1, var_2, var_3, var_4, var_5) { jur_CompositeGroupQuantifierSet__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$matches1", $rt_wrapFunction3(jur_CompositeGroupQuantifierSet_matches), "$getName", $rt_wrapFunction0(jur_CompositeGroupQuantifierSet_getName)],
 jur_RelCompositeGroupQuantifierSet, "RelCompositeGroupQuantifierSet", 2, jur_CompositeGroupQuantifierSet, [], 0, [0,0,0], 0, ["$_init_151", function(var_1, var_2, var_3, var_4, var_5) { jur_RelCompositeGroupQuantifierSet__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$matches1", $rt_wrapFunction3(jur_RelCompositeGroupQuantifierSet_matches)],
 jl_IllegalMonitorStateException, "IllegalMonitorStateException", 8, jl_RuntimeException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_IllegalMonitorStateException__init_0)],
@@ -64047,7 +64093,8 @@ iocm_Material$1, 0, jl_Object, [], 32768, 0, () => iocm_Material$1_$callClinit()
 jur_UCIDecomposedCharSet, "UCIDecomposedCharSet", 2, jur_DecomposedCharSet, [], 0, [0,0,0], 0, ["$_init_141", $rt_wrapFunction2(jur_UCIDecomposedCharSet__init_)],
 ju_Hashtable$5$iterator$lambda$_4_0, "Hashtable$5$iterator$lambda$_4_0", 1, jl_Object, [ju_MapEntry$Type], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(ju_Hashtable$5$iterator$lambda$_4_0__init_), "$get2", $rt_wrapFunction1(ju_Hashtable$5$iterator$lambda$_4_0_get)],
 otrfm_InMemoryVirtualFileSystem, "InMemoryVirtualFileSystem", 22, jl_Object, [otrf_VirtualFileSystem], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(otrfm_InMemoryVirtualFileSystem__init_), "$isWindows", $rt_wrapFunction0(otrfm_InMemoryVirtualFileSystem_isWindows)],
-jur_AbstractCharClass$LazyJavaWhitespace$1, "AbstractCharClass$LazyJavaWhitespace$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaWhitespace,0,0], 0, ["$_init_196", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaWhitespace$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaWhitespace$1_contains)],
+a_ComponentFactory$attachChildren$lambda$_8_0, "ComponentFactory$attachChildren$lambda$_8_0", 26, jl_Object, [jl_Runnable], 1, [0,0,0], 0, ["$_init_187", $rt_wrapFunction2(a_ComponentFactory$attachChildren$lambda$_8_0__init_), "$run", $rt_wrapFunction0(a_ComponentFactory$attachChildren$lambda$_8_0_run)],
+jur_AbstractCharClass$LazyJavaWhitespace$1, "AbstractCharClass$LazyJavaWhitespace$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaWhitespace,0,0], 0, ["$_init_197", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaWhitespace$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaWhitespace$1_contains)],
 jur_AbstractCharClass$LazyJavaJavaIdentifierStart, "AbstractCharClass$LazyJavaJavaIdentifierStart", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaJavaIdentifierStart__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaJavaIdentifierStart_computeValue)],
 iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel, "MultiLevelPinkNoiseWindModel$LevelWindModel", 33, jl_Object, [jl_Cloneable, iocu_ChangeSource], 1, [iocmw_MultiLevelPinkNoiseWindModel,0,"LevelWindModel"], 0, ["$_init_92", $rt_wrapFunction2(iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel__init_0), "$equals1", $rt_wrapFunction1(iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel_equals), "$hashCode", $rt_wrapFunction0(iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel_hashCode), "$addChangeListener", $rt_wrapFunction1(iocmw_MultiLevelPinkNoiseWindModel$LevelWindModel_addChangeListener)],
 iocr_StageSeparationConfiguration$SeparationEvent$7, "StageSeparationConfiguration$SeparationEvent$7", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$7_isSeparationEvent)],
@@ -64057,9 +64104,9 @@ iocr_StageSeparationConfiguration$SeparationEvent$6, "StageSeparationConfigurati
 iocr_StageSeparationConfiguration$SeparationEvent$9, "StageSeparationConfiguration$SeparationEvent$9", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$9_isSeparationEvent)],
 iocr_StageSeparationConfiguration$SeparationEvent$8, "StageSeparationConfiguration$SeparationEvent$8", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$8_isSeparationEvent)],
 iocr_StageSeparationConfiguration$SeparationEvent$3, "StageSeparationConfiguration$SeparationEvent$3", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$3_isSeparationEvent)],
-jur_SequenceSet$IntHash, "SequenceSet$IntHash", 2, jl_Object, [], 0, [jur_SequenceSet,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_SequenceSet$IntHash__init_), "$put0", $rt_wrapFunction2(jur_SequenceSet$IntHash_put), "$get8", $rt_wrapFunction1(jur_SequenceSet$IntHash_get)],
-iocr_StageSeparationConfiguration$SeparationEvent$2, "StageSeparationConfiguration$SeparationEvent$2", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$2_isSeparationEvent)]]);
-$rt_metadata([iocr_StageSeparationConfiguration$SeparationEvent$5, "StageSeparationConfiguration$SeparationEvent$5", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$5_isSeparationEvent)],
+jur_SequenceSet$IntHash, "SequenceSet$IntHash", 2, jl_Object, [], 0, [jur_SequenceSet,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_SequenceSet$IntHash__init_), "$put0", $rt_wrapFunction2(jur_SequenceSet$IntHash_put), "$get8", $rt_wrapFunction1(jur_SequenceSet$IntHash_get)]]);
+$rt_metadata([iocr_StageSeparationConfiguration$SeparationEvent$2, "StageSeparationConfiguration$SeparationEvent$2", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$2_isSeparationEvent)],
+iocr_StageSeparationConfiguration$SeparationEvent$5, "StageSeparationConfiguration$SeparationEvent$5", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$5_isSeparationEvent)],
 jl_ArithmeticException, "ArithmeticException", 8, jl_RuntimeException, [], 1, [0,0,0], 0, ["$_init_", $rt_wrapFunction1(jl_ArithmeticException__init_0)],
 iocr_StageSeparationConfiguration$SeparationEvent$4, "StageSeparationConfiguration$SeparationEvent$4", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$4_isSeparationEvent)],
 iocr_StageSeparationConfiguration$SeparationEvent$1, "StageSeparationConfiguration$SeparationEvent$1", 48, iocr_StageSeparationConfiguration$SeparationEvent, [], 65552, [iocr_StageSeparationConfiguration$SeparationEvent,0,0], 0, ["$isSeparationEvent", $rt_wrapFunction3(iocr_StageSeparationConfiguration$SeparationEvent$1_isSeparationEvent)],
@@ -64105,7 +64152,7 @@ ju_Hashtable$5, "Hashtable$5", 1, ju_AbstractCollection, [], 0, [ju_Hashtable,0,
 jl_IncompatibleClassChangeError, "IncompatibleClassChangeError", 8, jl_LinkageError, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_IncompatibleClassChangeError__init_)],
 jur_AbstractCharClass$LazyASCII, "AbstractCharClass$LazyASCII", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyASCII__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyASCII_computeValue)],
 jur_Quantifier, "Quantifier", 2, jur_SpecialToken, [jl_Cloneable], 0, [0,0,0], 0, ["$_init_45", $rt_wrapFunction2(jur_Quantifier__init_), "$min1", $rt_wrapFunction0(jur_Quantifier_min), "$max2", $rt_wrapFunction0(jur_Quantifier_max), "$toString", $rt_wrapFunction0(jur_Quantifier_toString)],
-jur_AbstractCharClass$LazyJavaUpperCase$1, "AbstractCharClass$LazyJavaUpperCase$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaUpperCase,0,0], 0, ["$_init_194", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUpperCase$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUpperCase$1_contains)],
+jur_AbstractCharClass$LazyJavaUpperCase$1, "AbstractCharClass$LazyJavaUpperCase$1", 2, jur_AbstractCharClass, [], 0, [jur_AbstractCharClass$LazyJavaUpperCase,0,0], 0, ["$_init_195", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUpperCase$1__init_), "$contains0", $rt_wrapFunction1(jur_AbstractCharClass$LazyJavaUpperCase$1_contains)],
 iocab_ComponentAssemblyCalc, "ComponentAssemblyCalc", 37, iocab_RocketComponentCalc, [], 1, [0,0,0], 0, ["$_init_10", $rt_wrapFunction1(iocab_ComponentAssemblyCalc__init_), "$calculateNonaxialForces", $rt_wrapFunction4(iocab_ComponentAssemblyCalc_calculateNonaxialForces), "$calculateFrictionCD0", $rt_wrapFunction3(iocab_ComponentAssemblyCalc_calculateFrictionCD), "$calculatePressureCD0", $rt_wrapFunction4(iocab_ComponentAssemblyCalc_calculatePressureCD)],
 iocl_Warning$HighSpeedDeployment, "Warning$HighSpeedDeployment", 51, iocl_Warning, [], 1, [iocl_Warning,0,"HighSpeedDeployment"], 0, ["$_init_173", $rt_wrapFunction2(iocl_Warning$HighSpeedDeployment__init_), "$getSpeed", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_getSpeed), "$getMessageDescription", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_getMessageDescription), "$replaceBy", $rt_wrapFunction1(iocl_Warning$HighSpeedDeployment_replaceBy), "$clone0", $rt_wrapFunction0(iocl_Warning$HighSpeedDeployment_clone)],
 iocs_FlightData, "FlightData", 38, jl_Object, [], 1, [0,0,0], () => iocs_FlightData_$callClinit(), ["$_init_0", $rt_wrapFunction0(iocs_FlightData__init_), "$getWarningSet", $rt_wrapFunction0(iocs_FlightData_getWarningSet), "$addBranch", $rt_wrapFunction1(iocs_FlightData_addBranch), "$getBranchCount", $rt_wrapFunction0(iocs_FlightData_getBranchCount), "$getBranch", $rt_wrapFunction1(iocs_FlightData_getBranch), "$getMaxAltitude", $rt_wrapFunction0(iocs_FlightData_getMaxAltitude), "$getMaxVelocity", $rt_wrapFunction0(iocs_FlightData_getMaxVelocity),
@@ -64125,9 +64172,9 @@ iocs_MotorClusterState, "MotorClusterState", 38, jl_Object, [], 1, [0,0,0], 0, [
 "$getEjectionDelay", $rt_wrapFunction0(iocs_MotorClusterState_getEjectionDelay), "$getID0", $rt_wrapFunction0(iocs_MotorClusterState_getID), "$getMount", $rt_wrapFunction0(iocs_MotorClusterState_getMount), "$getMotor", $rt_wrapFunction0(iocs_MotorClusterState_getMotor), "$getMotorTime", $rt_wrapFunction1(iocs_MotorClusterState_getMotorTime), "$getThrust", $rt_wrapFunction1(iocs_MotorClusterState_getThrust), "$isPlugged", $rt_wrapFunction0(iocs_MotorClusterState_isPlugged), "$hasEjectionCharge", $rt_wrapFunction0(iocs_MotorClusterState_hasEjectionCharge),
 "$reset", $rt_wrapFunction0(iocs_MotorClusterState_reset), "$testForIgnition", $rt_wrapFunction2(iocs_MotorClusterState_testForIgnition), "$toDescription", $rt_wrapFunction0(iocs_MotorClusterState_toDescription), "$toString", $rt_wrapFunction0(iocs_MotorClusterState_toString)],
 ju_TreeMap$EntrySet, "TreeMap$EntrySet", 1, ju_AbstractSet, [ju_SequencedSet], 0, [ju_TreeMap,0,0], 0, ["$_init_56", function(var_1, var_2, var_3, var_4, var_5, var_6, var_7, var_8) { ju_TreeMap$EntrySet__init_(this, var_1, var_2, var_3, var_4, var_5, var_6, var_7, var_8); }, "$isEmpty", $rt_wrapFunction0(ju_TreeMap$EntrySet_isEmpty), "$size", $rt_wrapFunction0(ju_TreeMap$EntrySet_size), "$iterator", $rt_wrapFunction0(ju_TreeMap$EntrySet_iterator), "$contains", $rt_wrapFunction1(ju_TreeMap$EntrySet_contains)],
-iocrp_AxialMethod$5, "AxialMethod$5", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$5_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$5_getAsOffset)],
-iocrp_AxialMethod$4, "AxialMethod$4", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$4_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$4_getAsOffset)]]);
-$rt_metadata([iocrp_AxialMethod$3, "AxialMethod$3", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$3_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$3_getAsOffset)],
+iocrp_AxialMethod$5, "AxialMethod$5", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$5_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$5_getAsOffset)]]);
+$rt_metadata([iocrp_AxialMethod$4, "AxialMethod$4", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$4_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$4_getAsOffset)],
+iocrp_AxialMethod$3, "AxialMethod$3", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$3_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$3_getAsOffset)],
 iocrp_AxialMethod$2, "AxialMethod$2", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$2_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$2_getAsOffset)],
 iocu_LongUUID, "LongUUID", 46, jl_Object, [jl_Comparable], 17, [0,0,0], () => iocu_LongUUID_$callClinit(), ["$_init_184", $rt_wrapFunction2(iocu_LongUUID__init_0), "$getMostSignificantBits", $rt_wrapFunction0(iocu_LongUUID_getMostSignificantBits), "$toString", $rt_wrapFunction0(iocu_LongUUID_toString), "$hashCode", $rt_wrapFunction0(iocu_LongUUID_hashCode), "$equals1", $rt_wrapFunction1(iocu_LongUUID_equals), "$compareTo11", $rt_wrapFunction1(iocu_LongUUID_compareTo), "$compareTo2", $rt_wrapFunction1(iocu_LongUUID_compareTo0)],
 iocrp_AxialMethod$1, "AxialMethod$1", 49, iocrp_AxialMethod, [], 65552, [iocrp_AxialMethod,0,0], 0, ["$getAsPosition", $rt_wrapFunction3(iocrp_AxialMethod$1_getAsPosition), "$getAsOffset", $rt_wrapFunction3(iocrp_AxialMethod$1_getAsOffset)],
@@ -64139,7 +64186,7 @@ otcic_JSStderrPrintStream, "JSStderrPrintStream", 15, otcic_JsConsolePrintStream
 a_ComponentFactory, 0, jl_Object, [], 16, 0, 0, 0,
 oti_AsyncCallback, 0, jl_Object, [], 1537, 0, 0, 0,
 a_ActiveLengthListener, "ActiveLengthListener", 26, iocsl_AbstractSimulationListener, [], 16, [0,0,0], () => a_ActiveLengthListener_$callClinit(), ["$_init_0", $rt_wrapFunction0(a_ActiveLengthListener__init_), "$isSystemListener", $rt_wrapFunction0(a_ActiveLengthListener_isSystemListener), "$preStep", $rt_wrapFunction1(a_ActiveLengthListener_preStep), "$postStep", $rt_wrapFunction1(a_ActiveLengthListener_postStep), "$postFlightConditions", $rt_wrapFunction2(a_ActiveLengthListener_postFlightConditions)],
-ju_IllegalFormatConversionException, "IllegalFormatConversionException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_199", $rt_wrapFunction2(ju_IllegalFormatConversionException__init_0)],
+ju_IllegalFormatConversionException, "IllegalFormatConversionException", 1, ju_IllegalFormatException, [], 1, [0,0,0], 0, ["$_init_200", $rt_wrapFunction2(ju_IllegalFormatConversionException__init_0)],
 jt_DecimalFormat$PercentField, "DecimalFormat$PercentField", 7, jl_Object, [jt_DecimalFormat$FormatField], 0, [jt_DecimalFormat,0,0], 0, ["$_init_0", $rt_wrapFunction0(jt_DecimalFormat$PercentField__init_), "$render", $rt_wrapFunction2(jt_DecimalFormat$PercentField_render), "$equals1", $rt_wrapFunction1(jt_DecimalFormat$PercentField_equals), "$hashCode", $rt_wrapFunction0(jt_DecimalFormat$PercentField_hashCode)],
 iocu_MonitorableSet$MonitorableIterator, "MonitorableSet$MonitorableIterator", 46, jl_Object, [ju_Iterator], 0, [iocu_MonitorableSet,0,"MonitorableIterator"], 0, ["$_init_104", $rt_wrapFunction2(iocu_MonitorableSet$MonitorableIterator__init_), "$hasNext", $rt_wrapFunction0(iocu_MonitorableSet$MonitorableIterator_hasNext), "$next", $rt_wrapFunction0(iocu_MonitorableSet$MonitorableIterator_next), "$remove0", $rt_wrapFunction0(iocu_MonitorableSet$MonitorableIterator_remove)],
 jl_System, 0, jl_Object, [], 17, 0, 0, 0,
@@ -64200,11 +64247,11 @@ ioca_BarrowmanCalculator$HybridCalculator, "BarrowmanCalculator$HybridCalculator
 $rt_wrapFunction1(ioca_BarrowmanCalculator$HybridCalculator_setNozzleBaseReliefEnabled), "$setBodyBaseCandidate", $rt_wrapFunction1(ioca_BarrowmanCalculator$HybridCalculator_setBodyBaseCandidate), "$getCP0", $rt_wrapFunction3(ioca_BarrowmanCalculator$HybridCalculator_getCP), "$getForceAnalysis", $rt_wrapFunction3(ioca_BarrowmanCalculator$HybridCalculator_getForceAnalysis), "$getAerodynamicForces", $rt_wrapFunction3(ioca_BarrowmanCalculator$HybridCalculator_getAerodynamicForces)],
 jur_ReluctantAltQuantifierSet, "ReluctantAltQuantifierSet", 2, jur_AltQuantifierSet, [], 0, [0,0,0], 0, ["$_init_72", $rt_wrapFunction3(jur_ReluctantAltQuantifierSet__init_), "$matches1", $rt_wrapFunction3(jur_ReluctantAltQuantifierSet_matches)],
 jur_AbstractCharClass$LazyJavaWhitespace, "AbstractCharClass$LazyJavaWhitespace", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaWhitespace__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaWhitespace_computeValue)],
-jur_Matcher$1, "Matcher$1", 2, jl_Object, [], 0, [jur_Matcher,0,0], 0, ["$_init_191", $rt_wrapFunction2(jur_Matcher$1__init_), "$toString", $rt_wrapFunction0(jur_Matcher$1_toString)],
+jur_Matcher$1, "Matcher$1", 2, jl_Object, [], 0, [jur_Matcher,0,0], 0, ["$_init_192", $rt_wrapFunction2(jur_Matcher$1__init_), "$toString", $rt_wrapFunction0(jur_Matcher$1_toString)],
 jl_UnsupportedOperationException, "UnsupportedOperationException", 8, jl_RuntimeException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_UnsupportedOperationException__init_2), "$_init_", $rt_wrapFunction1(jl_UnsupportedOperationException__init_0)],
-iocu_StringUtils, 0, jl_Object, [], 1, 0, 0, 0,
-jl_NumberFormatException, "NumberFormatException", 8, jl_IllegalArgumentException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_NumberFormatException__init_2), "$_init_", $rt_wrapFunction1(jl_NumberFormatException__init_)]]);
-$rt_metadata([jur_AbstractCharClass$LazyJavaMirrored, "AbstractCharClass$LazyJavaMirrored", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaMirrored__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaMirrored_computeValue)],
+iocu_StringUtils, 0, jl_Object, [], 1, 0, 0, 0]);
+$rt_metadata([jl_NumberFormatException, "NumberFormatException", 8, jl_IllegalArgumentException, [], 1, [0,0,0], 0, ["$_init_0", $rt_wrapFunction0(jl_NumberFormatException__init_2), "$_init_", $rt_wrapFunction1(jl_NumberFormatException__init_)],
+jur_AbstractCharClass$LazyJavaMirrored, "AbstractCharClass$LazyJavaMirrored", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaMirrored__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaMirrored_computeValue)],
 iocs_SimulationStatus$LaunchGuide, "SimulationStatus$LaunchGuide", 38, jl_Object, [], 17, [iocs_SimulationStatus,0,"LaunchGuide"], 0, ["$_init_49", $rt_wrapFunction2(iocs_SimulationStatus$LaunchGuide__init_1), "$_init_177", $rt_wrapFunction3(iocs_SimulationStatus$LaunchGuide__init_0)],
 jur_AbstractCharClass$LazyJavaISOControl, "AbstractCharClass$LazyJavaISOControl", 2, jur_AbstractCharClass$LazyCharClass, [], 0, [jur_AbstractCharClass,0,0], 0, ["$_init_0", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaISOControl__init_), "$computeValue", $rt_wrapFunction0(jur_AbstractCharClass$LazyJavaISOControl_computeValue)],
 iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_0, "FinSetCalc$countOverlappingFinsSweep$lambda$_38_0", 37, jl_Object, [ju_Comparator], 1, [0,0,0], 0, ["$_init_142", $rt_wrapFunction1(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_0__init_), "$compare2", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_0_compare0), "$compare5", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_0_compare)],
@@ -64214,7 +64261,7 @@ jur_HighSurrogateCharSet, "HighSurrogateCharSet", 2, jur_JointSet, [], 0, [0,0,0
 ju_Formatter$FormatWriter, "Formatter$FormatWriter", 1, jl_Object, [], 0, [ju_Formatter,0,0], 0, ["$_init_90", function(var_1, var_2, var_3, var_4, var_5) { ju_Formatter$FormatWriter__init_(this, var_1, var_2, var_3, var_4, var_5); }, "$write", $rt_wrapFunction0(ju_Formatter$FormatWriter_write)],
 iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2, "FinSetCalc$countOverlappingFinsSweep$lambda$_38_2", 37, jl_Object, [ju_Comparator], 1, [0,0,0], 0, ["$_init_142", $rt_wrapFunction1(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2__init_), "$compare2", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2_compare0), "$compare5", $rt_wrapFunction2(iocab_FinSetCalc$countOverlappingFinsSweep$lambda$_38_2_compare)],
 os_LoggerFactory, 0, jl_Object, [], 17, 0, () => os_LoggerFactory_$callClinit(), 0,
-otpp_AsyncCallbackWrapper, "AsyncCallbackWrapper", 24, jl_Object, [oti_AsyncCallback], 0, [0,0,0], 0, ["$_init_201", $rt_wrapFunction1(otpp_AsyncCallbackWrapper__init_), "$complete", $rt_wrapFunction1(otpp_AsyncCallbackWrapper_complete), "$error3", $rt_wrapFunction1(otpp_AsyncCallbackWrapper_error)],
+otpp_AsyncCallbackWrapper, "AsyncCallbackWrapper", 24, jl_Object, [oti_AsyncCallback], 0, [0,0,0], 0, ["$_init_202", $rt_wrapFunction1(otpp_AsyncCallbackWrapper__init_), "$complete", $rt_wrapFunction1(otpp_AsyncCallbackWrapper_complete), "$error3", $rt_wrapFunction1(otpp_AsyncCallbackWrapper_error)],
 ju_Hashtable$HashEnumIterator, "Hashtable$HashEnumIterator", 1, ju_Hashtable$HashIterator, [ju_Enumeration], 0, [ju_Hashtable,0,0], 0, ["$_init_181", $rt_wrapFunction2(ju_Hashtable$HashEnumIterator__init_), "$hasMoreElements", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_hasMoreElements), "$hasNext", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_hasNext), "$next", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_next), "$nextElement", $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_nextElement), "$remove0",
 $rt_wrapFunction0(ju_Hashtable$HashEnumIterator_remove)],
 jm_RoundingMode, "RoundingMode", 6, jl_Enum, [], 65553, [0,0,0], () => jm_RoundingMode_$callClinit(), 0,
@@ -64227,7 +64274,7 @@ iocm_MotorConfiguration, "MotorConfiguration", 34, jl_Object, [iocr_FlightConfig
 "$getIgnitionEvent", $rt_wrapFunction0(iocm_MotorConfiguration_getIgnitionEvent), "$setIgnitionEvent", $rt_wrapFunction1(iocm_MotorConfiguration_setIgnitionEvent), "$getUnitLongitudinalInertia", $rt_wrapFunction0(iocm_MotorConfiguration_getUnitLongitudinalInertia), "$getUnitRotationalInertia", $rt_wrapFunction0(iocm_MotorConfiguration_getUnitRotationalInertia), "$isEmpty", $rt_wrapFunction0(iocm_MotorConfiguration_isEmpty), "$equals1", $rt_wrapFunction1(iocm_MotorConfiguration_equals), "$hashCode", $rt_wrapFunction0(iocm_MotorConfiguration_hashCode),
 "$clone18", $rt_wrapFunction0(iocm_MotorConfiguration_clone0), "$copyFrom0", $rt_wrapFunction1(iocm_MotorConfiguration_copyFrom), "$update", $rt_wrapFunction0(iocm_MotorConfiguration_update), "$clone0", $rt_wrapFunction0(iocm_MotorConfiguration_clone)],
 ju_Random$nextGaussian$lambda$_8_0, "Random$nextGaussian$lambda$_8_0", 1, jl_Object, [juf_DoubleSupplier], 1, [0,0,0], 0, ["$_init_109", $rt_wrapFunction1(ju_Random$nextGaussian$lambda$_8_0__init_), "$getAsDouble", $rt_wrapFunction0(ju_Random$nextGaussian$lambda$_8_0_getAsDouble)],
-iocs_FlightEvent, "FlightEvent", 38, jl_Object, [jl_Comparable], 1, [0,0,0], () => iocs_FlightEvent_$callClinit(), ["$_init_58", $rt_wrapFunction2(iocs_FlightEvent__init_), "$_init_170", $rt_wrapFunction3(iocs_FlightEvent__init_1), "$_init_171", $rt_wrapFunction4(iocs_FlightEvent__init_0), "$_init_203", function(var_1, var_2, var_3, var_4, var_5) { iocs_FlightEvent__init_2(this, var_1, var_2, var_3, var_4, var_5); }, "$getType0", $rt_wrapFunction0(iocs_FlightEvent_getType), "$getTime", $rt_wrapFunction0(iocs_FlightEvent_getTime),
+iocs_FlightEvent, "FlightEvent", 38, jl_Object, [jl_Comparable], 1, [0,0,0], () => iocs_FlightEvent_$callClinit(), ["$_init_58", $rt_wrapFunction2(iocs_FlightEvent__init_), "$_init_170", $rt_wrapFunction3(iocs_FlightEvent__init_1), "$_init_171", $rt_wrapFunction4(iocs_FlightEvent__init_0), "$_init_204", function(var_1, var_2, var_3, var_4, var_5) { iocs_FlightEvent__init_2(this, var_1, var_2, var_3, var_4, var_5); }, "$getType0", $rt_wrapFunction0(iocs_FlightEvent_getType), "$getTime", $rt_wrapFunction0(iocs_FlightEvent_getTime),
 "$getSource", $rt_wrapFunction0(iocs_FlightEvent_getSource), "$getData", $rt_wrapFunction0(iocs_FlightEvent_getData), "$compareTo14", $rt_wrapFunction1(iocs_FlightEvent_compareTo), "$toString", $rt_wrapFunction0(iocs_FlightEvent_toString), "$validate", $rt_wrapFunction0(iocs_FlightEvent_validate), "$compareTo2", $rt_wrapFunction1(iocs_FlightEvent_compareTo0)],
 iocs_FlightDataTypeGroup, "FlightDataTypeGroup", 38, jl_Object, [jl_Comparable, iocu_Group], 1, [0,0,0], () => iocs_FlightDataTypeGroup_$callClinit(), ["$getName", $rt_wrapFunction0(iocs_FlightDataTypeGroup_getName), "$toString", $rt_wrapFunction0(iocs_FlightDataTypeGroup_toString), "$equals1", $rt_wrapFunction1(iocs_FlightDataTypeGroup_equals), "$compareTo9", $rt_wrapFunction1(iocs_FlightDataTypeGroup_compareTo0), "$compareTo2", $rt_wrapFunction1(iocs_FlightDataTypeGroup_compareTo)],
 jur_UMultiLineEOLSet, "UMultiLineEOLSet", 2, jur_AbstractSet, [], 0, [0,0,0], 0, ["$_init_8", $rt_wrapFunction1(jur_UMultiLineEOLSet__init_), "$matches1", $rt_wrapFunction3(jur_UMultiLineEOLSet_matches), "$hasConsumed", $rt_wrapFunction1(jur_UMultiLineEOLSet_hasConsumed), "$getName", $rt_wrapFunction0(jur_UMultiLineEOLSet_getName)],
@@ -64385,20 +64432,20 @@ $rt_stringPool(["Can\'t enter monitor from another thread synchronously", "(this
 "upper stage is not active; not performing separation", "==>> @ %s; from Branch: %s ---- Branching: %s ---- \n", "deployed recovery devices: ", "Simulation hit max time (1200.0s): aborting.", "Simulation resulted in NaN value: simulationTime=", " rocketPosition=", " rocketVelocity=", " rocketOrientationQuaternion=", " rocketRotationVelocity=", " effectiveLaunchRodLength=", "BasicEventSimulationEngine.error.NaNResult", "Exception computing coast time: ", "TubeFinSet.TubeFinSet", "MASSCOMPONENT", "MassComponent.MassComponent",
 "ALTIMETER", "MassComponent.Altimeter", "FLIGHTCOMPUTER", "MassComponent.FlightComputer", "DEPLOYMENTCHARGE", "MassComponent.DeploymentCharge", "TRACKER", "MassComponent.Tracker", "PAYLOAD", "MassComponent.Payload", "RECOVERYHARDWARE", "MassComponent.RecoveryHardware", "BATTERY", "MassComponent.Battery", "/", "The value is too big for long type: ", "The value is too big for long type", "No further elements in RocketComponent iterator", "Rocket modified while being iterated", "remove() not supported by RocketComponent iterator",
 "mmrsim:not-a-launch-guide", "single-button", "mixed-buttons", "mixed-lug", "buttons", "lug", "Add warning: \"", "Adding event to queue:  ", "Warning.RECOVERY_HIGH_SPEED", "Computed flight values: maxAltitude=", " maxVelocity=", " maxAcceleration=", " maxMachNumber=", " timeToApogee=", " flightTime=", " groundHitVelocity=", " launchRodVelocity=", " optimumDelay=", "initializing GroundStepper", "step:  position=", ", velocity=", "EOI", "%32s / %4s - %s", "Invalid UUID string: ", "railbutton", "transition", "bulkhead",
-"ellipticalfinset", "masscomponent", "podset", "tubefinset", "launchlug", "innertube", "tubecoupler", "freeformfinset", "parallelstage", "centeringring", "nosecone", "bodytube", "engineblock", "streamer", "shockcord", "parachute", "trapezoidfinset", "shape", "aftRadius", "thickness", "shapeParameter", "filled", "shoulderRadius", "shoulderLength", "shoulderThickness", "shoulderCapped", "outerRadius", "motorMount", "motorOverhang", "finCount", "rootChord", "tipChord", "sweep", "height", "cant", "crossSection",
-"points", "freeformfinset needs at least 3 points", "freeformfinset points must be [[x,y],...] numbers", "rotation", "radialPosition", "radialDirection", "cluster", "Unknown cluster configuration: ", "clusterScale", "clusterRotation", "launchGuide", "outerDiameter", "innerDiameter", "totalHeight", "baseHeight", "flangeHeight", "screwHeight", "diameter", "cd", "lineCount", "lineLength", "surfaceDensity", "surfaceMaterialName", "lineDensity", "lineMaterialName", "stripLength", "stripWidth", "cordLength", "radius",
-"Unknown component type: \'", "clipped", "foreRadius", "foreShoulderRadius", "foreShoulderLength", "foreShoulderThickness", "aftShoulderRadius", "aftShoulderLength", "aftShoulderThickness", "foreShoulderCapped", "aftShoulderCapped", "density", "materialName", "finish", "airfoilSection", "Unknown airfoilSection \'", "airfoilLeDiamond", "airfoilTeDiamond", "finLeRadius", "filletRadius", "filletDensity", "filletMaterialName", "nozzleExitWeight", "nozzleThroatDiameter", "nozzleCopyExitDiameter", "position", "method",
-"offset", "overrideMass", "overrideCGX", "overrideCD", "overrideCDBodyRatio", "overrideCDBodyIncludesBase", "overrideCDBodyNormalized", "overrideCDReferenceRadius", "overrideSubcomponentsMass", "overrideSubcomponentsCG", "overrideSubcomponentsCD", "deployEvent", "deployAltitude", "deployDelay", "regular", "surfaceRoughness", ": invalid custom surface roughness ", " m. Using the surface finish preset (", " m) instead.", "tabHeight", "tabLength", "tabOffsetMethod", "middle", "tabOffset", "innerRadius", "instanceCount",
-"instanceSeparation", "angleOffset", "radiusMethod", "relative", "radiusOffset", "angleMethod", "surface", "fixed", "absolute", "freeform fins", "Fin set \"", "\": its outline crosses or touches itself, so it cannot be simulated. Redraw it in the fin editor.", "flipped", "packedLength", "packedRadius", "Active aerodynamic length", "Can\'t format argument of ", " using ", " conversion", "Either src or dest is null", "java.version", "21", "os.name", "TeaVM", "file.separator", "\\", "path.separator", ":", ";",
-"line.separator", "java.io.tmpdir", "java.vm.version", "user.home", "/tmp", "0.0", "0.00", "0.000", "0.0000", "0.00000", "0.000000", "0E", "0E+", "2147483648", "cm= %.6fg@[%.6f,%.6f,%.6f]", "....", "InnerTube.InnerTube", "InnerTube.setInstanceCount(..) on an", "Programmer Error:  cannot set the instance count of an InnerTube directly.  Please set setClusterConfiguration(ClusterConfiguration) instead.", " attempt to add a MotorConfig to a second mount!", " copyWithOriginalID should return a different instance! ",
-" copyWithOriginalID should produce different motorSet instances! ", "ERROR", "Error", "NON_FUNCTIONAL", "nonFunctional", "MASS", "Mass", "AERODYNAMIC", "Aerodynamic", "TREE", "UNDO", "Motor", "EVENT", "Event", "TEXTURE", "Texture", "GRAPHIC", "Configuration", "TREE_CHILDREN", "Regex[pattern=", " region=", " lastmatch=", "DotAll", "[attribute=", ", field=", ", beginIndex=", ", endIndex=", "error: attempt to retrieve via a bad stage number: ", "[{motors}]", "Duplicate format flags: ", "decomposed Hangul syllable:",
-"Missing format with for specifier ", "BodyTube.BodyTube", " attempt to add a MotorConfig to a second mount! ", "LaunchLug.Launchlug", "power of ten too big", "WordBoundary", "Infinity", "NaN", "Quaternion instantiated ", "attempting to normalize zero-quaternion", "Quaternion not unit length: ", "Should be zero: ", " c=", "Quaternion[%f,%f,%f,%f,norm=%f]", "openrocket.debug.quaternioncount", "Parachute.Parachute", "Attempted to set non-line material ", "(", ")", "+", "+ ", "0-", "0x", "--#+ 0,(<", "UP", "DOWN",
-"CEILING", "FLOOR", "HALF_UP", "HALF_DOWN", "HALF_EVEN", "UNNECESSARY", "Polystyrene", "Plywood (birch)", "Balsa", "Fiberglass", "Shim Databases: unknown material \'", "\' (", "Too high first altitude: ", "Object has been made immutable at null", "CloneNotSupportedException", "Provided MotorMount was null", "Provided FlightConfigurationId was null", "FlightEvent[type=", ",time=", ",source=", ",data=", " event has a NaN time!", " events should have ", " type data payloads, instead of", " type data payloads",
-" event requires null source component; was ", " events require Warning objects", " events require SimulationAbort objects", "events should have ", "FlightDataTypeGroup.GROUP_TIME", "FlightDataTypeGroup.GROUP_POSITION_AND_MOTION", "FlightDataTypeGroup.GROUP_ORIENTATION", "FlightDataTypeGroup.GROUP_MASS_AND_INERTIA", "FlightDataTypeGroup.GROUP_STABILITY", "FlightDataTypeGroup.GROUP_THRUST_AND_DRAG", "FlightDataTypeGroup.GROUP_COEFFICIENTS", "FlightDataTypeGroup.GROUP_ATMOSPHERIC_CONDITIONS", "FlightDataTypeGroup.GROUP_CHARACTERISTIC_NUMBERS",
-"FlightDataTypeGroup.GROUP_REFERENCE_VALUES", "FlightDataTypeGroup.GROUP_SIMULATION_INFORMATION", "FlightDataTypeGroup.GROUP_CUSTOM", "<Unix MultiLine $>", "MotorInstance Error Id", "mm", "cm", "in", "index out of range: ", "name=", "J", "erg", "BTU", "ft·lbf", "mW", "kW", "ergs", "hp", "kg·m/s", "mV", "V", "mA", "in/64", "ft", "km", "yd", "mi", "nmi", "mm²", "cm²", "m²", "in²", "ft²", "m/s", "km/h", "ft/s", "mph", "kt", "CompassRose.lbl.north", "° ", "CompassRose.lbl.south", "CompassRose.lbl.east", "CompassRose.lbl.west",
-"m/s²", "ft/s²", "G", "kg", "oz", "lb", "kg·cm²", "kg·m²", "oz·in²", "lb·in²", "lb·ft²", "lbf·ft·s²", "rad", "arcmin", "g/cm³", "kg/cm³", "kg/dm³", "kg/m³", "oz/in³", "lb/ft³", "g/cm²", "g/m²", "kg/cm²", "kg/dm²", "kg/m²", "oz/in²", "oz/ft²", "lb/ft²", "g/cm", "g/m", "kg/cm", "kg/dm", "kg/m", "oz/ft", "lbf", "kgf", "Ns", "lbf·s", "ms", "min", "rad/s", "°/s", "r/s", "rpm", "°C", "°F", "mbar", "bar", "atm", "mmHg", "inHg", "psi", "Pa", "‰", "µm", "mil", "mHz", "Hz", "kHz", "NONE", "LENGTH", "ALL_LENGTHS", "MOTOR_DIMENSIONS",
-"DISTANCE", "VELOCITY", "ACCELERATION", "AREA", "STABILITY", "SECONDARY_STABILITY", "INERTIA", "ANGLE", "DENSITY_BULK", "DENSITY_SURFACE", "DENSITY_LINE", "FORCE", "IMPULSE", "TIME_STEP", "SHORT_TIME", "FLIGHT_TIME", "ROLL", "TEMPERATURE", "PRESSURE", "ROUGHNESS", "COEFFICIENT", "SCALING", "STROKE_WIDTH", "VOLTAGE", "CURRENT", "ENERGY", "MOMENTUM", "FREQUENCY", "WINDSPEED", "LATITUDE", "LONGITUDE", "m^2", "m/s^2", "kg m^2", "kg/m^3", "kg m/s", "^\\s*([0-9.,-]+)(.*?)$", "EngineBlock.EngineBlock", "Illegal format flags: ",
-">> Printing InstanceMap:\n", "....[% 2d]:[%s]\n", "........[@% 2d][% 2d]  %s\n", "^([0-9]+-?|1/([1-8]))?([a-zA-Z])([0-9,]+)(.*?)$", "1"]);
+"ellipticalfinset", "masscomponent", "podset", "tubefinset", "launchlug", "innertube", "tubecoupler", "freeformfinset", "parallelstage", "centeringring", "nosecone", "bodytube", "engineblock", "streamer", "shockcord", "parachute", "trapezoidfinset", "shape", "aftRadius", "thickness", "shapeParameter", "filled", "shoulderRadius", "shoulderLength", "shoulderThickness", "shoulderCapped", "clipped", "foreRadius", "foreShoulderLength", "aftShoulderLength", "foreShoulderCapped", "aftShoulderCapped", "outerRadius",
+"motorMount", "motorOverhang", "finCount", "rootChord", "tipChord", "sweep", "height", "cant", "crossSection", "points", "freeformfinset needs at least 3 points", "freeformfinset points must be [[x,y],...] numbers", "rotation", "radialPosition", "radialDirection", "cluster", "Unknown cluster configuration: ", "clusterScale", "clusterRotation", "launchGuide", "outerDiameter", "innerDiameter", "totalHeight", "baseHeight", "flangeHeight", "screwHeight", "diameter", "cd", "lineCount", "lineLength", "surfaceDensity",
+"surfaceMaterialName", "lineDensity", "lineMaterialName", "stripLength", "stripWidth", "cordLength", "radius", "Unknown component type: \'", "density", "materialName", "finish", "airfoilSection", "Unknown airfoilSection \'", "airfoilLeDiamond", "airfoilTeDiamond", "finLeRadius", "filletRadius", "filletDensity", "filletMaterialName", "nozzleExitWeight", "nozzleThroatDiameter", "nozzleCopyExitDiameter", "position", "method", "offset", "overrideMass", "overrideCGX", "overrideCD", "overrideCDBodyRatio", "overrideCDBodyIncludesBase",
+"overrideCDBodyNormalized", "overrideCDReferenceRadius", "overrideSubcomponentsMass", "overrideSubcomponentsCG", "overrideSubcomponentsCD", "deployEvent", "deployAltitude", "deployDelay", "regular", "surfaceRoughness", ": invalid custom surface roughness ", " m. Using the surface finish preset (", " m) instead.", "tabHeight", "tabLength", "tabOffsetMethod", "middle", "tabOffset", "innerRadius", "foreShoulderRadius", "foreShoulderThickness", "aftShoulderRadius", "aftShoulderThickness", "instanceCount", "instanceSeparation",
+"angleOffset", "radiusMethod", "relative", "radiusOffset", "angleMethod", "surface", "fixed", "absolute", "freeform fins", "Fin set \"", "\": its outline crosses or touches itself, so it cannot be simulated. Redraw it in the fin editor.", "flipped", "packedLength", "packedRadius", "Active aerodynamic length", "Can\'t format argument of ", " using ", " conversion", "Either src or dest is null", "java.version", "21", "os.name", "TeaVM", "file.separator", "\\", "path.separator", ":", ";", "line.separator", "java.io.tmpdir",
+"java.vm.version", "user.home", "/tmp", "0.0", "0.00", "0.000", "0.0000", "0.00000", "0.000000", "0E", "0E+", "2147483648", "cm= %.6fg@[%.6f,%.6f,%.6f]", "....", "InnerTube.InnerTube", "InnerTube.setInstanceCount(..) on an", "Programmer Error:  cannot set the instance count of an InnerTube directly.  Please set setClusterConfiguration(ClusterConfiguration) instead.", " attempt to add a MotorConfig to a second mount!", " copyWithOriginalID should return a different instance! ", " copyWithOriginalID should produce different motorSet instances! ",
+"ERROR", "Error", "NON_FUNCTIONAL", "nonFunctional", "MASS", "Mass", "AERODYNAMIC", "Aerodynamic", "TREE", "UNDO", "Motor", "EVENT", "Event", "TEXTURE", "Texture", "GRAPHIC", "Configuration", "TREE_CHILDREN", "Regex[pattern=", " region=", " lastmatch=", "DotAll", "[attribute=", ", field=", ", beginIndex=", ", endIndex=", "error: attempt to retrieve via a bad stage number: ", "[{motors}]", "Duplicate format flags: ", "decomposed Hangul syllable:", "Missing format with for specifier ", "BodyTube.BodyTube", " attempt to add a MotorConfig to a second mount! ",
+"LaunchLug.Launchlug", "power of ten too big", "WordBoundary", "Infinity", "NaN", "Quaternion instantiated ", "attempting to normalize zero-quaternion", "Quaternion not unit length: ", "Should be zero: ", " c=", "Quaternion[%f,%f,%f,%f,norm=%f]", "openrocket.debug.quaternioncount", "Parachute.Parachute", "Attempted to set non-line material ", "(", ")", "+", "+ ", "0-", "0x", "--#+ 0,(<", "UP", "DOWN", "CEILING", "FLOOR", "HALF_UP", "HALF_DOWN", "HALF_EVEN", "UNNECESSARY", "Polystyrene", "Plywood (birch)", "Balsa",
+"Fiberglass", "Shim Databases: unknown material \'", "\' (", "Too high first altitude: ", "Object has been made immutable at null", "CloneNotSupportedException", "Provided MotorMount was null", "Provided FlightConfigurationId was null", "FlightEvent[type=", ",time=", ",source=", ",data=", " event has a NaN time!", " events should have ", " type data payloads, instead of", " type data payloads", " event requires null source component; was ", " events require Warning objects", " events require SimulationAbort objects",
+"events should have ", "FlightDataTypeGroup.GROUP_TIME", "FlightDataTypeGroup.GROUP_POSITION_AND_MOTION", "FlightDataTypeGroup.GROUP_ORIENTATION", "FlightDataTypeGroup.GROUP_MASS_AND_INERTIA", "FlightDataTypeGroup.GROUP_STABILITY", "FlightDataTypeGroup.GROUP_THRUST_AND_DRAG", "FlightDataTypeGroup.GROUP_COEFFICIENTS", "FlightDataTypeGroup.GROUP_ATMOSPHERIC_CONDITIONS", "FlightDataTypeGroup.GROUP_CHARACTERISTIC_NUMBERS", "FlightDataTypeGroup.GROUP_REFERENCE_VALUES", "FlightDataTypeGroup.GROUP_SIMULATION_INFORMATION",
+"FlightDataTypeGroup.GROUP_CUSTOM", "<Unix MultiLine $>", "MotorInstance Error Id", "mm", "cm", "in", "index out of range: ", "name=", "J", "erg", "BTU", "ft·lbf", "mW", "kW", "ergs", "hp", "kg·m/s", "mV", "V", "mA", "in/64", "ft", "km", "yd", "mi", "nmi", "mm²", "cm²", "m²", "in²", "ft²", "m/s", "km/h", "ft/s", "mph", "kt", "CompassRose.lbl.north", "° ", "CompassRose.lbl.south", "CompassRose.lbl.east", "CompassRose.lbl.west", "m/s²", "ft/s²", "G", "kg", "oz", "lb", "kg·cm²", "kg·m²", "oz·in²", "lb·in²", "lb·ft²",
+"lbf·ft·s²", "rad", "arcmin", "g/cm³", "kg/cm³", "kg/dm³", "kg/m³", "oz/in³", "lb/ft³", "g/cm²", "g/m²", "kg/cm²", "kg/dm²", "kg/m²", "oz/in²", "oz/ft²", "lb/ft²", "g/cm", "g/m", "kg/cm", "kg/dm", "kg/m", "oz/ft", "lbf", "kgf", "Ns", "lbf·s", "ms", "min", "rad/s", "°/s", "r/s", "rpm", "°C", "°F", "mbar", "bar", "atm", "mmHg", "inHg", "psi", "Pa", "‰", "µm", "mil", "mHz", "Hz", "kHz", "NONE", "LENGTH", "ALL_LENGTHS", "MOTOR_DIMENSIONS", "DISTANCE", "VELOCITY", "ACCELERATION", "AREA", "STABILITY", "SECONDARY_STABILITY",
+"INERTIA", "ANGLE", "DENSITY_BULK", "DENSITY_SURFACE", "DENSITY_LINE", "FORCE", "IMPULSE", "TIME_STEP", "SHORT_TIME", "FLIGHT_TIME", "ROLL", "TEMPERATURE", "PRESSURE", "ROUGHNESS", "COEFFICIENT", "SCALING", "STROKE_WIDTH", "VOLTAGE", "CURRENT", "ENERGY", "MOMENTUM", "FREQUENCY", "WINDSPEED", "LATITUDE", "LONGITUDE", "m^2", "m/s^2", "kg m^2", "kg/m^3", "kg m/s", "^\\s*([0-9.,-]+)(.*?)$", "EngineBlock.EngineBlock", "Illegal format flags: ", ">> Printing InstanceMap:\n", "....[% 2d]:[%s]\n", "........[@% 2d][% 2d]  %s\n",
+"^([0-9]+-?|1/([1-8]))?([a-zA-Z])([0-9,]+)(.*?)$", "1"]);
 jl_String.prototype.toString = function() {
     return $rt_ustr(this);
 };

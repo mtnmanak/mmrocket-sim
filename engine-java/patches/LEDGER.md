@@ -1,5 +1,22 @@
 # Patch ledger
 
+## SETTLE-1: ring walls, transition shoulders and fin tabs are set once every part has its place (2026-12-31)
+
+- **Why.** `ComponentFactory` set them while the tree was still being attached. A part then sits at its raw offset and has
+  no neighbour behind it, and each of these setters clamps against a radius that depends on one of the two. A coupler,
+  engine block or ring at `bottom` 0 of a nose cone was measured at the tip and flew at 0 g (audit F1-1). An automatic
+  transition end read the kernel's 25 mm default, so its shoulder was cut to 50 mm (SHOULDER-AUTO-1): 10.25 g instead of
+  32.04 g on a 156 mm tube. A fin tab on a widening transition was cut to the radius at the wrong station.
+- **Change.** Bridge only (`api/ComponentFactory.java`, `api/OrkEngine.java`), no carved file. `attachChildren` queues these
+  setters, parents first. `buildRocket` attaches the whole tree, enables events (which places every part), runs the queue
+  with events off, and enables them again. One event per setter would be quadratic in the number of parts.
+- **Reference.** OpenRocket 24.12 itself, loading 16 designs from `.ork` files: 15 equal to 0.002 g. Eight of them were wrong
+  before, and the seven that were right did not move. The sixteenth, a shoulder typed wider than its own part, is limited here on purpose (see the nose
+  branch of `create`).
+- **Who moves.** 1,069 design files opened with both kernels, 18,900 parts: none. The app's `.ork` reader writes an
+  automatic end as a number, so only an end left automatic in the editor was wrong, until the design was reopened.
+- **Checks.** `packages/engine/src/settledDimensions.test.ts`.
+
 ## S4b-b1: canted fin roots beyond the tube radius
 
 - **Change.** `rocketcomponent/FinSet.java` keeps the original aft cutoff and uses
