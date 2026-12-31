@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES, curveQuarantineVersion, isPreferredFlightCurve } from './curveCuration.mjs';
+import { PREFERRED_CURVE_FILES, QUARANTINED_CURVE_FILES, curveQuarantineVersion, isPreferredFlightCurve, withholdsPublishedCurve } from './curveCuration.mjs';
 import type { TcMotor } from './thrustcurve.js';
 import type { CatalogueOverlay, MotorDbEntry } from './motorDb.js';
 import { CATALOGUE_BASE, CURATED_CHECK_SINCE } from './catalogueClient.js';
@@ -245,6 +245,15 @@ describe('v0.236 cache parity for motors whose usual pick was unchanged', () => 
 });
 
 describe('quarantined curve files', () => {
+  it('says "withheld" only while ThrustCurve still lists the file', () => {
+    const entry = QUARANTINED_CURVE_FILES[0]!;
+    expect(withholdsPublishedCurve(entry.motorId, [{ ...entry, removedOn: undefined }])).toBe(true);
+    expect(withholdsPublishedCurve(entry.motorId, [entry])).toBe(false);
+    expect(withholdsPublishedCurve('other', [{ ...entry, removedOn: undefined }])).toBe(false);
+    // The wrong curve itself stays out, whoever still holds a copy.
+    expect(curveQuarantineVersion(entry.motorId)).toBe(entry.simfileId);
+  });
+
   const { motorId, simfileId } = QUARANTINED_CURVE_FILES[0]!;
   const digest = 'b'.repeat(32);
   const validDigest = 'c'.repeat(32);
@@ -258,7 +267,8 @@ describe('quarantined curve files', () => {
     vi.doMock('../data/motorCurves.json', () => ({ default: old }));
     tc = await import('./thrustcurve.js');
     expect(await tc.bundledDigestOwners(digest)).toEqual([]);
-    await expect(tc.bundledOnlyFetchSpec(ratt(), 5, digest)).rejects.toThrow(/another motor's data/);
+    await expect(tc.bundledOnlyFetchSpec(ratt(), 5, digest)).rejects.toThrow(/not among the curves bundled/);
+    expect(await tc.knownNoPublishedCurve(motorId)).toBe(true);
   });
 
   it('accepts optional snapshot curve metadata and screens malformed values', async () => {
@@ -273,7 +283,7 @@ describe('quarantined curve files', () => {
 
   it('reports a quarantined sole file in an older snapshot', async () => {
     await install({ [motorId]: [bad] });
-    await expect(tc.fetchMotorSpec(ratt(), 5)).rejects.toThrow(/RATT K600TR-P:.*another motor's data/);
+    await expect(tc.fetchMotorSpec(ratt(), 5)).rejects.toThrow('No sample data available for K600TR-P');
     expect(tcRequests).toEqual([]);
   });
 
@@ -298,10 +308,10 @@ describe('quarantined curve files', () => {
     const entry = JSON.stringify({ samples: bad.samples.map(([time, thrust]) => ({ time, thrust })),
       curveEvidence: 2, origin: 'snapshot', digests: [digest] });
     localStorage.setItem(key, entry);
-    await expect(tc.curveFiles(ratt(), { cacheOnly: true })).rejects.toThrow(/another motor's data/);
+    await expect(tc.curveFiles(ratt(), { cacheOnly: true })).rejects.toThrow(/No cached thrust curve/);
     expect(localStorage.getItem(key)).toBeNull();
     localStorage.setItem(key, entry);
-    await expect(tc.curveFiles(ratt(), { digest })).rejects.toThrow(/another motor's data/);
+    await expect(tc.curveFiles(ratt(), { digest })).rejects.toThrow('No sample data available for K600TR-P');
   });
 
   it('Dec21:S1e-b1 refuses an ID-less cache entry with the current quarantine stamp', async () => {
@@ -309,7 +319,7 @@ describe('quarantined curve files', () => {
     localStorage.setItem(key, JSON.stringify({ samples: snapshotSamples(bad), origin: 'download',
       curveEvidence: 2, downloadIdentityChecked: true, digests: [digest],
       quarantineVersion: curveQuarantineVersion(motorId), fileInfo: { source: 'cert', format: 'RASP' } }));
-    await expect(tc.curveFiles(ratt(), { cacheOnly: true, digest })).rejects.toThrow(/another motor's data/);
+    await expect(tc.curveFiles(ratt(), { cacheOnly: true, digest })).rejects.toThrow(/No cached thrust curve/);
     expect(localStorage.getItem(key)).toBeNull();
     expect(tcRequests).toEqual([]);
   });

@@ -1176,16 +1176,16 @@ describe('matchImportedMotor — catalogue matching', () => {
   });
 });
 
-it('describes a withheld curve when importing an .ork motor reference', async () => {
+it('says that a motor whose wrong file was deleted upstream has no published curve', async () => {
   const row = MOTOR_DB.find(m => m.designation === 'K600TR-P' && m.manufacturerAbbrev === 'RATT')!;
   const result = await matchImportedMotor(ref({
     designation: row.designation, manufacturer: row.manufacturerAbbrev,
     diameter: row.diameter / 1000, length: row.length / 1000, delay: Infinity,
   }), { catalogue: [row], exMotors: [] });
   expect(result.motor).toBeUndefined();
-  expect(result.missing).toBe('quarantined');
-  expect(result.note).toMatch(/RATT K600TR-P:.*another motor's data/);
-  expect(result.note).not.toContain('publishes none');
+  expect(result.missing).toBe('curve');
+  expect(result.note).toContain('thrustcurve.org publishes none for it');
+  expect(result.note).not.toContain('withheld');
 });
 
 describe('mountMotorFromDb / loadCatalogueMotor — the one place a mounted motor is built', () => {

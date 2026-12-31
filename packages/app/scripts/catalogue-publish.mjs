@@ -130,7 +130,7 @@ export function contentHash(bytes) {
 // also qualify. At 3× only the clear peak outlier, Contrail I747-HP, qualifies.
 const CURVE_PEAK_RATIO = 3;
 
-function dataConflicts(row, files) {
+export function dataConflicts(row, files, quarantined = QUARANTINED_CURVE_FILES) {
   const { avgThrustN, maxThrustN } = row;
   const conflicts = [];
   if (Number.isFinite(avgThrustN) && Number.isFinite(maxThrustN) && avgThrustN > maxThrustN) {
@@ -148,8 +148,8 @@ function dataConflicts(row, files) {
     }
     conflicts.push(...peaks.sort((a, b) => (a.simfileId ?? '').localeCompare(b.simfileId ?? '') || a.text.localeCompare(b.text)));
   }
-  for (const { motorId, simfileId, reason } of QUARANTINED_CURVE_FILES) {
-    if (row.motorId === motorId) conflicts.push({ code: 'CURVE_QUARANTINED', simfileId,
+  for (const { motorId, simfileId, reason, removedOn } of quarantined) {
+    if (row.motorId === motorId && !removedOn) conflicts.push({ code: 'CURVE_QUARANTINED', simfileId,
       text: `Withheld simulator file ${simfileId} because ${reason}.` });
   }
   return conflicts;

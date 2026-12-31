@@ -8,6 +8,7 @@ import { digestMotorFile, hasSingleMotorHeader, motorHeaderMasses } from './moto
 import { hasSimFileIdentity } from '../../scripts/simfile-identity.mjs';
 import {
   curveQuarantineVersion, hasCurveCurationMetadata, hasTraceableCurveId, isPreferredFlightCurve, isQuarantinedCurveFile,
+  withholdsPublishedCurve,
 } from './curveCuration.mjs';
 import { MAX_MOTOR_THRUST_N, sampleListProblem, repairSamples, flownCurve } from '../../scripts/motor-samples.mjs';
 import { CONFIRMED_TOTALS, HELD_TOTALS } from './curveImpulsePolicy.mjs';
@@ -132,7 +133,7 @@ export function quarantinedCurveNote(error: unknown): string | undefined {
   return error instanceof QuarantinedCurveError ? error.message : undefined;
 }
 
-const missingCurveError = (motor: TcMotor): Error => curveQuarantineVersion(motor.motorId)
+const missingCurveError = (motor: TcMotor): Error => withholdsPublishedCurve(motor.motorId)
   ? new QuarantinedCurveError(motor) : new NoPublishedCurveError(motor.designation);
 
 /**
@@ -891,7 +892,7 @@ export async function bundleHasCurve(motorId: string): Promise<boolean | null> {
  * (2026-10-28, audit S5-1): it said "absent" until then.
  */
 export async function knownNoPublishedCurve(motorId: string): Promise<boolean> {
-  return !curveQuarantineVersion(motorId) && await knownNoAvailableCurve(motorId);
+  return !withholdsPublishedCurve(motorId) && await knownNoAvailableCurve(motorId);
 }
 
 async function knownNoAvailableCurve(motorId: string, overlay = getCatalogueOverlay()): Promise<boolean> {
@@ -1797,7 +1798,7 @@ export async function curveFiles(
   const fromBundle = chosen('bundle', bundle);
   if (fromBundle) return remember(fromBundle);
   if (bundleOnly) {
-    if (!bundleFailed && curveQuarantineVersion(motorId)) throw new QuarantinedCurveError(motor);
+    if (!bundleFailed && withholdsPublishedCurve(motorId)) throw new QuarantinedCurveError(motor);
     throw new OfflineCurveError(bundleFailed
       ? 'The thrust curves bundled with the app did not load, and this run does not use the network.'
       : `The thrust curve for ${noteField(motor.designation)} is not among the curves bundled with the app,`
@@ -1882,7 +1883,7 @@ async function pickUnbundledCurve(
 
   if (cacheOnly) {
     if (kept) return fromCache(kept, 'unknown', isOffline() ? 'offline' : 'failed');
-    if (curveQuarantineVersion(motorId)) throw new QuarantinedCurveError(motor);
+    if (withholdsPublishedCurve(motorId)) throw new QuarantinedCurveError(motor);
     throw new Error(`No cached thrust curve is available for ${noteField(motor.designation)}.`);
   }
 

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { contentHash, freezeInputs, joinCatalogueNozzles, main, nozzleCasingDiffers, planPublication, publicationSummary, readPublication, stagePublication,
+import { contentHash, dataConflicts, freezeInputs, joinCatalogueNozzles, main, nozzleCasingDiffers, planPublication, publicationSummary, readPublication, stagePublication,
   uploadPublication, validateCheckUpdate, validateInputs, validatePreviousManifest, verifyPublication } from './catalogue-publish.mjs';
 import { QUARANTINED_CURVE_FILES } from '../src/services/curveCuration.mjs';
 import { catalogueIdHash, FULL_FIELDS } from './fetch-motor-db.mjs';
@@ -42,12 +42,23 @@ it('Dec21:S10a-7 flags contradictions on fixtures and clears them when the sourc
   ]);
   expect(flags(inputs({ motors: [{ ...row, maxThrustN: 12 }], force: 24 }))).toBeUndefined();
   expect(flags(inputs({ motors: [{ ...row, avgThrustN: 8 }], force: 24 }))).toBeUndefined();
-  for (const { motorId, simfileId } of QUARANTINED_CURVE_FILES) {
-    expect(flags(inputs({ motors: [{ motorId }] }))).toEqual([
+  for (const file of QUARANTINED_CURVE_FILES) {
+    const { motorId, simfileId } = file;
+    // Reported while ThrustCurve lists the file; once it is deleted there, the motor has no published curve.
+    expect(dataConflicts({ motorId }, [], [{ ...file, removedOn: undefined }])).toEqual([
       expect.objectContaining({ code: 'CURVE_QUARANTINED', simfileId }),
     ]);
+    expect(dataConflicts({ motorId }, [], [{ ...file, removedOn: '2026-12-30' }])).toEqual([]);
   }
 });
+
+it('does not say that the deleted RATT K600TR-P file is withheld', () => {
+  expect(flagsOf('5f4294d2000231000000038c')).toBeUndefined();
+});
+const flagsOf = motorId => {
+  const { motorsBytes, curvesBytes } = inputs({ motors: [{ motorId }] });
+  return JSON.parse(joinCatalogueNozzles(motorsBytes, nozzleSnapshot, curvesBytes).motorsBytes).motors[0].dataConflicts;
+};
 
 const bundledDate = JSON.parse(readFileSync(new URL('../src/data/motors.json', import.meta.url))).generated;
 const checkedDay = days => new Date(Date.parse(bundledDate) + days * 86_400_000).toISOString().slice(0, 10);

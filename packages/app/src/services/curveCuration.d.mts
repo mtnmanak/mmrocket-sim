@@ -4,12 +4,14 @@ export interface CuratedCurveFile {
   readonly reason: string;
   readonly ruledOn: string;
   readonly source: string;
+  readonly removedOn?: string;
 }
 export const PREFERRED_CURVE_FILES: readonly CuratedCurveFile[];
 export const HELD_PREFERRED_CURVE_FILES: readonly Pick<CuratedCurveFile, 'motorId' | 'simfileId' | 'reason'>[];
 export function isPreferredFlightCurve(motorId: string, simfileId: unknown): boolean;
 export const QUARANTINED_CURVE_FILES: readonly CuratedCurveFile[];
 export function isQuarantinedCurveFile(simfileId: unknown): boolean;
+export function withholdsPublishedCurve(motorId: string, files?: readonly { motorId: string; removedOn?: string }[]): boolean;
 export function makeCurveFlightRules(
   preferred: readonly Pick<CuratedCurveFile, 'motorId' | 'simfileId'>[],
   held: readonly Pick<CuratedCurveFile, 'motorId' | 'simfileId'>[],

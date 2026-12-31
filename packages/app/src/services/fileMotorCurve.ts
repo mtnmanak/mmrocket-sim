@@ -186,7 +186,9 @@ export function fileCurveResolver(curves: FileMotorCurves | undefined, units: Un
     }
     const textRefusal = exMotorTextRefusal({ designation: ref.designation, realManufacturer: ref.manufacturer });
     if (textRefusal) return refused(result, textRefusal);
-    if (withheld(ref.designation, [ref.manufacturer, 'ex' in base ? base.ex.realManufacturer : undefined])) return result;
+    if (withheld(ref.designation, [ref.manufacturer, 'ex' in base ? base.ex.realManufacturer : undefined])) {
+      return result.missing === 'curve' ? refused(result, "a file once published for this motor held another motor's data, so the app uses no stored copy") : result;
+    }
     if ('reason' in base) return refused(result, base.reason);
 
     try {

@@ -367,8 +367,10 @@ it.each([0, 10])('4 preserves the withheld result with a case widened by %s mm',
   const attached = strToU8(curve({ diameter: row.diameter + extra, length: row.length }));
   const plan = await planHeadlessImport(await parse(archive(design(ref), { [member()]: attached })));
   expect(onlyMotor(plan.snapshot.mountMotors)).toBeUndefined();
-  expect(plan.note.text).toBe(plain.note.text);
-  expect(plan.note.text).toContain(extra ? 'matched no motor' : 'withheld the published thrust curve');
+  if (extra) expect(plan.note.text).toBe(plain.note.text);
+  else expect(plan.note.text).toContain("could not be used: a file once published for this motor held another motor's data");
+  expect(plain.note.text).toContain(extra ? 'matched no motor' : 'thrustcurve.org publishes none for it');
+  expect(plan.note.text).not.toContain('withheld');
 });
 
 it('5 uses a file curve for a known unpublished curve but preserves a temporary load failure', async () => {

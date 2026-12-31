@@ -97,11 +97,14 @@ export const HELD_PREFERRED_CURVE_FILES = Object.freeze([
   }),
 ]);
 
+// removedOn: ThrustCurve no longer lists the file, so the motor simply has no published curve. The entry stays,
+// because browsers, saved designs and old snapshots can still hold a copy of the wrong curve.
 export const QUARANTINED_CURVE_FILES = Object.freeze([Object.freeze({
   motorId: '5f4294d2000231000000038c',
   simfileId: '692f10f500b9e000020f7816',
   reason: "the file holds another motor's data (an I-class HSM 38 400 DIY curve, -72.6 % against the listed 2,170 N s)",
   ruledOn: '2026-12-11',
+  removedOn: '2026-12-30',
   source: 'Motor Dashboard curve census, recorded 5 Dec 2026, and Eric’s ruling, 11 Dec 2026',
 })]);
 
@@ -129,6 +132,10 @@ export const curveQuarantineVersion = (motorId) => QUARANTINED_CURVE_FILES
   .map(file => file.simfileId)
   .sort()
   .join('.');
+
+/** Does ThrustCurve still publish a file that is withheld for this motor? */
+export const withholdsPublishedCurve = (motorId, files = QUARANTINED_CURVE_FILES) =>
+  files.some(file => file.motorId === motorId && !file.removedOn);
 
 // Dec21:S1e-b1: an affected motor needs an ID that can be checked against the quarantine.
 export const hasTraceableCurveId = (motorId, id) => !curveQuarantineVersion(motorId)

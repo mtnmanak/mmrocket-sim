@@ -145,9 +145,9 @@ it('a Batch over every known no-curve catalogue motor makes zero requests, inclu
   expect(quarantined.length).toBeGreaterThan(0);
   for (const row of quarantined) {
     expect(row.run).toBeUndefined();
-    expect(row.error).toMatch(/withheld.*another motor's data/);
   }
-  expect(out.rows.filter(row => !withheld.has(row.entry.motorId))
+  // The one withheld file is deleted upstream, so its motor reads like any other without a published curve.
+  expect(out.rows
     .every(row => !row.run && row.error?.startsWith('No sample data available for '))).toBe(true);
   expect(fetcher).not.toHaveBeenCalled();
   const { splitClusterTree } = await import('../tree/treeModel.js');
