@@ -1,7 +1,8 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { noticeQuantity, siToUi, uiToSi } from '../prefs/units.js';
+import { createDraftStore, type DraftStore } from '../services/draftStore.js';
 import { finAlignmentJigGeometry, finAlignmentJigSvg } from '../services/finAlignmentJig.js';
 import { FIN_TEMPLATE_DPI, finTemplatePixelSize } from '../services/finTemplate.js';
 import { rocketDisplayName, safeName } from '../services/fileName.js';
@@ -15,10 +16,19 @@ import { Note } from './Note.js';
 import { NumField } from './NumField.js';
 import { UnitChip } from './UnitChip.js';
 
-export function FinAlignmentJigMenu({ tree, tube, fin }: { tree: RocketTree; tube: ComponentNode; fin: ComponentNode }) {
+export function FinAlignmentJigMenu({ tree, tube, fin, draftStore }: {
+  tree: RocketTree; tube: ComponentNode; fin: ComponentNode; draftStore?: DraftStore<ReadonlyMap<string, number>>;
+}) {
   const { prefs } = usePrefs();
   const id = useId();
-  const [clearance, setClearance] = useState(0.0002);
+  const [localDraft] = useState(() => createDraftStore<ReadonlyMap<string, number>>(new Map()));
+  const drafts = draftStore ?? localDraft;
+  const finId = fin.id ?? '';
+  const readClearance = () => drafts.getSnapshot().get(finId) ?? 0.0002;
+  const clearance = useSyncExternalStore(drafts.subscribe, readClearance);
+  const setClearance = (next: number) => {
+    if (next !== readClearance()) drafts.set(new Map(drafts.getSnapshot()).set(finId, next));
+  };
   const [busy, setBusy] = useState(false);
   const snapshot = useMemo(() => ({ tree, tube, fin, clearance, units: prefs.units }), [tree, tube, fin, clearance, prefs.units]);
   const [feedback, beginExport] = useExportFeedback<{ error?: string; status?: string }>(snapshot);

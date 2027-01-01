@@ -63,6 +63,8 @@ import { ScreenModeSwitch } from './components/ScreenModeSwitch.js';
 import { FlyScreen } from './components/FlyScreen.js';
 import { ComponentTree } from './components/ComponentTree.js';
 import { FlightCharts } from './components/FlightCharts.js';
+import { FlightExportLayoutEditor, type ExportLayoutDraft } from './components/FlightExportLayoutDialog.js';
+import type { PlotNameDraft } from './components/SavedFlightPlots.js';
 import { DragPanel } from './components/DragPanel.js';
 import { kernelSimOptions, hasLaunchGuides, LaunchPanel, PANEL_TIME_STEP_FLOOR_S, type LaunchConditions } from './components/LaunchPanel.js';
 import { MACH_AUTO_THRESHOLD, MACH_BARROWMAN_MARGIN_THRESHOLD } from './services/machProbe.js';
@@ -83,7 +85,8 @@ import { PropertyPanel, ScopedSurfaceFinish } from './components/PropertyPanel.j
 import { PreflightAudit } from './components/PreflightAudit.js';
 import { SimHistory, SimRunDetails, type SimHistoryHandle } from './components/SimResults.js';
 import { FlightDataBundleDialog, type FlightDataBundleSource } from './components/FlightDataBundleDialog.js';
-import { RealFlights } from './components/RealFlights.js';
+import { RealFlights, useRealFlightDrafts } from './components/RealFlights.js';
+import { createDraftStore } from './services/draftStore.js';
 import { createRealFlightStore } from './services/realFlightStore.js';
 import { freezeRealFlightSimulation, realFlightDefaults } from './services/realFlightComparison.js';
 import { runStatus } from './services/runConfiguration.js';
@@ -267,7 +270,7 @@ import { ScaleDialog } from './components/ScaleDialog.js';
 import { WeatherDialog } from './components/WeatherDialog.js';
 import { APPLY_KEYS, applyProposal, carryWeatherProvenance, undoApply, weatherAfterUndo, weatherDialogSource, withSigmaEstimate, type WeatherSnapshot } from './services/weatherSnapshot.js';
 import { useTreeHistory } from './hooks/useTreeHistory.js';
-import { DesignNotesPanel } from './components/DesignNotesPanel.js';
+import { DesignNotesPanel, emptyRevisionDraft } from './components/DesignNotesPanel.js';
 import { togglePartVisibility } from './tree/partVisibility.js';
 import { useNozzleFollow } from './hooks/useNozzleFollow.js';
 import { useFlightHandleHold } from './hooks/useFlightHandleHold.js';
@@ -601,7 +604,10 @@ export function App() {
   const { restoreNotes, restoreNoteTiers, preLengthRestore } = restored;
   const initialTree = restored.state.tree;
   // C-A9: drafts belong to this design, independent of stage order and history.
-  const [designNotesEpoch, setDesignNotesEpoch] = useState(0);
+  const [revisionDraft] = useState(() => createDraftStore(emptyRevisionDraft()));
+  const [plotNameDraft] = useState(() => createDraftStore<PlotNameDraft | undefined>(undefined));
+  const [exportLayoutDraft] = useState(() => createDraftStore<ExportLayoutDraft | undefined>(undefined));
+  const [jigClearanceDrafts] = useState(() => createDraftStore<ReadonlyMap<string, number>>(new Map()));
   // Only crossing a Scale step restores configuration snapshots. An ordinary
   // tree undo (especially after Apply None) must not undo saved configuration edits.
   const scaleRevision = useRef<object>({});
@@ -653,9 +659,12 @@ export function App() {
     },
     restoreCompanion: ({ revision, configs, motorRevision, motorState, layerRevision: priorLayerRevision,
       detachedOverrides: priorDetached, activeConfigId: priorActiveId, detachedEpoch, warningDocument }) => {
-      // New is a reversible tree step. Crossing it also changes which design owns the notes.
+      // New is a reversible tree step. Crossing it changes which design owns the drafts and notes.
       restoringOtherWarningAckDesign.current = warningDocument.id !== warningAckDocument.current.id;
-      if (restoringOtherWarningAckDesign.current) warningAckDocument.current = warningDocument;
+      if (restoringOtherWarningAckDesign.current) {
+        warningAckDocument.current = warningDocument;
+        clearDocumentDrafts();
+      }
       if (priorLayerRevision !== layerRevision.current) {
         layerRevision.current = priorLayerRevision;
         if (detachedEpoch === detachedHistoryEpoch.current && priorActiveId === activeConfigId) setDetachedOverrides(priorDetached);
@@ -1206,8 +1215,16 @@ export function App() {
   const [lastSimCost, setLastSimCost] = useState<{ ms: number; timeStepS?: number } | null>(null);
   const [runs, setRuns] = useState<SimRun[]>(() => loadRuns());
   const [realFlightStore] = useState(createRealFlightStore);
+  const realFlightDrafts = useRealFlightDrafts(realFlightStore);
   const realFlights = useSyncExternalStore(realFlightStore.subscribe, realFlightStore.getSnapshot);
   useEffect(() => { void realFlightStore.load(); }, [realFlightStore]);
+  const clearDocumentDrafts = () => {
+    realFlightDrafts.set(undefined);
+    revisionDraft.set(emptyRevisionDraft());
+    plotNameDraft.set(undefined);
+    exportLayoutDraft.set(undefined);
+    jigClearanceDrafts.set(new Map());
+  };
   const [historyRevision, setHistoryRevision] = useState(0);
   // A fingerprint stamp updates the displayed rows without invalidating flight evidence.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- recordRuns increments the revision on every evidence change
@@ -1897,7 +1914,7 @@ export function App() {
     // confirmation the comment on the New button warns about. Handing it the
     // open sequence supersedes any Open still in flight (audit 2026-09-22).
     const { snapshot: fresh, mark } = newDesign;
-    setDesignNotesEpoch(epoch => epoch + 1);
+    clearDocumentDrafts();
     commitTreeStep(fresh.tree);
     warningAckDocument.current = { id: crypto.randomUUID(), reservedNodeId: undefined };
     setCatalogueChanges(new Map());
@@ -4558,7 +4575,7 @@ export function App() {
         // eslint-disable-next-line no-restricted-syntax -- an import: the design on screen IS the file on disk
         markSaved,
       });
-      setDesignNotesEpoch(epoch => epoch + 1);
+      clearDocumentDrafts();
       const identities = collectOpenMotorIdentities(imported, resolved, plan.snapshot);
       setOpenMotorQuestion(identities.length ? {
         identities, openId, generation: documentGeneration.current,
@@ -5491,6 +5508,10 @@ export function App() {
     : result?.runId === lastRun.id ? result.value
     : reflightCache.get(lastRun.id) ?? null;
   const reportRun = inspectedSummary ?? lastRun;
+  const selectReportRun = (run: SimRun) => {
+    setInspectedSummary(run.importedSummary ? run : null);
+    if (!run.importedSummary && run.id !== lastRun?.id) setLastRun(run);
+  };
   const realFlightRun = runs.find(run => run.id === reportRun?.id);
   const realFlightMatch = realFlightRun ? runStatus(realFlightRun, provenanceKey) : null;
   const realFlightStatus = realFlightMatch?.label;
@@ -6659,7 +6680,7 @@ export function App() {
               <label htmlFor="rocket-name">Rocket name</label>
               <input id="rocket-name" value={tree.name ?? ''} onChange={(e) => setTree({ ...tree, name: e.target.value })} />
             </div>
-            <DesignNotesPanel key={designNotesEpoch} tree={tree} onChange={setTree} onAddRevision={commitTreeStep} />
+            <DesignNotesPanel tree={tree} onChange={setTree} onAddRevision={commitTreeStep} draftStore={revisionDraft} />
             <ComponentTree
               hiddenIds={hiddenPartIds}
               onToggleVisibility={id => setHiddenPartIds(ids => togglePartVisibility(tree, ids, id))}
@@ -6952,6 +6973,7 @@ export function App() {
               key={selectedNode.id}
               tree={tree}
               node={selectedNode}
+              jigClearanceDrafts={jigClearanceDrafts}
               // Deployment, separation and nozzle exit are read-only here;
               // their one editor is on Motors & Configuration (ruling D2a).
               flight={{
@@ -7630,7 +7652,8 @@ export function App() {
               summary: freezeRealFlightSimulation(realFlightRun, realFlightDragReason || 'Coast drag comparison needs a replay of this simulation.'),
               replay: realFlightDragReason ? undefined : replayForRealFlight,
               waitingForReplay: realFlightStatus === 'Current' && canReplayRun(realFlightRun) && (simulating || reflying !== null),
-            } : undefined} runs={runs} store={realFlightStore} snapshot={realFlights} />
+            } : undefined} runs={runs} store={realFlightStore} snapshot={realFlights} drafts={realFlightDrafts}
+              onSelectRun={selectReportRun} />
           </PanelBoundary>
           {!inspectedSummary && shownResult && lastRun ? (
             <>
@@ -7643,6 +7666,7 @@ export function App() {
               </PanelBoundary>
               <PanelBoundary what="The flight plots" resetKey={shownResult}>
                 <FlightCharts result={shownResult} onFullSeries={fetchFullSeriesResult} headingRef={flightPlotsHeading}
+                  plotNameDraft={plotNameDraft} exportLayoutDraft={exportLayoutDraft}
                   atmosphere={barometricRunAtmosphere(lastRun)}
                   flightName={formatFlightChartLabel(lastRun)}
                   designName={tree.name}
@@ -7773,10 +7797,7 @@ export function App() {
               // result carries the id of the run it belongs to, so the charts
               // decide for themselves whether they are showing this run. Coming
               // back to the run you just flew restores its charts for free.
-              onSelect={(r) => {
-                setInspectedSummary(r.importedSummary ? r : null);
-                if (!r.importedSummary && r.id !== lastRun?.id) setLastRun(r);
-              }}
+              onSelect={selectReportRun}
               canShowCharts={canShowCharts}
               onShowCharts={(r, keyboardButton) => { void showChartsFor(r, keyboardButton); }}
               reflyingId={reflying}
@@ -7793,6 +7814,8 @@ export function App() {
         {dangerSaid.text && <span key={dangerSaid.seq}>{dangerSaid.text}</span>}
       </div>
       <NoticeBar notices={notices} />
+      <FlightExportLayoutEditor active={tab === 'results'} drafts={exportLayoutDraft} fallbackFocus={() => flightPlotsHeading.current
+        ?? workspaceTabs.current?.querySelector<HTMLButtonElement>('[aria-current="page"]')} />
       {bundleSource && <FlightDataBundleDialog source={bundleSource} onClose={() => setBundleSource(null)} />}
       {/* Always mounted, so the first "Flight complete" lands in a region that
           already exists — see resultsMainRef. */}

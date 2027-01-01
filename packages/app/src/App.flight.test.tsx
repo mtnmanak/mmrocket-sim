@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { flushTestAutosave } from './appTestAutosave.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act } from 'react';
+import { act, StrictMode } from 'react';
+import type { Window as HappyWindow } from 'happy-dom';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,12 +20,16 @@ import { MOTOR_DB, setCatalogueOverlay } from './services/motorDb.js';
 import { discardCatalogueOverlay } from './services/catalogueOverlay.js';
 import { CURVE_IMPULSE_POLICY } from './services/curveImpulsePolicy.mjs';
 import { coastFromSim } from './services/flightLog/coastFromSim.js';
+import type { LogAnswer, LogRequest } from './services/realFlightLog.js';
 import * as realFlightStore from './services/realFlightStore.js';
 import { applyCatalogueCurveChoice, type RepairedMotorSpec } from './services/thrustcurve.js';
 import { loadCatalogueMotor } from './services/motorMatch.js';
 import * as nozzleDb from './services/nozzleDb.js';
 import * as flownNozzles from './services/flownNozzles.js';
 import { importOrk } from './services/orkFile.js';
+import * as orkFiles from './services/orkFile.js';
+import * as saveFiles from './services/saveFile.js';
+import * as workspace from './hooks/useWorkspaceTab.js';
 import type { SessionState } from './services/session.js';
 import { PHYSICS_REVISION, type SimRun } from './services/simReport.js';
 import type { FlightTree, MountMotor } from './model/design.js';
@@ -107,12 +112,13 @@ async function waitFor(pred: () => boolean, what: string, timeoutMs = 60_000): P
   }
 }
 
-async function mountApp(): Promise<HTMLElement> {
+async function mountApp(strict = false): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   mounted.push({ root, host });
-  await act(async () => { root.render(<PrefsProvider><App /></PrefsProvider>); });
+  const app = <PrefsProvider><App /></PrefsProvider>;
+  await act(async () => { root.render(strict ? <StrictMode>{app}</StrictMode> : app); });
   return host;
 }
 
@@ -187,9 +193,10 @@ function input(host: HTMLElement, words: string): HTMLInputElement {
 }
 
 /** Native setter + input event — how React sees a real keystroke. */
-async function type(el: HTMLInputElement, text: string): Promise<void> {
+async function type(el: HTMLInputElement | HTMLTextAreaElement, text: string): Promise<void> {
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text);
+    const prototype = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(el, text);
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
@@ -266,6 +273,8 @@ function holdLaunch({ upgrade = false, fail, maxMachNumber, stopped }: {
 }
 
 beforeEach(() => {
+  // Download tests can leave Happy DOM at a blob URL, which cannot resolve a worker script path.
+  (window as unknown as HappyWindow).happyDOM.setURL('http://localhost:3000/');
   charts = null;
   history = null;
   vi.mocked(flyLaunch).mockClear();
@@ -672,6 +681,464 @@ it('replays a Current run for Real flight with its recorded settings and leaves 
   expect(history!.selectedId).toBe(run.id);
   expect(localStorage.getItem('online-openrocket.sim-runs.v1')).toBe(before);
 }, 30000);
+
+describe('S5-1 workspace drafts', () => {
+  const panel = (host: HTMLElement) => host.querySelector<HTMLElement>('.real-flight')!;
+  const notes = (host: HTMLElement) => panel(host).querySelector<HTMLTextAreaElement>('form textarea');
+  const revision = (host: HTMLElement) => host.querySelector<HTMLTextAreaElement>('[aria-label="Revision note"]')!;
+  const plot = (host: HTMLElement) => host.querySelector<HTMLInputElement>('.saved-flight-plots input')!;
+  const layout = (host: HTMLElement) => host.querySelector<HTMLInputElement>('[aria-label="Layout name"]');
+  const click = (host: ParentNode, name: string) => act(async () => { button(host, name).focus(); button(host, name).click(); });
+  const start = async (name = 'Draft rocket', strict = false) => {
+    let tree = { ...defaultTree(), name };
+    if (name === 'Ordinary two') {
+      const body = tree.components[0]!.children!.find(part => part.type === 'bodytube')!;
+      tree = { ...updateNode(tree, body.id!, { length: 0.34 }), name };
+    }
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, mountMotors: { [motorMounts(tree)[0]!.id!]: syntheticFlightMotor() },
+      launch: DEFAULT_CONDITIONS, curveImpulsePolicyVersion: CURVE_IMPULSE_POLICY, appVersion: APP_VERSION }));
+    vi.stubGlobal('indexedDB', undefined);
+    return mountApp(strict);
+  };
+  const fly = async (host: HTMLElement, count: number) => {
+    await launchWhenReady(host);
+    await waitFor(() => runs() === count && !!plot(host), `the charts for flight ${count}`);
+  };
+
+  const newDesign = async (host: HTMLElement) => {
+    await click(host, 'New');
+    const dialog = host.querySelector('[role="dialog"][aria-label="Start a new design"]');
+    if (dialog) await click(dialog, 'Discard & start new');
+  };
+  const historyStep = (host: HTMLElement, action: 'undo' | 'redo') => act(async () => {
+    host.querySelector<HTMLButtonElement>(`[data-history-button="${action}"]`)!.click();
+  });
+
+  it('keeps a new draft across tabs and Undo without rendering App during typing or moving focus on return', async () => {
+    const renders = vi.spyOn(workspace, 'useWorkspaceTab');
+    try {
+      const host = await start();
+      await fly(host, 1);
+      await waitFor(() => !!(JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as SimRun[])[0]?.designFingerprint,
+        'the saved run fingerprint');
+      const historyBytes = localStorage.getItem(RUNS_KEY);
+      await click(panel(host), 'Add a real flight');
+      expect(document.activeElement).toBe(input(panel(host), 'Date'));
+      const count = renders.mock.calls.length;
+      expect(count).toBeGreaterThan(0);
+      await type(notes(host)!, 'T');
+      await type(notes(host)!, 'Two');
+      await type(notes(host)!, 'Two lines');
+      expect(renders).toHaveBeenCalledTimes(count);
+      const altimeter = panel(host).querySelector<HTMLSelectElement>('form select')!;
+      await act(async () => { altimeter.value = 'GPS'; altimeter.dispatchEvent(new Event('change', { bubbles: true })); });
+      vi.stubGlobal('Worker', class { postMessage() {} terminate() {} });
+      await act(async () => {
+        const picker = panel(host).querySelector<HTMLInputElement>('form input[type=file]')!;
+        Object.defineProperty(picker, 'files', { value: [new File(['high'], 'high.csv'), new File(['low'], 'low.csv')] });
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await type(input(panel(host), 'Liftoff weight'), '480');
+      await openTab(host, 'Design');
+      await type(host.querySelector<HTMLInputElement>('#rocket-name')!, 'Name to undo');
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.click());
+      expect(shownName(host)).toBe('Draft rocket');
+      await click(host.querySelector('.workspace-tabs')!, 'Results');
+      expect(notes(host)?.value).toBe('Two lines');
+      expect(panel(host).querySelector<HTMLSelectElement>('form select')?.value).toBe('GPS');
+      expect(input(panel(host), 'Liftoff weight').value).toBe('480');
+      expect(panel(host).querySelector('form ul')?.textContent).toBe('high.csvlow.csv');
+      expect(document.activeElement).toBe(button(host.querySelector('.workspace-tabs')!, 'Results'));
+      expect(localStorage.getItem(RUNS_KEY)).toBe(historyBytes);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(localStorage.getItem(SESSION_KEY)).not.toContain('Two lines');
+    } finally { renders.mockRestore(); }
+  }, 30000);
+
+  it.each(['another selection', 'Launch'])('keeps a new draft on its original run across %s, and clears it after Save and Cancel', async change => {
+    const host = await start();
+    await fly(host, 1);
+    if (change === 'another selection') await fly(host, 2);
+    const original = history!.selectedId!;
+    await openHistory(host);
+    const select = async (id: string) => act(async () => {
+      const index = history!.runs.findIndex(run => run.id === id);
+      host.querySelectorAll<HTMLElement>('tr.motor-row')[index]!.click();
+    });
+    await click(panel(host), 'Add a real flight');
+    await type(notes(host)!, 'For the second run');
+    await type(input(panel(host), 'Apogee'), '125');
+    if (change === 'Launch') await fly(host, 2);
+    else await select(history!.runs.find(run => run.id !== original)!.id);
+    expect(history!.selectedId).not.toBe(original);
+    expect(notes(host)).toBeNull();
+    expect(button(panel(host), 'Add a real flight').disabled).toBe(true);
+    expect(panel(host).textContent).toContain('Return to that simulation to finish it.');
+    await click(panel(host), 'Return to draft simulation');
+    expect(history!.selectedId).toBe(original);
+    expect(notes(host)?.value).toBe('For the second run');
+    expect(input(panel(host), 'Apogee').value).toBe('125');
+    await waitFor(() => !button(panel(host), 'Save real flight').disabled, 'the comparison replay to finish');
+    await click(panel(host), 'Save real flight');
+    expect(notes(host)).toBeNull();
+    expect(document.activeElement).toBe(button(panel(host), 'Add a real flight'));
+    expect(panel(host).querySelector('article')?.textContent).toContain('For the second run');
+    await select(history!.runs.find(run => run.id !== original)!.id);
+    expect(panel(host).querySelector('article')).toBeNull();
+    await click(panel(host), 'Add a real flight');
+    await type(notes(host)!, 'Discard this');
+    await click(panel(host), 'Cancel');
+    expect(notes(host)).toBeNull();
+    await click(panel(host), 'Add a real flight');
+    expect(notes(host)?.value).toBe('');
+  }, 30000);
+
+  it('keeps Edit across tabs and drops a deleted flight draft even if the record is restored before returning', async () => {
+    const factory = vi.spyOn(realFlightStore, 'createRealFlightStore');
+    try {
+      const host = await start();
+      const store = factory.mock.results[0]!.value as realFlightStore.RealFlightStore;
+      await fly(host, 1);
+      await click(panel(host), 'Add a real flight');
+      await type(input(panel(host), 'Apogee'), '125');
+      await waitFor(() => !button(panel(host), 'Save real flight').disabled, 'the comparison replay to finish');
+      await click(panel(host), 'Save real flight');
+      await click(panel(host), 'Edit');
+      await type(notes(host)!, 'Edit draft');
+      await openTab(host, 'Design');
+      await openTab(host, 'Results');
+      expect(notes(host)?.value).toBe('Edit draft');
+      await openTab(host, 'Design');
+      const [record] = store.getSnapshot().records;
+      await act(async () => { await store.remove(record!.id); await store.import([record!]); });
+      await openTab(host, 'Results');
+      expect(notes(host)).toBeNull();
+      await click(panel(host), 'Edit');
+      expect(notes(host)?.value).toBe('');
+      await type(notes(host)!, 'Saved edit');
+      await click(panel(host), 'Save real flight');
+      expect(store.getSnapshot().records[0]?.notes).toBe('Saved edit');
+      expect(document.activeElement).toBe(button(panel(host), 'Edit'));
+      await click(panel(host), 'Edit');
+      await act(async () => { await store.remove(record!.id); });
+      expect(notes(host)).toBeNull();
+      expect(document.activeElement).toBe(panel(host).querySelector('h2'));
+    } finally { factory.mockRestore(); }
+  }, 30000);
+
+  it('keeps a revision draft across tabs, clears it on Add and does not bring it back with Undo', async () => {
+    const host = await start();
+    const disclosure = () => host.querySelector<HTMLDetailsElement>('.design-notes')!;
+    await act(async () => { disclosure().querySelector('summary')!.click(); });
+    await type(revision(host), 'Revision draft');
+    await openTab(host, 'Results');
+    await openTab(host, 'Design');
+    expect(disclosure().open).toBe(true);
+    expect(revision(host).value).toBe('Revision draft');
+    await click(host, 'Add revision');
+    expect(revision(host).value).toBe('');
+    expect(host.querySelector('.design-revision-log')?.textContent).toContain('Revision draft');
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.click());
+    expect(host.querySelector('.design-revision-log')).toBeNull();
+    expect(revision(host).value).toBe('');
+  });
+
+  it('clears revision text typed on each side of a document change through Undo and Redo', async () => {
+    const host = await start();
+    await newDesign(host);
+    await type(revision(host), 'Draft for the new design');
+    await historyStep(host, 'undo');
+    expect(shownName(host)).toBe('Draft rocket');
+    expect.soft(revision(host).value).toBe('');
+    await type(revision(host), 'Draft for the restored design');
+    await historyStep(host, 'redo');
+    expect(shownName(host)).not.toBe('Draft rocket');
+    expect(revision(host).value).toBe('');
+  });
+
+  it('clears real-flight text typed on each side of a document change through Undo and Redo', async () => {
+    const host = await start();
+    await fly(host, 1);
+    await openTab(host, 'Design');
+    await newDesign(host);
+    const backToRun = async () => {
+      await openTab(host, 'Results');
+      await openHistory(host);
+      await act(async () => host.querySelector<HTMLElement>('tr.motor-row')!.click());
+    };
+    await backToRun();
+    await click(panel(host), 'Add a real flight');
+    await type(notes(host)!, 'Flight draft in the new design');
+    await openTab(host, 'Design');
+    await historyStep(host, 'undo');
+    expect(shownName(host)).toBe('Draft rocket');
+    await backToRun();
+    expect.soft(notes(host)).toBeNull();
+    if (!notes(host)) await click(panel(host), 'Add a real flight');
+    await type(notes(host)!, 'Flight draft in the restored design');
+    await openTab(host, 'Design');
+    await historyStep(host, 'redo');
+    expect(shownName(host)).not.toBe('Draft rocket');
+    await backToRun();
+    expect(notes(host)).toBeNull();
+  }, 30000);
+
+  it('can save a new real-flight draft after its original simulation is deleted', async () => {
+    const factory = vi.spyOn(realFlightStore, 'createRealFlightStore');
+    try {
+      const host = await start();
+      const store = factory.mock.results[0]!.value as realFlightStore.RealFlightStore;
+      await fly(host, 1);
+      const original = history!.runs.find(run => run.id === history!.selectedId)!;
+      await click(panel(host), 'Add a real flight');
+      await type(notes(host)!, 'Flight from the deleted simulation');
+      await fly(host, 2);
+      const other = history!.selectedId;
+      await openHistory(host);
+      const row = host.querySelectorAll('tr.motor-row')[history!.runs.findIndex(run => run.id === original.id)]!;
+      await act(async () => row.querySelector<HTMLButtonElement>('[aria-label^="Delete run"]')!.click());
+      expect(history!.selectedId).toBe(other);
+      expect(runs()).toBe(1);
+      expect(panel(host).textContent).toContain('Its simulation is no longer in Saved simulations.');
+      expect(notes(host)?.value).toBe('Flight from the deleted simulation');
+      await type(input(panel(host), 'Apogee'), '125');
+      await click(panel(host), 'Save real flight');
+      expect(notes(host)).toBeNull();
+      expect(store.getSnapshot().records).toMatchObject([{ runId: original.id, notes: 'Flight from the deleted simulation',
+        simulated: { apogeeM: original.maxAltitude, groundSpeedMs: original.maxVelocity } }]);
+      expect(panel(host).querySelector('[aria-label="Real flights without their simulation"] article')).toBeTruthy();
+    } finally { factory.mockRestore(); }
+  }, 30000);
+
+  it('reuses a completed real-flight comparison when returning to Results', async () => {
+    const host = await start();
+    await fly(host, 1);
+    await waitFor(() => !!(JSON.parse(localStorage.getItem(RUNS_KEY) ?? '[]') as SimRun[])[0]?.designFingerprint,
+      'the saved run fingerprint');
+    const replay = vi.mocked(reflyRun);
+    const before = replay.mock.calls.length;
+    await click(panel(host), 'Add a real flight');
+    await type(input(panel(host), 'Apogee'), '125');
+    await waitFor(() => !button(panel(host), 'Save real flight').disabled, 'the comparison replay to finish');
+    expect(replay).toHaveBeenCalledTimes(before + 1);
+    await openTab(host, 'Design');
+    await openTab(host, 'Results');
+    expect.soft(button(panel(host), 'Save real flight').disabled).toBe(false);
+    await waitFor(() => !button(panel(host), 'Save real flight').disabled, 'the comparison to be ready');
+    expect(replay).toHaveBeenCalledTimes(before + 1);
+  }, 30000);
+
+  it('terminates the log worker when Results unmounts and ignores a reply from that worker', async () => {
+    const workers: LogWorker[] = [];
+    class LogWorker {
+      constructor(url: URL) {
+        if (url.pathname.endsWith('/realFlightLog.worker.ts')) workers.push(this);
+      }
+      onmessage?: (event: MessageEvent<LogAnswer>) => void;
+      postMessage = vi.fn<(request: LogRequest) => void>();
+      terminate = vi.fn();
+    }
+    const host = await start();
+    await fly(host, 1);
+    vi.stubGlobal('Worker', LogWorker);
+    await click(panel(host), 'Add a real flight');
+    await act(async () => {
+      const picker = panel(host).querySelector<HTMLInputElement>('form input[type=file]')!;
+      Object.defineProperty(picker, 'files', { value: [new File(['high'], 'high.csv'), new File(['low'], 'low.csv')] });
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await waitFor(() => !!workers[0]?.postMessage.mock.calls.length, 'the first log request', 5000);
+    const first = workers[0]!;
+    const [{ id }] = first.postMessage.mock.calls[0]!;
+    await openTab(host, 'Design');
+    expect(first.terminate).toHaveBeenCalledOnce();
+    await act(async () => first.onmessage?.(new MessageEvent('message', { data: { id, error: 'Late log answer' } })));
+    await openTab(host, 'Results');
+    expect(panel(host).textContent).not.toContain('Late log answer');
+    await waitFor(() => !!workers[1]?.postMessage.mock.calls.length, 'the replacement log request', 5000);
+  }, 30000);
+
+  it('keeps a Plot name when both Results and the charts for its run unmount', async () => {
+    const host = await start();
+    await fly(host, 1);
+    await fly(host, 2);
+    const original = history!.selectedId!;
+    await type(plot(host), ' Descent plot ');
+    await openTab(host, 'Design');
+    await openTab(host, 'Results');
+    expect(plot(host).value).toBe(' Descent plot ');
+    await openHistory(host);
+    const select = async (id: string) => act(async () => {
+      host.querySelectorAll<HTMLElement>('tr.motor-row')[history!.runs.findIndex(run => run.id === id)]!.click();
+    });
+    await select(history!.runs.find(run => run.id !== original)!.id);
+    expect(plot(host)).toBeNull();
+    await select(original);
+    expect(plot(host).value).toBe(' Descent plot ');
+    await click(host, 'Save current plots');
+    expect(plot(host).value).toBe('Descent plot');
+    expect(host.querySelector('.saved-flight-plots select option:last-child')?.textContent).toBe('Descent plot');
+  }, 30000);
+
+  it('suspends the layout dialog outside Results, restores its fields and closes it on Escape', async () => {
+    const host = await start('Draft rocket', true);
+    await fly(host, 1);
+    await click(host, 'New layout');
+    await type(layout(host)!, 'Ascent columns');
+    const startEvent = () => layout(host)!.closest('[role="dialog"]')!.querySelector<HTMLSelectElement>('select')!;
+    const event = startEvent().options[1]!.value;
+    await act(async () => { startEvent().value = event; startEvent().dispatchEvent(new Event('change', { bubbles: true })); });
+    layout(host)!.focus();
+    // Programmatic workspace changes can occur behind the modal, e.g. from a flight action.
+    await openTab(host, 'Design');
+    expect.soft(layout(host)).toBeNull();
+    expect.soft(document.activeElement).toBe(button(host.querySelector('.workspace-tabs')!, 'Design'));
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await openTab(host, 'Results');
+    expect(layout(host)?.value).toBe('Ascent columns');
+    expect(startEvent().value).toBe(event);
+    expect(layout(host)!.closest('[role="dialog"]')!.contains(document.activeElement)).toBe(true);
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(layout(host)).toBeNull();
+    expect(document.activeElement?.textContent).toBe('Flight plots');
+    await click(host, 'New layout');
+    expect(layout(host)?.value).toBe('');
+    await type(layout(host)!, 'Saved columns');
+    await click(layout(host)!.closest('[role="dialog"]')!, 'Save layout');
+    expect(layout(host)).toBeNull();
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Export layout"]')?.selectedOptions[0]?.textContent).toBe('Saved columns');
+  }, 30000);
+
+  it('keeps the fin alignment jig clearance when the Design tab closes', async () => {
+    const host = await start();
+    const selectFins = async () => act(async () => {
+      [...host.querySelectorAll<HTMLElement>('.tree-row')].find(row => row.textContent?.includes('Trapezoidal fins'))!.click();
+    });
+    await selectFins();
+    const clearance = () => input(host, 'Slot clearance');
+    const initial = clearance().value;
+    await act(async () => clearance().focus());
+    await type(clearance(), '0.5');
+    await click(host.querySelector('.workspace-tabs')!, 'Results');
+    await click(host.querySelector('.workspace-tabs')!, 'Design');
+    expect(clearance().value).not.toBe(initial);
+    expect(Number(clearance().value)).toBeCloseTo(0.5);
+    await click(host, 'New');
+    const dialog = host.querySelector('[role="dialog"][aria-label="Start a new design"]');
+    if (dialog) await click(dialog, 'Discard & start new');
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.click());
+    await selectFins();
+    expect(clearance().value).toBe(initial);
+  });
+
+  it.each(['open', 'new'])('clears document drafts on %s even when Undo or run selection can reach earlier work', async action => {
+    const host = await start();
+    await fly(host, 1);
+    const run = history!.selectedId;
+    await click(panel(host), 'Add a real flight');
+    await type(notes(host)!, 'Earlier rocket flight');
+    await type(plot(host), 'Earlier rocket plots');
+    const plotDraft = charts?.plotNameDraft;
+    expect(plotDraft?.getSnapshot()?.name).toBe('Earlier rocket plots');
+    await openTab(host, 'Design');
+    await type(revision(host), 'Earlier rocket revision');
+    if (action === 'open') {
+      const data = orkFiles.exportOrk({ name: 'Another rocket', tree: defaultTree(), newId: () => '735e04fe-66f8-4e7f-83b4-1ea70c5fa365' });
+      await pick(host, new File([data], 'Another rocket.ork'));
+    } else {
+      await click(host, 'New');
+    }
+    const dialog = host.querySelector(`[role="dialog"][aria-label="${action === 'open' ? 'Unsaved changes' : 'Start a new design'}"]`);
+    if (dialog) await click(dialog, action === 'open' ? 'Open without saving' : 'Discard & start new');
+    await waitFor(() => shownName(host) !== 'Draft rocket', 'the replacement rocket');
+    expect(revision(host).value).toBe('');
+    expect(plotDraft?.getSnapshot()).toBeUndefined();
+    if (action === 'new') {
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.click());
+      expect(shownName(host)).toBe('Draft rocket');
+      expect(revision(host).value).toBe('');
+    }
+    await openTab(host, 'Results');
+    await openHistory(host);
+    await act(async () => host.querySelector<HTMLElement>('tr.motor-row')!.click());
+    expect(history!.selectedId).toBe(run);
+    expect(notes(host)).toBeNull();
+  }, 30000);
+
+  it('does not close a new document draft when an earlier Save finishes', async () => {
+    const factory = vi.spyOn(realFlightStore, 'createRealFlightStore');
+    let finishSave!: () => void;
+    const pending = new Promise<void>(resolve => { finishSave = resolve; });
+    try {
+      const host = await start();
+      const store = factory.mock.results[0]!.value as realFlightStore.RealFlightStore;
+      const save = vi.spyOn(store, 'save').mockImplementationOnce(async () => {
+        await pending;
+        return '';
+      });
+      await fly(host, 1);
+      await fly(host, 2);
+      await openHistory(host);
+      await click(panel(host), 'Add a real flight');
+      await type(input(panel(host), 'Apogee'), '125');
+      await waitFor(() => !button(panel(host), 'Save real flight').disabled, 'the comparison replay to finish');
+      await click(panel(host), 'Save real flight');
+      expect(save).toHaveBeenCalledOnce();
+      const other = history!.runs.findIndex(run => run.id !== history!.selectedId);
+      await act(async () => host.querySelectorAll<HTMLElement>('tr.motor-row')[other]!.click());
+      expect(button(panel(host), 'Cancel draft').disabled).toBe(true);
+      const focus = vi.spyOn(HTMLInputElement.prototype, 'focus');
+      try {
+        await click(panel(host), 'Return to draft simulation');
+        const date = input(panel(host), 'Date');
+        expect(date.closest('fieldset')?.disabled).toBe(true);
+        expect.soft(focus.mock.contexts).not.toContain(date);
+        expect.soft(document.activeElement).toBe(panel(host).querySelector('h2'));
+      } finally { focus.mockRestore(); }
+      await openTab(host, 'Design');
+      await click(host, 'New');
+      const dialog = host.querySelector('[role="dialog"][aria-label="Start a new design"]');
+      if (dialog) await click(dialog, 'Discard & start new');
+      await openTab(host, 'Results');
+      await openHistory(host);
+      await act(async () => host.querySelector<HTMLElement>('tr.motor-row')!.click());
+      await click(panel(host), 'Add a real flight');
+      await type(notes(host)!, 'New document draft');
+      await act(async () => { finishSave(); await pending; });
+      expect(notes(host)?.value).toBe('New document draft');
+    } finally {
+      await act(async () => { finishSave(); await pending; });
+      factory.mockRestore();
+    }
+  }, 30000);
+
+  it.each(['Ordinary one', 'Ordinary two'])('writes identical .ork bytes while a revision draft is present for %s', async name => {
+    const writeOrk = orkFiles.exportOrk;
+    const writer = vi.spyOn(orkFiles, 'exportOrk').mockImplementation(input => {
+      let nextId = 100;
+      return writeOrk(input.forFingerprint ? input : { ...input, newId: () =>
+        `735e04fe-66f8-4e7f-83b4-${String(++nextId).padStart(12, '0')}` });
+    });
+    let nextId = 0;
+    const uuid = vi.spyOn(crypto, 'randomUUID').mockImplementation(() =>
+      `735e04fe-66f8-4e7f-83b4-${String(++nextId).padStart(12, '0')}`);
+    const save = vi.spyOn(saveFiles, 'saveFile').mockImplementation(async (_data, opts) => ({ kind: 'downloaded', name: opts.suggestedName }));
+    try {
+      const host = await start(name);
+      const write = async () => {
+        await click(host, 'Save As / Export');
+        await click(host, 'Save .ork');
+        await waitFor(() => !!save.mock.calls.length, 'the .ork file to be written');
+        const data = save.mock.calls.pop()![0] as Blob;
+        return new Uint8Array(await data.arrayBuffer());
+      };
+      const before = await write();
+      await type(revision(host), 'Uncommitted rocket note');
+      expect(host.textContent).toContain('No unsaved changes');
+      expect(await write()).toEqual(before);
+    } finally { save.mockRestore(); uuid.mockRestore(); writer.mockRestore(); }
+  });
+});
 
 describe('Real flight thrust-curve provenance', () => {
   const tree = defaultTree();

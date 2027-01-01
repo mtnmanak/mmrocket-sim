@@ -94,6 +94,7 @@ import { rasterLimitProblem, withDpi } from '../services/rasterDpi.js';
 import { FinTemplateMenu, type FinTemplateFormat } from './FinTemplateMenu.js';
 import { TubeWrapMenu } from './TubeWrapMenu.js';
 import { FinAlignmentJigMenu } from './FinAlignmentJigMenu.js';
+import type { DraftStore } from '../services/draftStore.js';
 import { TUBE_HOLE_ADVICE } from '../tree/tubeHoles.js';
 import { WRAP_FINS } from '../services/tubeWrapGuide.js';
 import { rocketDisplayName, safeName } from '../services/fileName.js';
@@ -798,7 +799,7 @@ const PRESET_NOTE_KEYS = ['outerRadius', 'innerRadius', 'presetPartNo', 'packedL
 
 export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo, completeLoadout = true, unresolvedLoadout, flight, onPatch, onCommitPatch = onPatch,
   numericEdit, onNumericEditBefore, onNumericPatch = (patch, _editing, discrete) => (discrete ? onCommitPatch : onPatch)(patch),
-  onPatchAll, onApplyFinish, onAutoAlignFins }: {
+  onPatchAll, onApplyFinish, onAutoAlignFins, jigClearanceDrafts }: {
   tree: RocketTree;
   node: ComponentNode;
   /**
@@ -830,6 +831,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
   onApplyFinish?: (finish: string) => void;
   /** Rotates overlapping sibling fin sets apart (tree/finAlign.ts). */
   onAutoAlignFins?: (parentId: string) => void;
+  jigClearanceDrafts?: DraftStore<ReadonlyMap<string, number>>;
 }) {
   const { prefs } = usePrefs();
   /**
@@ -1715,7 +1717,7 @@ export function PropertyPanel({ tree, node, info, massWithChildrenKg, rocketInfo
         <MemoTubeWrapMenu key={node.id} tree={tree} tube={wrapTube} />
       )}
       {wrapTube && WRAP_FINS.has(node.type) && (
-        <FinAlignmentJigMenu key={`jig-${node.id ?? ''}`} tree={tree} tube={wrapTube} fin={node} />
+        <FinAlignmentJigMenu key={`jig-${node.id ?? ''}`} tree={tree} tube={wrapTube} fin={node} draftStore={jigClearanceDrafts} />
       )}
       {couplerFitNote && (
         <Note as="p" tier="caution" className="print-note print-note-warn">

@@ -1,6 +1,7 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { FlightTree } from '../model/design.js';
 import { cleanDesignProvenance, PROVENANCE_FIELDS, validRevisionDate } from '../services/designProvenance.js';
+import { createDraftStore, type DraftStore } from '../services/draftStore.js';
 import { Note } from './Note.js';
 import { handoffFocusAfterCommit } from './useFocusHandoff.js';
 
@@ -10,17 +11,25 @@ function today(): string {
 }
 const rows = (s: string) => Math.max(4, Math.min(16, s.split('\n').length));
 
+interface RevisionDraft { date?: string; text: string; dateError: boolean; open: boolean }
+export function emptyRevisionDraft(open = false): RevisionDraft {
+  return { text: '', dateError: false, open };
+}
+
 /** C-A9: the root's notes use the same edit/history path as the rocket name. */
-export function DesignNotesPanel({ tree, onChange, onAddRevision }: {
+export function DesignNotesPanel({ tree, onChange, onAddRevision, draftStore }: {
   tree: FlightTree; onChange: (tree: FlightTree) => void; onAddRevision: (tree: FlightTree) => void;
+  draftStore?: DraftStore<RevisionDraft>;
 }) {
   const id = useId();
   const dateInput = useRef<HTMLInputElement>(null);
   const noteInput = useRef<HTMLTextAreaElement>(null);
   const p = tree.provenance ?? {};
-  const [date, setDate] = useState(today);
-  const [text, setText] = useState('');
-  const [dateError, setDateError] = useState(false);
+  const [localDraft] = useState(() => createDraftStore(emptyRevisionDraft()));
+  const drafts = draftStore ?? localDraft;
+  const { date: chosenDate, text, dateError, open } = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
+  const date = chosenDate ?? today();
+  const update = (patch: Partial<RevisionDraft>) => drafts.set({ ...drafts.getSnapshot(), ...patch });
   const patch = (key: keyof typeof PROVENANCE_FIELDS, value: string) => {
     const next = { ...tree };
     const provenance = cleanDesignProvenance({ ...p, [key]: value });
@@ -31,15 +40,18 @@ export function DesignNotesPanel({ tree, onChange, onAddRevision }: {
   const add = (from: HTMLButtonElement) => {
     if (!text.trim()) return;
     if (!validRevisionDate(date)) {
-      setDateError(true); dateInput.current?.focus(); return;
+      update({ dateError: true }); dateInput.current?.focus(); return;
     }
     // An entry is one discrete undo step, separate from typing its draft.
     handoffFocusAfterCommit(from, () => {
       onAddRevision({ ...tree, provenance: { ...p, revisions: [...(p.revisions ?? []), { date, text }] } });
-      setText(''); setDateError(false);
+      drafts.set(emptyRevisionDraft(open));
     }, () => noteInput.current);
   };
-  return <details className="design-notes">
+  return <details className="design-notes" open={open} onToggle={event => {
+    const next = event.currentTarget.open;
+    if (next !== drafts.getSnapshot().open) update({ open: next });
+  }}>
     <summary>Design notes</summary>
     <div className="design-notes-fields">
       {(Object.entries(PROVENANCE_FIELDS) as [keyof typeof PROVENANCE_FIELDS, string][]).map(([key, label]) => {
@@ -64,7 +76,7 @@ export function DesignNotesPanel({ tree, onChange, onAddRevision }: {
         {/* A local calendar day; the native picker follows the user's browser locale. */}
         <input ref={dateInput} id={`${id}-date`} type="date" value={date}
           aria-invalid={dateError || undefined} aria-describedby={dateError ? `${id}-date-error` : undefined}
-          onChange={e => { setDate(e.target.value); setDateError(false); }} />
+          onChange={e => update({ date: e.target.value, dateError: false })} />
         {/* Always mounted (audit 2026-09-22): an alert inserted with its text
             already in place is announced unreliably. sr-only while empty, so
             .field's flex gap does not space an empty region. */}
@@ -74,7 +86,7 @@ export function DesignNotesPanel({ tree, onChange, onAddRevision }: {
       </div>
       <div className="field">
         <label htmlFor={`${id}-note`}>Revision note</label>
-        <textarea ref={noteInput} id={`${id}-note`} aria-label="Revision note" rows={rows(text)} value={text} onChange={e => setText(e.target.value)} />
+        <textarea ref={noteInput} id={`${id}-note`} aria-label="Revision note" rows={rows(text)} value={text} onChange={e => update({ date: drafts.getSnapshot().date ?? date, text: e.target.value })} />
       </div>
       <button type="button" className="file-btn" disabled={!text.trim()} onClick={e => add(e.currentTarget)}>Add revision</button>
       <Note tier="information" as="p">Save .ork to keep these notes. Designer, Kit name, Design comments and Revision use desktop OpenRocket's fields.
