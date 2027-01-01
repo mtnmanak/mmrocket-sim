@@ -2497,7 +2497,7 @@ export function hasIgnitionSourceStage(tree: RocketTree, id: string): boolean {
   return ignitionSourceStages(tree, id).stages.length > 0;
 }
 
-function ignitionSourceStages(tree: RocketTree, id: string, owners = kernelStageIdByNode(tree), serial = stages(tree)) {
+export function ignitionSourceStages(tree: RocketTree, id: string, owners = kernelStageIdByNode(tree), serial = stages(tree)) {
   const owner = owners.get(id);
   const index = owner ? serial.findIndex(stage => stage.id === owner) : -1;
   const lower = index < 0 ? undefined : serial[index + 1];

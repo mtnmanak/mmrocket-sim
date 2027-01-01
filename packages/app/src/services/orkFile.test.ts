@@ -1651,10 +1651,9 @@ describe('.ork launch conditions (simulations block)', () => {
   });
 
   // A MultiLevel file flies desktop's wind PROFILE, not its average block, so
-  // the rail's lean is measured from the profile's wind at the pad — what
-  // desktop launched into (SimulationOptions.getLaunchRodDirection reads the
-  // same) — and not from an average-wind direction that flew nothing (review
-  // of 2026-09-23). LEM-IV.ork's multilevel simulation: AGL levels, 277° at
+  // the app measures the rail's lean from the profile's wind at the pad.
+  // Desktop OR's automatic aim samples the site altitude even for AGL levels.
+  // LEM-IV.ork's multilevel simulation: AGL levels, 277° at
   // the ground, rod at 90° — leaning 173° from into the wind, nearly downwind.
   const multilevel = (block: string, over: { intoWind?: string; model?: string; alt?: string } = {}) => DESKTOP_SIM
     .replace('<launchintowind>true</launchintowind>', `<launchintowind>${over.intoWind ?? 'false'}</launchintowind>`)
@@ -1674,7 +1673,7 @@ describe('.ork launch conditions (simulations block)', () => {
     expect(importOrk(multilevel(LEM_LEVELS, { model: 'Average' })).launch!.launchRodAimDeg).toBe(0);
   });
 
-  it('reads the profile at the pad as desktop does: by its altitude reference, between levels as vectors', () => {
+  it('reads the profile at the pad by its altitude reference and interpolates vectors', () => {
     // From the east at 0 m, from the south at 100 m, both 4 m/s. Halfway the
     // vectors average to a wind from the south-east, 135°: a rod leaning east
     // (90°) is 45° to the left of into it.

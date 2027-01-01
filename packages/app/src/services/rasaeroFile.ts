@@ -2,7 +2,7 @@ import { noteField, noteFileNames } from './noteField.js';
 import { MOTOR_PICKER_LABEL } from './motorPickerLabel.js';
 import { recordCurrentPlacement } from './legacyPositionCheck.js';
 import { MAX_MACH_ALT_ROWS } from './machAltLimits.js';
-import { cautionNote, noteFlags } from './importNotes.js';
+import { cautionNote, noteFlags, unpoweredStageIgnitionNote } from './importNotes.js';
 import { importFlightDelay } from './sessionFlightLayers.js';
 import { cleanDesignProvenance } from './designProvenance.js';
 import { GENERIC_ROCKET_NAMES } from './designFileName.js';
@@ -380,6 +380,26 @@ export interface Cdx1ImportResult extends LayeredOrkImportResult {
   machAlt?: MachAltTable;
 }
 
+/** RASAero mounts a stage's motor in its aft-most body tube. */
+function aftTube(stage: ComponentNode | undefined): ComponentNode | undefined {
+  return stage?.children?.filter(c => c.type === 'bodytube').at(-1);
+}
+
+/** A powered lower booster cannot supply the adjacent stage's missing burnout. */
+export function cdx1StagingGapNote(stages: readonly ComponentNode[], cfg: Pick<OrkFlightConfig, 'motors'>,
+  loads: (ref: OrkMotorRef, mountId: string) => boolean): string | undefined {
+  if (stages.length !== 3) return undefined;
+  const topId = aftTube(stages[0])?.id ?? '';
+  const top = cfg.motors[topId];
+  if (top?.ignitionEvent !== 'burnout') return undefined;
+  const bottomId = aftTube(stages[2])?.id ?? '';
+  const bottom = cfg.motors[bottomId];
+  if (!bottom || !loads(top, topId) || !loads(bottom, bottomId)) return undefined;
+  const middleId = aftTube(stages[1])?.id ?? '';
+  const middle = cfg.motors[middleId];
+  return middle && loads(middle, middleId) ? undefined : unpoweredStageIgnitionNote(top.designation);
+}
+
 // ============================ IMPORT ============================
 
 /**
@@ -641,7 +661,10 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     const tipChord = num(finEl, 'TipChord', 2) / IN;
     const sweep = num(finEl, 'SweepDistance', 1) / IN;
     const height = num(finEl, 'Span', 2) / IN;
+    const hasLocation = finEl.querySelector(':scope > Location') !== null;
     const locIn = num(finEl, 'Location', 0);
+    if (!hasLocation) cautionNote(notes, 'I21.cdx1-fin-location',
+      `The file gives no location for the fins on “${noteField(nameOr(parentNode, 'Part'))}”. The app places them flush with the back of that part. Check fin placement before flying.`);
     // Fins on a transition/boat tail must be FREEFORM (same trapezoid
     // planform as points) — the kernel refuses trapezoid sets there, so the
     // desktop converts too.
@@ -653,7 +676,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       finCount: Math.max(1, num(finEl, 'Count', 3, true)),
       thickness: num(finEl, 'Thickness', 0.125) / IN,
       // RASAero fin Location = front edge from the tube's BOTTOM.
-      position: { method: 'bottom', offset: rootChord - locIn / IN },
+      position: { method: 'bottom', offset: hasLocation ? rootChord - locIn / IN : 0 },
     };
     if (onTransition) {
       if (height <= 0) cautionNote(notes, 'I04.limits',
@@ -1402,12 +1425,6 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
   }
 
   // ---- simulations → motors + flight configurations (desktop SimulationHandler) ----
-  /** RASAero's mount for a stage: its aft-most body tube (desktop getMotorMountForStage). */
-  const aftTube = (stage: ComponentNode | undefined): ComponentNode | undefined => {
-    const tubes = (stage?.children ?? []).filter((c) => c.type === 'bodytube');
-    return tubes[tubes.length - 1];
-  };
-
   const configs: LayeredOrkFlightConfig[] = [];
   const ignitionDefaults: Record<string, IgnitionTuple> = {};
   // The file-order simulation number the USER sees in RASAero, keyed by config
@@ -2183,6 +2200,16 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     for (const { code, text: note } of switchNotes(result, simNumbers.get(c.id)!)) {
       stageNoteCodes.set(note, code);
       c.stageMassNotes.push(note);
+    }
+    // A three-stage loadout can leave the middle stage without a source of
+    // burnout. Inspect the assigned mounts and the curve lookup on a normal open.
+    const gap = cdx1StagingGapNote(stages, c, ref => {
+      const row = motorRowOf(ref);
+      return !!row && opts?.flownMotor?.(row) !== null;
+    });
+    if (gap) {
+      stageNoteCodes.set(gap, 'I11.staging-unresolved');
+      c.stageMassNotes.push(gap);
     }
     for (const [i, stage] of stages.entries()) {
       if (i === 0 || boosterIncluded(sim, i)) continue;

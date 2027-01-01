@@ -2,7 +2,7 @@ import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { kernelNum } from './kernelDefaults.js';
 import { num, numOpt } from './nodeNum.js';
 import { noseEnds } from './tailCone.js';
-import { isAssembly } from './assembly.js';
+import { inlineAssemblyRadius, isAssembly } from './assembly.js';
 import { axialLength, positionOf, startFromPosition } from './position.js';
 
 /** SymmetricComponent.DEFAULT_RADIUS, when there is no neighbour on that side. */
@@ -74,10 +74,8 @@ export function resolveTransitionRadii(
     // inline() passes the symmetric CHILD to RadiusMethod, not the assembly:
     // that child is not RadiusPositionable, so its radius is not added.
     const method = String(parent['radiusMethod'] ?? 'relative').toLowerCase();
-    if (method === 'coaxial') return true;
-    const radius = (method === 'surface' ? 0 : num(parent, 'radiusOffset', 0)) + (method !== 'free'
-      && host?.type === 'bodytube' ? kernelNum(host, 'outerRadius') : 0);
-    return zero(radius);
+    return inlineAssemblyRadius(method, num(parent, 'radiusOffset', 0),
+      host?.type === 'bodytube' ? kernelNum(host, 'outerRadius') : 0);
   };
   const inline = (n: ComponentNode, candidate: ComponentNode): boolean => {
     const parent = parents.get(n)!;

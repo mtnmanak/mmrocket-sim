@@ -53,7 +53,8 @@ import { isTailCone } from '../tree/tailCone.js';
 import { num as nodeNum, numOpt } from '../tree/nodeNum.js';
 import { reducePi } from '../tree/mountAngle.js';
 import { foldDeployEvent } from '../tree/deployEvent.js';
-import { axialLength, positionOf } from '../tree/position.js';
+import { axialLength, positionOf, startFromPosition } from '../tree/position.js';
+import { inlineAssemblyRadius } from '../tree/assembly.js';
 import { rocketLength } from '../tree/scaleRocket.js';
 import { MAX_FIN_POINTS, MAX_NESTING, TOO_DEEP_NESTING, TOO_MANY_FIN_POINTS, decodeXml, escapeXml, escapeXmlAttr, hasXmlText, lookupTable, parseDecimal, replayXml, unreadableFinPoints, xmlRawText } from './xmlUtil.js';
 import { oversizedFlightDataMessage, unpackDesignXml } from './orkLargeFile.js';
@@ -649,6 +650,9 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
   const inferredDiameter = (radius: number): string => noticeQuantity('length', 2 * radius, units);
   const autoInferred: { name: string; radius: number }[] = [];
   const autoReplaced = new Map<string, string[]>();
+  const storedAssemblyRadii = new Map<string, string[]>();
+  const resizedPacking: string[] = [];
+  const limitedPacking: string[] = [];
   // Carries the radius each name ACTUALLY got, not just the name: the fallback
   // is 25 mm for a centreline component and 5 mm for a mass object (see
   // autoDim below), and the note has to state the number this reader used.
@@ -676,16 +680,16 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       // tube's), not one it cannot find (< 0): MassObject.getAutoRadius takes
       // the 0 as no answer and keeps the part's own radius, MassObject()'s
       // 12.5 mm — which a mass component's 5 mm fallback above is not.
-      noCavity = autoFallback): number => {
+      noCavity = autoFallback, resize?: (stored: number, used: number, field: XmlElement) => void): number => {
     // Empty elements are invalid values, not missing dimensions (audit 2026-10-11, S1a-4).
     const fields = Array.from(el.querySelectorAll(`:scope > ${tag}`));
     if (!fields.length) return fallback;
-    let raw = replayXml<string | undefined>(el, fields, undefined, candidate =>
-      Number.isFinite(automaticDimensionNumber(candidate)) || candidate.trim().toLowerCase() === 'auto' ? candidate : undefined,
-    (_field, previous) => invalidNumberNote(el, tag, notes, previous !== undefined ? 'keeping the previous radius'
+    const selected = replayXml<{ raw: string; field: XmlElement } | null>(el, fields, null, (raw, field) =>
+      Number.isFinite(automaticDimensionNumber(raw)) || raw.trim().toLowerCase() === 'auto' ? { raw, field } : undefined,
+    (_field, previous) => invalidNumberNote(el, tag, notes, previous ? 'keeping the previous radius'
       : tag === 'packedradius' ? fallbackAction(fallback, LENGTH) : 'using an automatic radius'));
-    if (raw === undefined && tag === 'packedradius') return fallback;
-    raw ??= 'auto';
+    if (!selected && tag === 'packedradius') return fallback;
+    const raw = selected?.raw ?? 'auto';
     const last = automaticDimensionNumber(raw);
     const hasStoredRadius = Number.isFinite(last);
     if (hasStoredRadius && !(legacyAutoRadius && hasAutoRadiusPrefix(raw))) return last;
@@ -696,7 +700,10 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       else {
         const key = tag === 'packedradius' && el.tagName === 'masscomponent' ? 'radius' : AUTO_RADIUS_FIELDS[tag];
         const used = boundedDimension(el, key, r);
-        if (!noticeEqual(used, boundedDimension(el, key, last))) {
+        const stored = boundedDimension(el, key, last);
+        // A bore worked out as radius minus wall can differ from the stored one in the last digits only.
+        if (!noticeEqual(used, stored)) {
+          if (selected && stored > 0 && used > 0) resize?.(stored, used, selected.field);
           const side = el.tagName === 'transition' ? (tag === 'foreradius' ? ' (front)' : ' (rear)') : '';
           const diameter = inferredDiameter(used);
           const names = autoReplaced.get(diameter) ?? [];
@@ -706,7 +713,15 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       }
       return r;
     }
-    if (hasStoredRadius) return last;
+    if (hasStoredRadius) {
+      if ((tag === 'radius' || resolve === autoRadii.fore) && autoRadii.lostAssemblyAnchor(el, last)) {
+        const diameter = inferredDiameter(boundedDimension(el, AUTO_RADIUS_FIELDS[tag], last));
+        const names = storedAssemblyRadii.get(diameter) ?? [];
+        names.push(label);
+        storedAssemblyRadii.set(diameter, names);
+      }
+      return last;
+    }
     if (r === 0) {
       autoNoCavity.push({ el, name: label, radius: noCavity });
       return noCavity;
@@ -724,10 +739,29 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
    * rules as a mass component, using the cavity when the value needs resolving.
    */
   const readPackedSize = (el: XmlElement, n: ComponentNode): void => {
-    if (el.querySelector(':scope > packedlength')) n['packedLength'] = num(el, 'packedlength', 0.025, notes, LENGTH);
-    if (el.querySelector(':scope > packedradius')) {
-      n['packedRadius'] = autoDim(el, 'packedradius', 0.0125, autoRadii.packed, 0.0125);
-    }
+    const mass = n.type === 'masscomponent';
+    const lengthKey = mass ? 'length' : 'packedLength';
+    const radiusKey = mass ? 'radius' : 'packedRadius';
+    const defaultLength = mass ? 0.02 : 0.025;
+    const defaultRadius = mass ? 0.005 : MASS_OBJECT_RADIUS;
+    if (mass || el.querySelector(':scope > packedlength')) n[lengthKey] = num(el, 'packedlength', defaultLength, notes, LENGTH);
+    if (!mass && !el.querySelector(':scope > packedradius')) return;
+    n[radiusKey] = autoDim(el, 'packedradius', defaultRadius, autoRadii.packed, defaultRadius, MASS_OBJECT_RADIUS,
+      (stored, used, radiusField) => {
+        // Desktop's length setter uses the cavity radius once auto is on.
+        // A later valid length therefore replaces the volume set by this radius.
+        const fields = Array.from(el.children);
+        if (fields.slice(fields.indexOf(radiusField) + 1).some(field => field.tagName === 'packedlength'
+          && !field.children.length && Number.isFinite(parseDecimal(field.textContent)))) return;
+        const original = boundedDimension(el, lengthKey, nodeNum(n, lengthKey, defaultLength));
+        const scaled = original * (stored / used) ** 2;
+        const length = boundedDimension(el, lengthKey, scaled);
+        if (length !== original) {
+          n[lengthKey] = length;
+        }
+        if (scaled > original && length === fieldLimit(n.type, lengthKey)?.hmax) limitedPacking.push(nameOr(n, 'Packed part'));
+        else if (length !== original) resizedPacking.push(nameOr(n, 'Packed part'));
+      });
   };
 
   // Flight-configuration table: rocket-level <motorconfiguration> blocks
@@ -1683,11 +1717,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
       case 'masscomponent': {
         const n = base('masscomponent', true);
         n['mass'] = num(el, 'mass', 0.01, notes, MASS);
-        n['length'] = num(el, 'packedlength', 0.02, notes, LENGTH);
-        // MassObject:packedradius is automatic-capable too (the cavity it sits
-        // in — MassObject.getMaxParentRadius). No aero effect, but it sets the
-        // packed cylinder's rotational inertia and how the mass draws.
-        n['radius'] = autoDim(el, 'packedradius', 0.005, autoRadii.packed, 0.005, MASS_OBJECT_RADIUS);
+        readPackedSize(el, n);
         // Preserve-through: what KIND of mass this is (altimeter, payload…).
         // No mass/CG effect, but the desktop shows it and users set it there.
         const mct = text(el, ':scope > masscomponenttype');
@@ -1708,12 +1738,7 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
         const asmType: ComponentType = tag === 'podset' ? 'podset' : 'parallelstage';
         const n = base(asmType, true); // name + overrides + axialoffset/position
         n['instanceCount'] = int(el, 'instancecount', 2, notes);
-        const radius = replayXml<{ value: number; method: string } | null>(el, ':scope > radiusoffset', null, (raw, field) => {
-          const value = parseDecimal(raw);
-          if (!Number.isFinite(value)) return undefined;
-          const method = field.getAttribute('method')?.trim() ?? 'surface';
-          return { value, method: ['free', 'surface', 'coaxial', 'relative'].includes(method) ? method : 'surface' };
-        }, () => invalidNumberNote(el, 'radiusoffset', notes, 'keeping the previous or default radius position'));
+        const radius = readAssemblyRadius(el, notes);
         if (radius) { n['radiusOffset'] = radius.value; n['radiusMethod'] = radius.method; }
         const angle = replayXml<{ value: number; method: string } | null>(el, ':scope > angleoffset', null, (raw, field) => {
           const value = parseDecimal(raw);
@@ -1950,6 +1975,19 @@ export function importOrk(data: ArrayBuffer | Uint8Array | string, opts?: {
     });
     notes.push(`This OpenRocket 22.02 file stored manual diameters for some automatic parts. `
       + `The app used the neighbouring part or cavity to set ${sizes.join(' and ')}.`);
+  }
+  if (storedAssemblyRadii.size > 0) {
+    const parts = [...storedAssemblyRadii].map(([diameter, names]) => `${diameter} for ${nameList(names)}`);
+    flagNote(notes, { kind: 'I21.legacy-assembly-radius', tier: 'information',
+      text: `The app kept the stored automatic diameters in assemblies with no in-line part to size them from (${parts.join(' and ')}).` });
+  }
+  if (resizedPacking.length > 0) {
+    flagNote(notes, { kind: 'I21.legacy-packed-length', tier: 'information',
+      text: `The packed length was adjusted for ${nameList(resizedPacking)} after its automatic diameter changed. Check the packing and balance before flying.` });
+  }
+  if (limitedPacking.length > 0) {
+    flagNote(notes, { kind: 'I21.legacy-packed-length', tier: 'information',
+      text: `The packing for ${nameList(limitedPacking)} reached the app's length limit after the automatic diameter changed. Check the packing and balance before flying.` });
   }
   if (autoUnresolved.length > 0) {
     // Group by the fallback each name ACTUALLY got. A centreline component
@@ -2654,8 +2692,9 @@ function readLaunchConditions(
   // Desktop stores the rod's COMPASS direction and uses it only when
   // <launchintowind> is false; true — and ABSENT, which 24.12 reads as its
   // preference default (decision D7), as every 15.03/23.09 file is — points
-  // the rod at the wind's own direction (SimulationOptions.getLaunchRodDirection),
-  // which is aim 0 whatever <launchroddirection> says. Units differ on disk:
+  // the rod into the wind. The app uses pad wind (aim 0). Desktop OR 24.12's
+  // SimulationOptions.getLaunchRodDirection passes the site altitude to its
+  // two-argument wind lookup even for AGL levels. Units differ on disk:
   // the rod direction is DEGREES (the saver multiplies by 360/2π), the wind's
   // RADIANS. The app's wind always blows from the east, so what travels is the
   // rod's angle TO the wind, not either bearing.
@@ -2675,6 +2714,16 @@ function readLaunchConditions(
   // wind) on a vertical rod — so no local file's flight moves.
   const iw = text(condEl, ':scope > launchintowind', notes);
   const intoWind = iw === null || iw.trim().toLowerCase() === 'true';
+  if (!ourOwnFile && intoWind && launch.launchRodAngleDeg && Number.isFinite(alt) && alt !== 0
+    && launch.windLevels && multilevelWindBlock(condEl)?.getAttribute('altituderef')?.toLowerCase() === 'agl') {
+    const pad = profileSurface(launch.windLevels);
+    const desktop = profileSurface(launch.windLevels.map(level => ({ ...level, altitude: level.altitude - alt })));
+    if (!isCalmWind(pad.windAverage) && !isCalmWind(desktop.windAverage)
+      && Math.abs(relativeWindDirection(desktop.direction - pad.direction)) > 1e-9) {
+      flagNote(notes, { kind: 'I25.agl-rod-aim', tier: 'information',
+        text: 'The app points the tilted rod into the wind at the pad. With this AGL wind profile, desktop OR uses the wind at a different height, so the launch direction can differ.' });
+    }
+  }
   const windFrom = Number.isNaN(profileFrom) ? averageFrom : profileFrom;
   const rodDeg = intoWind ? undefined : num(condEl, 'launchroddirection', 90, notes, 'degrees');
   const aimFrom = (from: number) => {
@@ -5241,6 +5290,18 @@ interface AutoRadii {
   fore(el: XmlElement): number;
   /** `MassObject.getMaxParentRadius()` — the cavity the mass sits in. */
   packed(el: XmlElement): number;
+  lostAssemblyAnchor(el: XmlElement, stored: number): boolean;
+}
+
+function readAssemblyRadius(el: XmlElement, notes?: string[]): { value: number; method: string } | null {
+  return replayXml<{ value: number; method: string } | null>(el, ':scope > radiusoffset', null, (raw, field) => {
+    const value = parseDecimal(raw);
+    if (!Number.isFinite(value)) return undefined;
+    const method = field.getAttribute('method')?.trim() ?? 'surface';
+    return { value, method: ['free', 'surface', 'coaxial', 'relative'].includes(method) ? method : 'surface' };
+  }, () => {
+    if (notes) invalidNumberNote(el, 'radiusoffset', notes, 'keeping the previous or default radius position');
+  });
 }
 
 /**
@@ -5294,13 +5355,37 @@ function makeAutoRadii(rocketEl: XmlElement, legacyAutoRadius: boolean): AutoRad
   // getPreviousSymmetricComponent walks across stage boundaries — while a
   // parallel stage or pod set gets its own, with the body tube it hangs off
   // standing in for the component ahead of its first child.
-  const pos = new Map<XmlElement, { chain: XmlElement[]; i: number; owner: XmlElement | null }>();
+  const pos = new Map<XmlElement, { chain: XmlElement[]; i: number; owner: XmlElement | null; assembly?: XmlElement }>();
+  const starts = new Map<XmlElement, number>();
+  const lengths = new Map<XmlElement, number>();
   const symChildren = (asm: XmlElement): XmlElement[] => {
     const wrap = asm.querySelector(':scope > subcomponents');
     return wrap ? Array.from(wrap.children).filter((c) => SYMMETRIC_TAGS.has(c.tagName)) : [];
   };
-  const register = (chain: XmlElement[], owner: XmlElement | null): void => {
-    chain.forEach((el, i) => pos.set(el, { chain, i, owner }));
+  const register = (chain: XmlElement[], owner: XmlElement | null, assembly?: XmlElement): void => {
+    chain.forEach((el, i) => pos.set(el, { chain, i, owner, assembly }));
+    if (!legacyAutoRadius) return;
+    const sizes = chain.map(el => {
+      const fallback = el.tagName === 'bodytube' ? 0.2 : el.tagName === 'nosecone' ? 0.07 : 0.04;
+      const length = boundedDimension(el, 'length', replayXml(el, ':scope > length', fallback, raw => {
+        const value = parseDecimal(raw);
+        return Number.isFinite(value) ? value : undefined;
+      }));
+      lengths.set(el, length);
+      return length;
+    });
+    let x = 0;
+    if (owner && assembly) {
+      const position = readPosition(assembly) ?? { method: 'bottom', offset: 0 };
+      const hostStart = starts.get(owner) ?? 0;
+      const top = position.method === 'absolute' ? position.offset - hostStart
+        : startFromPosition(position, sizes.reduce((sum, length) => sum + length, 0), lengths.get(owner) ?? 0);
+      x = hostStart + (Math.abs(top) < 1e-6 ? 0 : top);
+    }
+    chain.forEach((el, i) => {
+      starts.set(el, x);
+      x += sizes[i]!;
+    });
   };
   register(
     Array.from(rocketEl.querySelectorAll(':scope > subcomponents > stage'))
@@ -5310,13 +5395,33 @@ function makeAutoRadii(rocketEl: XmlElement, legacyAutoRadius: boolean): AutoRad
     const grandparent = asm.parentElement?.parentElement ?? null;
     register(
       symChildren(asm),
-      grandparent && SYMMETRIC_TAGS.has(grandparent.tagName) ? grandparent : null);
+      grandparent && SYMMETRIC_TAGS.has(grandparent.tagName) ? grandparent : null, asm);
   }
 
+  const assemblyOnAxis = new Map<XmlElement, boolean>();
+  const onAxis = (tube: XmlElement): boolean => {
+    const p = pos.get(tube);
+    if (!p?.owner || !p.assembly) return true;
+    const cached = assemblyOnAxis.get(p.assembly);
+    if (cached !== undefined) return cached;
+    const { method, value } = readAssemblyRadius(p.assembly) ?? { method: 'relative', value: 0 };
+    const hostRadius = p.owner.tagName === 'bodytube' && method !== 'coaxial' && method !== 'free'
+      ? outerRadius(p.owner) : 0;
+    const inline = inlineAssemblyRadius(method, value, hostRadius);
+    assemblyOnAxis.set(p.assembly, inline);
+    return inline;
+  };
   const prevOf = (el: XmlElement): XmlElement | null => {
-    const p = pos.get(el);
-    if (!p) return null;
-    return p.i > 0 ? p.chain[p.i - 1]! : p.owner;
+    for (let current: XmlElement | null = el; current; ) {
+      const p = pos.get(current);
+      if (!p) return null;
+      if (p.i > 0) return p.chain[p.i - 1]!;
+      if (!legacyAutoRadius || !p.owner || !p.assembly) return p.owner;
+      if (!onAxis(current) || !onAxis(p.owner)) return null;
+      if ((starts.get(current) ?? 0) > (starts.get(p.owner) ?? 0)) return p.owner;
+      current = p.owner;
+    }
+    return null;
   };
   const nextOf = (el: XmlElement): XmlElement | null => {
     const p = pos.get(el);
@@ -5438,6 +5543,9 @@ function makeAutoRadii(rocketEl: XmlElement, legacyAutoRadius: boolean): AutoRad
     const stored = legacyAutoRadius ? stated(el, tag, true) : null;
     return stored === null ? fallback : boundedDimension(el, AUTO_RADIUS_FIELDS[tag], stored);
   };
+  const outerRadius = (tube: XmlElement): number =>
+    boundedDimension(tube, 'outerRadius',
+      resolved(tube, 'radius', el => el.querySelector(':scope > radius') ? bodyTube(el) : 0.012, DEFAULT_AUTO_RADIUS));
   /** `BodyTube.getInnerRadius()`: the bore of a body tube, its own radius resolved as `packed` below describes. */
   const tubeBore = (tube: XmlElement): number => {
     // A SOLID tube (<thickness>filled</thickness>) has no cavity:
@@ -5446,8 +5554,7 @@ function makeAutoRadii(rocketEl: XmlElement, legacyAutoRadius: boolean): AutoRad
     // with a 0. The word `filled` read as no wall gave the full radius.
     const thickness = specialNum(tube, 'thickness', 0.002, 'filled');
     if (thickness === 'filled') return 0;
-    const b = resolved(tube, 'radius', el => el.querySelector(':scope > radius') ? bodyTube(el) : 0.012, DEFAULT_AUTO_RADIUS);
-    const r = boundedDimension(tube, 'outerRadius', b);
+    const r = outerRadius(tube);
     const wall = boundedDimension(tube, 'thickness', thickness);
     return r > 0 ? Math.max(r - wall, 0) : UNRESOLVED;
   };
@@ -5516,7 +5623,13 @@ function makeAutoRadii(rocketEl: XmlElement, legacyAutoRadius: boolean): AutoRad
         return UNRESOLVED;
     }
   };
-  return { bodyTube, aft, fore, packed };
+  const lostAssemblyAnchor = (el: XmlElement, stored: number): boolean => {
+    const owner = pos.get(el)?.owner;
+    if (!legacyAutoRadius || !owner) return false;
+    const oldRadius = front(owner, new Set([el]));
+    return oldRadius > 0 && !noticeEqual(oldRadius, stored);
+  };
+  return { bodyTube, aft, fore, packed, lostAssemblyAnchor };
 }
 
 /**
@@ -6035,7 +6148,7 @@ function readSeparation(el: XmlElement, node: ComponentNode, configEl: XmlElemen
 /** The axial-position methods an .ork carries — the exporter's closed set for `method=`/`type=`. */
 const AXIAL_METHODS: readonly string[] = ['top', 'middle', 'bottom', 'absolute'];
 
-function readPosition(el: XmlElement, notes: string[]): ComponentPosition | undefined {
+function readPosition(el: XmlElement, notes?: string[]): ComponentPosition | undefined {
   // Desktop applies both modern and legacy setters in document order.
   let invalidMethodNoted = false;
   return replayXml<ComponentPosition | null>(el, Array.from(el.children).filter(field => field.tagName === 'axialoffset' || field.tagName === 'position'), null, (raw, off, previous) => {
@@ -6043,10 +6156,10 @@ function readPosition(el: XmlElement, notes: string[]): ComponentPosition | unde
     if (!Number.isFinite(offset)) return undefined;
     const method = [off.getAttribute('method'), off.getAttribute('type')].map(m => m?.trim()).find(m => m !== undefined && AXIAL_METHODS.includes(m));
     if (!method) {
-      if (!invalidMethodNoted) cautionNote(notes, 'I21.axial-position', `“${noteField(text(el, ':scope > name', notes) ?? el.tagName)}”: invalid or missing axial position method, or a method unsupported by the app; the previous or default position was kept. Check part placement before flying.`);
+      if (notes && !invalidMethodNoted) cautionNote(notes, 'I21.axial-position', `“${noteField(text(el, ':scope > name', notes) ?? el.tagName)}”: invalid or missing axial position method, or a method unsupported by the app; the previous or default position was kept. Check part placement before flying.`);
       invalidMethodNoted = true;
       return previous;
     }
     return { method: method as ComponentPosition['method'], offset };
-  }, off => invalidNumberNote(el, off.tagName, notes, 'keeping the previous or default position')) ?? undefined;
+  }, off => { if (notes) invalidNumberNote(el, off.tagName, notes, 'keeping the previous or default position'); }) ?? undefined;
 }

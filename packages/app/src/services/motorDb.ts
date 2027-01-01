@@ -1395,13 +1395,18 @@ function writtenCdx1Motors(names: RasaeroMotorNames, catalogue: MotorDbEntry[], 
   return byName;
 }
 
-export function rasaeroCaseMotorIds(entry: MotorMatchContext['rasaeroCase'], catalogue = getCatalogue()): string[] | undefined {
+function rasaeroCaseCandidates(entry: MotorMatchContext['rasaeroCase'], catalogue: MotorDbEntry[]) {
   if (!entry || !rasaeroNames) return undefined;
   const written = writtenCdx1Motors(rasaeroNames, catalogue, entry.maker).get(entry.name);
   if (!written) return undefined;
   const listed = rasaeroNames.byMaker.get(entry.maker)?.filter(row => row.name === entry.name);
   const fitting = written.filter(row => listed?.some(name => fitsRasaeroCase(name, row.diameter, row.length)));
-  return (fitting.length ? fitting : written).map(row => row.motorId);
+  return { written, fitting };
+}
+
+export function rasaeroCaseMotorIds(entry: MotorMatchContext['rasaeroCase'], catalogue = getCatalogue()): string[] | undefined {
+  const candidates = rasaeroCaseCandidates(entry, catalogue);
+  return candidates && (candidates.fitting.length ? candidates.fitting : candidates.written).map(row => row.motorId);
 }
 
 /**
@@ -1427,22 +1432,25 @@ export function matchDbMotor(
   identity: MotorMatchIdentity = {},
 ): DbMotorMatch | null {
   if (outcome) outcome.conflict = false;
-  const match = (rows: MotorDbEntry[], name = designation, status = outcome) =>
-    matchDbMotorRows(name, diameterMm, rows, manufacturer, context, units, status, identity, motors);
-  const listedIds = context?.source === 'rasaero' ? rasaeroCaseMotorIds(context.rasaeroCase, motors) : undefined;
-  if (listedIds?.length) {
-    const written = motors.filter(m => listedIds.includes(m.motorId));
+  const match = (rows: MotorDbEntry[], name = designation, status = outcome, settledCaseId?: string) =>
+    matchDbMotorRows(name, diameterMm, rows, manufacturer, context, units, status, identity, motors, settledCaseId);
+  const candidates = context?.source === 'rasaero' ? rasaeroCaseCandidates(context.rasaeroCase, motors) : undefined;
+  if (candidates) {
+    const { fitting } = candidates;
+    const listedIds = new Set((fitting.length ? fitting : candidates.written).map(row => row.motorId));
+    const written = motors.filter(m => listedIds.has(m.motorId));
+    const settledCaseId = written.length === 1 && fitting.length === 1 ? fitting[0]!.motorId : undefined;
     if (written.length) {
-      const ranked = match(written);
+      const ranked = match(written, designation, outcome, settledCaseId);
       if (ranked) {
         // CDX1-NAMES-2: keep the original matcher advice when case evidence picks the same motor.
-        const legacy = match(motors, designation, {});
+        const legacy = match(motors, designation, {}, settledCaseId);
         return legacy?.motor.motorId === ranked.motor.motorId ? legacy : ranked;
       }
       if (outcome?.conflict) return null;
       // CDX1-NAMES-2: an unranked alias still identifies its sole written row.
       // Use its catalogue spelling so the common matcher can report advice.
-      if (written.length === 1) return match(written, written[0]!.designation);
+      if (written.length === 1) return match(written, written[0]!.designation, outcome, settledCaseId);
     }
   }
   return match(motors);
@@ -1458,6 +1466,7 @@ function matchDbMotorRows(
   outcome: { conflict?: boolean } | undefined,
   identity: MotorMatchIdentity,
   versionCatalogue: MotorDbEntry[],
+  settledCaseId: string | undefined,
 ): DbMotorMatch | null {
   const want = designation.trim().toLowerCase();
   if (!want) return null;
@@ -1493,10 +1502,9 @@ function matchDbMotorRows(
     if (target && fits(target) && equivalentG80(whole.motor, target)) whole.curveEquivalent = target;
   }
   const policyReason = (reason: string) => {
-    // Drop a policy warning only when a length sentence replaces it: the length
-    // picked the row, or a considered row fits the file length (motorLengthNote
-    // names it). A contradicting length with no fitting row keeps the warning.
-    if (whole && !whole.lengthPicked && !whole.lengthAlternatives?.length) {
+    // A unique fitting RASAero list entry or a length-based receipt settles
+    // or explains these historical name collisions.
+    if (whole && whole.motor.motorId !== settledCaseId && !whole.lengthPicked && !whole.lengthAlternatives?.length) {
       whole.reason = [whole.reason, reason].filter(Boolean).join(' ');
     }
   };

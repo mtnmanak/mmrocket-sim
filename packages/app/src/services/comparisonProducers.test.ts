@@ -1501,7 +1501,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rasaeroConfigMass.test covers weight, CG, both, a refused figure and hand entry.
     // E5-2: 314 -> 316, two references to the stage below in the Never save note.
     // These describe the engine slots in the file. No measured threshold changes.
-    'services/rasaeroFile.ts': 316,
+    // D30 F4-2 adds the Location selector. importRemainders.test covers absence and a stated zero.
+    'services/rasaeroFile.ts': 317,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,
@@ -1553,7 +1554,11 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Row 227 reads the per-motor choice on the delay leaf. digestPick.test covers its round trip.
     // Lane B coalesces wind selector replay and distinguishes readable nozzle exits.
     // The XML shape, wind-order and nozzle fallback cases are covered by the ORK tests.
-    'services/orkFile.ts': 579,
+    // D30 adds automatic packing and axial placement reads and the AGL aim disclosure.
+    // importRemainders.test covers matching and differing bearings and the packing and placement boundaries.
+    // D30-4 round 2 reports when a legacy packing adjustment reaches the existing length limit.
+    // importRemainders.test covers capped packing and both setter orders.
+    'services/orkFile.ts': 583,
     // OR-EXPR-1: the entry limit and the text lengths of desktop's custom expressions. documentExpressions.test
     // covers each length and the 100-entry limit. No measured pair.
     'services/documentExpressions.ts': 3,
@@ -1653,7 +1658,13 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // Lane B covers zero and negative transition fin dimensions and the two automatic
     // ring-bore cases in rocksimFile.audit.test and formatLoss.test.
     // S13a-5-3 names the ring's outside diameter cap. The payload-tube round trip checks the capped bore.
-    'services/rocksimFile.ts': 360,
+    // D30 adds the source-stage advice and compares stated overhangs with the tube.
+    // importRemainders.test covers the valid source, a detached source and equal or differing overhangs.
+    // D30-4 round 2 filters the overhang caution by mount identity and a 10 mm
+    // floor. importRemainders.test covers both sides and an explicit zero.
+    'services/rocksimFile.ts': 361,
+    // D30 F4-1 shares the existing empty-stage advice with CDX1. "Below" refers to a stage.
+    'services/importNotes.ts': 4,
     'services/runConfiguration.ts': reviewedCensus.app['services/runConfiguration.ts'] + 1,
     'services/statedGuides.ts': 3,
     'services/rocksimMotorEvidence.ts': 3,

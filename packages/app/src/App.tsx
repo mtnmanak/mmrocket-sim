@@ -381,12 +381,13 @@ type FileNote = HeldNote & {
 
 /** A motor answer can replace the answered records and recalculate ignition on other mounts. */
 type MotorAnswerMountChanges = { mountIds: string[]; ignitionIds: string[] };
+type MotorAnswerConfigChanges = MotorAnswerMountChanges & { nozzleIds: string[]; stagingNotesChanged: boolean };
 
 /** The history entries hold the motor records on both sides of these edits. */
 type MotorHistoryRevision = {
   correction?: { previous: MotorHistoryRevision; mountIds: string[]; configId: string | null };
   answer?: MotorAnswerMountChanges & { previous: MotorHistoryRevision; configId: string | null;
-    configs: Map<string, MotorAnswerMountChanges & { nozzleIds: string[] }> };
+    configs: Map<string, MotorAnswerConfigChanges> };
   curve?: { previous: MotorHistoryRevision; mountId: string; configId: string | null;
     motorId: string; fileThrusts: number[]; asFiled: boolean };
 };
@@ -617,7 +618,7 @@ export function App() {
   const motorAnswerRevision = useRef<MotorHistoryRevision>({});
   const restoringMotors = useRef<Record<string, MountMotor> | null>(null);
   const [openMotorQuestion, setMotorQuestionState] = useState<{ identities: OpenMotorIdentity[]; openId: number; generation: number;
-    rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'> } | null>(null);
+    stagingImport?: Pick<ImportedDesign, 'rktStaging' | 'configs' | 'sourceFormat'> } | null>(null);
   const motorQuestionPending = useRef(false);
   const setOpenMotorQuestion = (question: typeof openMotorQuestion) => {
     // File reading can finish before React commits the question it opened.
@@ -758,7 +759,10 @@ export function App() {
             const unmatched = Object.values(refs).map(ref => ref.designation);
             return { ...c, motors, unmatchedRefs: unmatched.length || old.unmatchedRefs ? refs : undefined,
               unmatched: unmatched.length || old.unmatched ? unmatched : undefined,
-              nozzles: Object.keys(nozzles).length || old.nozzles ? nozzles : undefined };
+              nozzles: Object.keys(nozzles).length || old.nozzles ? nozzles : undefined,
+              ...(changes.stagingNotesChanged ? {
+                stageMassNotes: old.stageMassNotes, stageMassNoteKinds: old.stageMassNoteKinds,
+              } : {}) };
           }
           if (correction) {
             if (correction.configId !== c.id) return c;
@@ -4565,7 +4569,9 @@ export function App() {
       const identities = collectOpenMotorIdentities(imported, resolved, plan.snapshot);
       setOpenMotorQuestion(identities.length ? {
         identities, openId, generation: documentGeneration.current,
-        ...(imported.rktStaging ? { rocksim: { rktStaging: imported.rktStaging, configs: imported.configs } } : {}),
+        ...(imported.rktStaging || imported.sourceFormat === 'cdx1' ? { stagingImport: {
+          rktStaging: imported.rktStaging, configs: imported.configs, sourceFormat: imported.sourceFormat,
+        } } : {}),
       } : null);
       const storedCount = imported.storedSimulations?.length ?? 0;
       setImportedDocument(summaryDocument(imported));
@@ -6313,9 +6319,9 @@ export function App() {
         <OpenMotorDialog key={openMotorQuestion.openId} identities={openMotorQuestion.identities}
           onLater={() => setOpenMotorQuestion(null)}
           onApply={async choices => {
-            const { identities, generation, rocksim } = openMotorQuestion;
+            const { identities, generation, stagingImport } = openMotorQuestion;
             const next = await applyOpenMotorChoices({ tree, mountMotors, savedConfigs, unmatchedRefs },
-              activeConfigId, identities, choices, undefined, prefs.units, rocksim);
+              activeConfigId, identities, choices, undefined, prefs.units, stagingImport);
             if (documentGeneration.current !== generation) return;
             // The chosen motor and its back-out are one undo step (audit 2026-10-11, S2-2).
             const chosenTree = refreshOpenMotorFileIds(treeRef.current, next, activeConfigId, identities);
@@ -6328,13 +6334,17 @@ export function App() {
               if (!mounts) answered.set(configId, mounts = new Set());
               mounts.add(mountId);
             }
-            const configs = new Map<string, MotorAnswerMountChanges & { nozzleIds: string[] }>();
+            const configs = new Map<string, MotorAnswerConfigChanges>();
             for (const config of next.savedConfigs) {
               const before = savedConfigs.find(row => row.id === config.id);
               if (!before) continue;
               const changes = changedAnswerMounts(before.motors, config.motors, before.unmatchedRefs, config.unmatchedRefs, answered.get(config.id));
               const nozzleIds = changedMotorEntries(before.nozzles, config.nozzles);
-              if (changes.mountIds.length || changes.ignitionIds.length || nozzleIds.length) configs.set(config.id, { ...changes, nozzleIds });
+              const stagingNotesChanged = config.stageMassNotes !== before.stageMassNotes
+                || config.stageMassNoteKinds !== before.stageMassNoteKinds;
+              if (changes.mountIds.length || changes.ignitionIds.length || nozzleIds.length || stagingNotesChanged) {
+                configs.set(config.id, { ...changes, nozzleIds, stagingNotesChanged });
+              }
             }
             const answerRevision: MotorHistoryRevision = { answer: {
               previous: motorAnswerRevision.current, configId: activeConfigId, configs,
