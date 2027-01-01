@@ -29,6 +29,7 @@ import * as flownNozzles from './services/flownNozzles.js';
 import { importOrk } from './services/orkFile.js';
 import * as orkFiles from './services/orkFile.js';
 import * as saveFiles from './services/saveFile.js';
+import * as swUpdate from './services/swUpdate.js';
 import * as workspace from './hooks/useWorkspaceTab.js';
 import type { SessionState } from './services/session.js';
 import { PHYSICS_REVISION, type SimRun } from './services/simReport.js';
@@ -793,6 +794,25 @@ describe('S5-1 workspace drafts', () => {
     expect(notes(host)?.value).toBe('');
   }, 30000);
 
+  it('v0.298 r3 releases Add and Edit when leaving an untouched real-flight draft', async () => {
+    const host = await start();
+    await fly(host, 1);
+    await click(panel(host), 'Add a real flight');
+    await type(input(panel(host), 'Apogee'), '125');
+    await waitFor(() => !button(panel(host), 'Save real flight').disabled, 'the comparison replay');
+    await click(panel(host), 'Save real flight');
+    await fly(host, 2);
+    await openHistory(host);
+    await click(panel(host), 'Add a real flight');
+    const other = history!.runs.findIndex(run => run.id !== history!.selectedId);
+    await act(async () => host.querySelectorAll<HTMLElement>('tr.motor-row')[other]!.click());
+    expect(notes(host)).toBeNull();
+    expect(button(panel(host), 'Add a real flight').disabled).toBe(false);
+    expect(button(panel(host), 'Edit').disabled).toBe(false);
+    await click(panel(host), 'Add a real flight');
+    expect(notes(host)?.value).toBe('');
+  }, 30000);
+
   it('keeps Edit across tabs and drops a deleted flight draft even if the record is restored before returning', async () => {
     const factory = vi.spyOn(realFlightStore, 'createRealFlightStore');
     try {
@@ -813,6 +833,7 @@ describe('S5-1 workspace drafts', () => {
       await act(async () => { await store.remove(record!.id); await store.import([record!]); });
       await openTab(host, 'Results');
       expect(notes(host)).toBeNull();
+      expect(panel(host).querySelector('[role="status"]')?.textContent).toContain('The edit draft was closed.');
       await click(panel(host), 'Edit');
       expect(notes(host)?.value).toBe('');
       await type(notes(host)!, 'Saved edit');
@@ -1008,6 +1029,47 @@ describe('S5-1 workspace drafts', () => {
     expect(layout(host)).toBeNull();
     expect(host.querySelector<HTMLSelectElement>('select[aria-label="Export layout"]')?.selectedOptions[0]?.textContent).toBe('Saved columns');
   }, 30000);
+
+  it.each(['real flight', 'revision', 'plot name', 'export layout'] as const)(
+    'v0.298 r3 asks before reloading with an unfinished %s', async source => {
+      const update = vi.spyOn(swUpdate, 'useSwUpdate').mockReturnValue({ kind: 'ready', applying: false, reloadRequired: true });
+      const apply = vi.spyOn(swUpdate, 'applyUpdate').mockResolvedValue(undefined);
+      const save = vi.spyOn(saveFiles, 'saveFile').mockImplementation(async (_data, opts) => ({ kind: 'downloaded', name: opts.suggestedName }));
+      try {
+        const host = await start();
+        if (source !== 'revision') await fly(host, 1);
+        await click(host, 'Save As / Export');
+        await click(host, 'Save .ork');
+        await waitFor(() => host.textContent?.includes('No unsaved changes') ?? false, 'the saved design');
+        const pressReload = () => act(async () => host.querySelector<HTMLButtonElement>('.version-update')!.click());
+        if (source === 'revision') {
+          await act(async () => host.querySelector<HTMLElement>('.design-notes summary')!.click());
+          await type(revision(host), 'Pending revision');
+        } else {
+          if (source === 'real flight') {
+            await click(panel(host), 'Add a real flight');
+            await pressReload();
+            expect(apply).toHaveBeenCalledOnce();
+            await type(notes(host)!, 'Pending real flight');
+            expect(apply.mock.calls[0]![0]!()).toBe(false);
+            apply.mockClear();
+            await openTab(host, 'Design');
+          } else if (source === 'plot name') {
+            await type(plot(host), 'Pending plot');
+          } else {
+            await click(host, 'New layout');
+            await type(layout(host)!, 'Pending layout');
+            await openTab(host, 'Design');
+          }
+        }
+        await pressReload();
+        expect(host.querySelector('.reload-confirmation')?.textContent).toContain('Reloading will discard your unfinished text.');
+        expect(apply).not.toHaveBeenCalled();
+        await click(host, 'Apply update and reload anyway');
+        expect(apply).toHaveBeenCalledOnce();
+        expect(apply.mock.calls[0]![0]!()).toBe(true);
+      } finally { save.mockRestore(); apply.mockRestore(); update.mockRestore(); }
+    }, 30000);
 
   it('keeps the fin alignment jig clearance when the Design tab closes', async () => {
     const host = await start();

@@ -16,7 +16,7 @@ export function SavedFlightPlots({ current, onApply, draftStore }: {
   const plots = prefs.flightPlots ?? [];
   const [localDraft] = useState(() => createDraftStore<PlotNameDraft | undefined>(undefined));
   const drafts = draftStore ?? localDraft;
-  const draft = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
+  const draft = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
   const chosen = draft?.chosen ?? '';
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');

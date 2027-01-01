@@ -620,7 +620,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
    * unreadable is collected here and reported once per tag at the end, the
    * same `notes` mechanism every other lossy branch in this importer uses.
    */
-  const num = (el: XmlElement, tag: string, fb: number, integer = false): number => {
+  const num = (el: XmlElement, tag: string, fb: number, integer = false, reportUnreadable = true): number => {
     let value = fb;
     // Replay direct fields in order, retaining the previous valid setter.
     // Keep the last-valid/leaf-only read and its receipt together so they
@@ -634,7 +634,7 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
       const valid = Number.isFinite(parsed) && (!integer
         || (/^[+-]?\d+$/.test(raw) && parsed >= -2147483648 && parsed <= 2147483647));
       if (valid) value = parsed;
-      else if (!unreadable.has(tag)) unreadable.set(tag, noteField(raw, 40) || '(blank)');
+      else if (reportUnreadable && !unreadable.has(tag)) unreadable.set(tag, noteField(raw, 40) || '(blank)');
     }
     return value;
   };
@@ -661,10 +661,10 @@ function readCdx1(data: ArrayBuffer | Uint8Array | string, opts: Cdx1ImportOptio
     const tipChord = num(finEl, 'TipChord', 2) / IN;
     const sweep = num(finEl, 'SweepDistance', 1) / IN;
     const height = num(finEl, 'Span', 2) / IN;
-    const hasLocation = finEl.querySelector(':scope > Location') !== null;
-    const locIn = num(finEl, 'Location', 0);
+    const locIn = num(finEl, 'Location', NaN, false, false);
+    const hasLocation = Number.isFinite(locIn);
     if (!hasLocation) cautionNote(notes, 'I21.cdx1-fin-location',
-      `The file gives no location for the fins on “${noteField(nameOr(parentNode, 'Part'))}”. The app places them flush with the back of that part. Check fin placement before flying.`);
+      `The file gives no usable location for the fins on “${noteField(nameOr(parentNode, 'Part'))}”. The app places them flush with the back of that part. Check fin placement before flying.`);
     // Fins on a transition/boat tail must be FREEFORM (same trapezoid
     // planform as points) — the kernel refuses trapezoid sets there, so the
     // desktop converts too.

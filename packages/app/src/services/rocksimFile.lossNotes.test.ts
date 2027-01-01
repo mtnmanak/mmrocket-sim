@@ -20,7 +20,8 @@ const fin = (tag: string, attached: string) => `<${tag}><Name>Wing</Name><RootCh
   <SemiSpan>40</SemiSpan><Thickness>3</Thickness><PointList>0,0|60,0|20,40|</PointList>
   <AttachedParts>${attached}</AttachedParts></${tag}>`;
 const flatten = (ns: ComponentNode[]): ComponentNode[] => ns.flatMap(n => [n, ...flatten(n.children ?? [])]);
-const withoutIds = (key: string, value: unknown) => key === 'id' ? undefined : value;
+// `rocksimImportedLength` (v0.298) only remembers which length the import gave a mass object; the digests below are older.
+const withoutIds = (key: string, value: unknown) => key === 'id' || key === 'rocksimImportedLength' ? undefined : value;
 const mass = (tree: Parameters<typeof engineTree>[0]) => {
   resetEngine();
   return OrkRocket.buildTree(engineTree(tree)).staticInfo().mass;

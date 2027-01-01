@@ -1224,6 +1224,7 @@ export function App() {
   useEffect(() => { void realFlightStore.load(); }, [realFlightStore]);
   const clearDocumentDrafts = () => {
     realFlightDrafts.set(undefined);
+    realFlightDrafts.deletedEdit.set(false);
     revisionDraft.set(emptyRevisionDraft());
     plotNameDraft.set(undefined);
     exportLayoutDraft.set(undefined);
@@ -1704,6 +1705,28 @@ export function App() {
     designWorkNow.current = hasDesignWork;
   });
   const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const unfinishedDrafts = useCallback(() => {
+    const flight = realFlightDrafts.getSnapshot()?.fields.getSnapshot();
+    return [flight?.hasInput ? flight : undefined, revisionDraft.getSnapshot().text,
+      plotNameDraft.getSnapshot()?.name, exportLayoutDraft.getSnapshot()];
+  }, [realFlightDrafts, revisionDraft, plotNameDraft, exportLayoutDraft]);
+  const hasUnfinishedDrafts = useCallback(() => unfinishedDrafts().some(Boolean), [unfinishedDrafts]);
+  const subscribeToUpdateDrafts = useCallback((listener: () => void) => {
+    if (!confirmUpdate) return () => {};
+    const subscribeToFlightFields = () => realFlightDrafts.getSnapshot()?.fields.subscribe(listener);
+    let unsubscribeFields = subscribeToFlightFields();
+    const unsubscribe = [
+      revisionDraft.subscribe(listener), plotNameDraft.subscribe(listener), exportLayoutDraft.subscribe(listener),
+      realFlightDrafts.subscribe(() => {
+        unsubscribeFields?.();
+        unsubscribeFields = subscribeToFlightFields();
+        listener();
+      }),
+    ];
+    return () => { unsubscribeFields?.(); unsubscribe.forEach(stop => stop()); };
+  }, [confirmUpdate, realFlightDrafts, revisionDraft, plotNameDraft, exportLayoutDraft]);
+  const unfinishedUpdateDrafts = useSyncExternalStore(subscribeToUpdateDrafts,
+    () => confirmUpdate && hasUnfinishedDrafts());
   const updateFocus = useFocusHandoff<'keep-working'>();
   const [waitingForSaveToReload, setWaitingForSaveToReload] = useState(false);
   const holdReloadForSave = () => {
@@ -1726,7 +1749,8 @@ export function App() {
       : pendingMotorChoices.length ? 'The selected motor is still loading. Reloading now will discard this choice.' : null;
   // The question before an update goes with its last reason, as when the motor that it waited for has failed to load.
   const updateQuestion = useRef<HTMLSpanElement>(null);
-  const updateQuestionStands = pendingMotorChoices.length > 0 || dirty || sessionConflict || (hasDesignWork && heldSession() !== null);
+  const updateQuestionStands = unfinishedUpdateDrafts || pendingMotorChoices.length > 0 || dirty
+    || sessionConflict || (hasDesignWork && heldSession() !== null);
   useEffect(() => {
     if (!confirmUpdate || updateQuestionStands) return;
     if (updateQuestion.current?.contains(document.activeElement)) versionBadgeButton.current?.focus();
@@ -1744,7 +1768,9 @@ export function App() {
     }
     // Decide before SKIP_WAITING changes the worker for every tab. A cancelled
     // beforeunload after activation is too late to keep this build's chunks.
-    if (!confirmed && (motorChoicePending() || dirty || sessionConflicted() || (hasDesignWork && heldSession() !== null))) {
+    const approvedDrafts = unfinishedDrafts();
+    if (!confirmed && (approvedDrafts.some(Boolean) || motorChoicePending() || dirty
+      || sessionConflicted() || (hasDesignWork && heldSession() !== null))) {
       if (confirmUpdate) updateQuestion.current?.querySelector('button')?.focus();
       else updateFocus.handTo('keep-working');
       setConfirmUpdate(true);
@@ -1763,6 +1789,7 @@ export function App() {
     void applyUpdate(() => !autosaveReplacementUnmounted.current && !reloadActivity.current
       && openModalCount() === 0
       && !isSavingFile() && !flightWorkInProgress()
+      && unfinishedDrafts().every((draft, i) => !draft || draft === approvedDrafts[i])
       && [...motorChoices.current.values()].every(choice => approvedChoices.has(choice))
       && generation === documentGeneration.current && flights === flightCount.current
       && outgoingTree === treeRef.current && mark === committedDesign.current.mark
@@ -1772,11 +1799,12 @@ export function App() {
   // Dirty stops changing with App; the crash panel's conflict/held design stays live.
   useEffect(() => setReloadHold(() => holdReloadNow.current || openModalCount() > 0 || sessionConflicted()
     || (designWorkNow.current && heldSession() !== null) || pageActivity.importsInProgress() > 0
-    || motorQuestionPending.current || motorChoicePending() || flightWorkInProgress(),
-    () => dirtyReloadNow.current || sessionConflicted() || motorChoicePending() || (designWorkNow.current && heldSession() !== null),
+    || motorQuestionPending.current || motorChoicePending() || flightWorkInProgress() || hasUnfinishedDrafts(),
+    () => dirtyReloadNow.current || sessionConflicted() || motorChoicePending() || hasUnfinishedDrafts()
+      || (designWorkNow.current && heldSession() !== null),
     () => holdReloadNow.current || sessionConflicted() || (designWorkNow.current && heldSession() !== null)
-      || pageActivity.importsInProgress() > 0 || motorChoicePending() || flightWorkInProgress(),
-    () => openInProgressNow.current || motorQuestionPending.current), [flightWorkInProgress, motorChoicePending]);
+      || pageActivity.importsInProgress() > 0 || motorChoicePending() || flightWorkInProgress() || hasUnfinishedDrafts(),
+    () => openInProgressNow.current || motorQuestionPending.current), [flightWorkInProgress, motorChoicePending, hasUnfinishedDrafts]);
   useEffect(() => {
     if (startupSettled && pendingMotorChoices.length === 0) void settleReloadHold();
   }, [startupSettled, pendingMotorChoices.length]);
@@ -5769,6 +5797,7 @@ export function App() {
                 on and throw focus back to the document. */}
             <span className="version-check" aria-live="polite">
               {confirmUpdate && <span className="reload-confirmation" ref={updateQuestion}>
+                {unfinishedUpdateDrafts && <>Reloading will discard your unfinished text.{' '}</>}
                 {pendingMotorChoices.length > 0 && <>The selected motor is still loading. Reloading now will discard this choice.{' '}</>}
                 {(dirty || sessionConflict || (hasDesignWork && heldSession() !== null)) && <>
                   Save this tab’s design as an .ork file before applying the update.

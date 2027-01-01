@@ -745,6 +745,10 @@ function scaleNode(n: ComponentNode, k: number, notes?: string[], units?: UnitSe
   const fixed = FIXED_SIZE.has(type);
   const out: ComponentNode = { ...n };
   delete out['fileMotorIds'];
+  if (type === 'masscomponent') {
+    delete out['rocksimLen'];
+    delete out['rocksimImportedLength'];
+  }
   if (n['motorMount'] === true) out['fileMotorIds'] = [];
   const marked = includedMotorFigures(n);
 

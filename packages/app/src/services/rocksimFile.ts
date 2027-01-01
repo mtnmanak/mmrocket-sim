@@ -313,17 +313,14 @@ interface RktStaging {
 
 export type RktImportResult = LayeredOrkImportResult & { rktStaging?: RktStaging };
 
-function rocksimIgnitionSourceNotes(tree: RocketTree, motors: Record<string, OrkMotorRef>,
-  stageOfMount: Readonly<Record<string, number>>, ignitions: Readonly<Record<string, IgnitionTuple>>,
-  matched?: Readonly<Record<string, MountMotor>>, emptied?: ReadonlySet<string>): string[] {
-  const notes: string[] = [];
-  if (!hasParallelStage(tree)) return notes;
+function rocksimIgnitionSourceCheck(tree: RocketTree, entries: [string, OrkMotorRef][],
+  stageOfMount: Readonly<Record<string, number>>,
+  matched?: Readonly<Record<string, MountMotor>>, emptied?: ReadonlySet<string>) {
+  if (!hasParallelStage(tree)) return () => false;
   const owners = kernelStageIdByNode(tree);
-  const entries = Object.entries(motors);
   const byOwner = new Map<string | undefined, Set<string | undefined>>();
-  for (const [id, ref] of entries) {
-    const event = ignitions[id]?.event ?? ref.ignitionEvent;
-    if ((event !== 'ejectioncharge' && event !== 'burnout') || emptied?.has(id) || (matched && !overrideFor(matched, id))) continue;
+  return (id: string, event: IgnitionTuple['event']) => {
+    if (matched && !overrideFor(matched, id)) return false;
     const owner = owners.get(id);
     let sourceIds = byOwner.get(owner);
     if (!sourceIds) {
@@ -333,8 +330,7 @@ function rocksimIgnitionSourceNotes(tree: RocketTree, motors: Record<string, Ork
     const nominalBelow = (overrideFor(stageOfMount, id) ?? 0) + 1;
     const wrongSource = entries.some(([other]) =>
       overrideFor(stageOfMount, other) === nominalBelow && !sourceIds.has(owners.get(other)));
-    if (!wrongSource) continue;
-    const hasSource = entries.some(([other, source]) => {
+    return wrongSource && !entries.some(([other, source]) => {
       if (!sourceIds.has(owners.get(other)) || emptied?.has(other)) return false;
       const loaded = overrideFor(matched, other);
       if (matched && !loaded) return false;
@@ -342,16 +338,17 @@ function rocksimIgnitionSourceNotes(tree: RocketTree, motors: Record<string, Ork
         ? loaded.meta.autoDelay || Number.isFinite(loaded.spec.ejectionDelay)
         : source.autoDelay || Number.isFinite(source.delay));
     });
-    if (!hasSource) cautionNote(notes, 'I11.rocksim-ignition-source',
-      `Motor “${noteField(ref.designation)}” waits for ${event === 'burnout' ? 'burnout' : 'an ejection charge'}. The file places the source motor on a stage that cannot trigger this motor. Check staging on Motors & Configuration before flying.`);
-  }
-  return notes;
+  };
 }
 
-function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Readonly<Record<string, number>>,
+function stageIgnitions(tree: RocketTree, motors: Record<string, OrkMotorRef>, stageOfMount: Readonly<Record<string, number>>,
   sentinelKind: (id: string) => RktDelayKind | undefined, stagingNotes: string[],
-  matched?: Readonly<Record<string, MountMotor>>, emptied?: ReadonlySet<string>,
-  charge?: (length: number) => void): Record<string, IgnitionTuple> {
+  { matched, emptied, charge, sourceMotors = matched }: {
+    matched?: Readonly<Record<string, MountMotor>>;
+    emptied?: ReadonlySet<string>;
+    charge?: (length: number) => void;
+    sourceMotors?: Readonly<Record<string, MountMotor>>;
+  } = {}): Record<string, IgnitionTuple> {
   // S1b-b6: re-resolving the staging after motor matching uses this same writer.
   const seenCautions = new Set(stagingNotes);
   const stageCaution = (kind: string, text: string) => {
@@ -361,6 +358,7 @@ function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Reado
     cautionNote(stagingNotes, kind, text);
   };
   const entries = Object.entries(motors);
+  const lacksSource = rocksimIgnitionSourceCheck(tree, entries, stageOfMount, sourceMotors, emptied);
   const lowest = Math.max(...entries.map(([id]) => overrideFor(stageOfMount, id) ?? 0));
   const ignitions: Record<string, IgnitionTuple> = lookupTable({});
   for (const [id, ref] of entries) {
@@ -390,10 +388,14 @@ function stageIgnitions(motors: Record<string, OrkMotorRef>, stageOfMount: Reado
     }
     const delays = new Set(below.map(m => m.delay));
     const [shared] = delays;
-    if (delays.size === 1 && shared !== undefined && Number.isFinite(shared)) {
-      ignitions[id] = { event: 'ejectioncharge', delay: ig };
-    } else {
-      ignitions[id] = { event: 'burnout', delay: ig };
+    const event = delays.size === 1 && shared !== undefined && Number.isFinite(shared) ? 'ejectioncharge' : 'burnout';
+    ignitions[id] = { event, delay: ig };
+    if (lacksSource(id, event)) {
+      stageCaution('I11.rocksim-ignition-source',
+        `“${noteField(ref.designation)}”: RockSim counts its ${ig} s ignition delay from the separation of the stage below. The app's imported setting waits for ${event === 'burnout' ? 'burnout' : 'an ejection charge'}. The motor named below cannot trigger this motor, and no other loaded motor can. Check staging on Motors & Configuration before flying.`);
+      continue;
+    }
+    if (event === 'burnout') {
       const unresolved = below.some(m => m.unresolved);
       const plugged = below.every(m => !m.unresolved && !Number.isFinite(m.delay));
       if (unresolved) {
@@ -524,21 +526,22 @@ export function resolveRktStaging(staging: RktStaging, tree: RocketTree, cfg: Or
       || (!previous && kindOf(id) === 'every-unmatched');
   });
   const updateIgnitions = !!emptied || changed(matched, previouslyMatched);
+  const previous = previouslyMatched && changed(previouslyMatched) ? previouslyMatched : undefined;
   if (!updateIgnitions) {
-    const previousNotes = rocksimIgnitionSourceNotes(tree, cfg.motors, staging.stageOfMount, {}, previouslyMatched);
-    const notes = rocksimIgnitionSourceNotes(tree, cfg.motors, staging.stageOfMount, {}, matched);
+    if (!hasParallelStage(tree)) return undefined;
+    const previousNotes: string[] = [];
+    const notes: string[] = [];
+    stageIgnitions(tree, cfg.motors, staging.stageOfMount, kindOf, previousNotes, { matched: previous, sourceMotors: previouslyMatched });
+    stageIgnitions(tree, cfg.motors, staging.stageOfMount, kindOf, notes, { matched: previous, sourceMotors: matched });
     return previousNotes.join('\n') === notes.join('\n') ? undefined : { ignitions: {}, notes, previousNotes };
   }
 
-  const previous = previouslyMatched && changed(previouslyMatched) ? previouslyMatched : undefined;
   const previousNotes = sentinelNotesFor(cfg, sentinelFor, previous, staging.legacyDefaults);
-  const priorIgnitions = stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, previousNotes, previous);
-  appendNotes(previousNotes, rocksimIgnitionSourceNotes(tree, cfg.motors, staging.stageOfMount, priorIgnitions, previouslyMatched));
+  stageIgnitions(tree, cfg.motors, staging.stageOfMount, kindOf, previousNotes, { matched: previous, sourceMotors: previouslyMatched });
   const kept = emptied?.size ? { ...cfg, motors: Object.fromEntries(
     Object.entries(cfg.motors).filter(([id]) => !emptied.has(id))) } : cfg;
   const notes = sentinelNotesFor(kept, sentinelFor, matched, staging.legacyDefaults);
-  const ignitions = stageIgnitions(cfg.motors, staging.stageOfMount, kindOf, notes, matched, emptied);
-  appendNotes(notes, rocksimIgnitionSourceNotes(tree, cfg.motors, staging.stageOfMount, ignitions, matched, emptied));
+  const ignitions = stageIgnitions(tree, cfg.motors, staging.stageOfMount, kindOf, notes, { matched, emptied });
   return { ignitions, notes, previousNotes };
 }
 
@@ -3239,6 +3242,8 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const refusedBottom = new Set<OrkFlightConfig>();
   const foldedSources = new Map<OrkFlightConfig, { label: string; number: number }[]>();
   const foldedDiagnostics = new Map<OrkFlightConfig, string[]>();
+  type OverhangGroup = { source: string; stated: number; tube: number; mounts: Set<ComponentNode> };
+  const foldedOverhangs = new Map<OrkFlightConfig, Map<string, OverhangGroup>>();
   const seenSets = new Map<string, OrkFlightConfig[]>();
   const recordAssignments = (configId: string, assignments?: Map<number, string>): void => {
     if (assignments) for (const [ordinal, mountId] of assignments) motorAssignments!.set(ordinal, { configId, mountId });
@@ -3287,7 +3292,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     }
     const cfgMotors: Record<string, OrkMotorRef> = {};
     const mountNotes: string[] = [];
-    const overhangNotes = new Set<string>();
+    const overhangs = new Map<string, OverhangGroup>();
     const assignments = engineOrdinals && new Map<number, string>();
     for (const es of motorLoadoutRefusal ? [] : g.sets) {
       const ref = readEngineSet(es);
@@ -3295,15 +3300,16 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         cfgMotors[ref.mountId] = ref;
         if (engineOrdinals) assignments!.set(engineOrdinals.get(es)!, ref.mountId);
         const mount = namedMount(es);
-        const statedOverhang = num(es, 'EngineOverhang', NaN) / LEN;
-        if (mount && mount.id === ref.mountId && Number.isFinite(statedOverhang)) {
+        const statedMm = num(es, 'EngineOverhang', NaN);
+        if (mount && mount.id === ref.mountId && Number.isFinite(statedMm) && statedMm !== 0.5 && statedMm !== 0.50038) {
+          const statedOverhang = statedMm / LEN;
           const tubeOverhang = nnum(mount, 'motorOverhang', 0);
-          // Under 10 mm the motor's place hardly moves the balance, and RockSim can round the
-          // simulation's copy: many files differ by a few millimetres. Say nothing then.
-          if (Math.abs(tubeOverhang - statedOverhang) >= 10 / LEN) {
-            overhangNotes.add(`${source} gives “${noteField(nameOr(mount, 'Motor mount'))}” a motor overhang of `
-              + `${noticeQuantity('length', statedOverhang, units, { against: tubeOverhang })}. The app uses the tube's `
-              + `${noticeQuantity('length', tubeOverhang, units, { against: statedOverhang })} in every configuration. Check where the motor sits before flying.`);
+          // Allow for rounding of the subtraction at the 10 mm boundary.
+          if (Math.abs(tubeOverhang - statedOverhang) + 1e-12 >= 10 / LEN) {
+            const pair = `${statedOverhang}:${tubeOverhang}`;
+            const group = overhangs.get(pair) ?? { source, stated: statedOverhang, tube: tubeOverhang, mounts: new Set<ComponentNode>() };
+            group.mounts.add(mount);
+            overhangs.set(pair, group);
           }
         }
         if (choseFromSeveralMounts.has(es)) {
@@ -3315,7 +3321,6 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         }
       }
     }
-    for (const note of overhangNotes) cautionNote(mountNotes, 'I12.rocksim-overhang', chargedNote(note));
     const entries = Object.entries(cfgMotors);
     if (entries.length === 0 && !motorLoadoutRefusal) continue;
     engineSims++;
@@ -3413,6 +3418,18 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
       foldedSources.get(same)!.push({ label, number: g.number! });
       const diagnostics = foldedDiagnostics.get(same)!;
       appendNotes(diagnostics, mountNotes);
+      const keptOverhangs = foldedOverhangs.get(same)!;
+      for (const [pair, group] of overhangs) {
+        const kept = keptOverhangs.get(pair);
+        if (kept) {
+          for (const mount of group.mounts) {
+            if (!kept.mounts.has(mount)) kept.source = 'The file';
+            kept.mounts.add(mount);
+          }
+        } else {
+          keptOverhangs.set(pair, group);
+        }
+      }
       diagnostics.push(...pluggedNotes);
       if (g.number !== null) {
         const own = simulationRecoveryNotes[g.number - 1]!;
@@ -3456,6 +3473,7 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
     seenSets.set(key, [...(seenSets.get(key) ?? []), cfg]);
     foldedSources.set(cfg, []);
     foldedDiagnostics.set(cfg, mountNotes);
+    foldedOverhangs.set(cfg, overhangs);
     cfgSim.set(cfg, { number: g.number, name, label: g.number === null ? `The motors listed outside the file's simulations${quoted}` : source });
     if (motorLoadoutRefusal && (g.sets.some(es => text(es, ':scope > EngineCode')
       && stageOfSet(es) === components.length - 1)
@@ -3481,15 +3499,19 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
   const simLabel = (c: OrkFlightConfig): string => cfgSim.get(c)!.label;
   const stagingNotes = new Map<OrkFlightConfig, string[]>();
   for (const cfg of configs) {
+    for (const { source, stated, tube, mounts } of foldedOverhangs.get(cfg)!.values()) {
+      const names = [...mounts].slice(0, 2).map(mount => `“${noteField(nameOr(mount, 'Motor mount'))}”`);
+      cautionNote(foldedDiagnostics.get(cfg)!, 'I12.rocksim-overhang', chargedNote(
+        `${source} gives ${showSample(names, mounts.size)} a motor overhang of `
+        + `${noticeQuantity('length', stated, units, { against: tube })}. The app uses the tube value of `
+        + `${noticeQuantity('length', tube, units, { against: stated })} in every configuration. Check where the motor sits before flying.`));
+    }
     const own: string[] = [];
-    for (const [id, ignition] of Object.entries(stageIgnitions(cfg.motors, stageIndex,
-      id => sentinelRefs.get(cfg.motors[id]!)?.kind, own, undefined, undefined, chargeNote))) {
+    for (const [id, ignition] of Object.entries(stageIgnitions({ components }, cfg.motors, stageIndex,
+      id => sentinelRefs.get(cfg.motors[id]!)?.kind, own, { charge: chargeNote }))) {
       cfg.motors[id]!.ignitionEvent = ignition.event;
       cfg.motors[id]!.ignitionDelay = ignition.delay;
     }
-    const sourceNotes = rocksimIgnitionSourceNotes({ components }, cfg.motors, stageIndex, {});
-    chargeNoteLines(sourceNotes);
-    appendNotes(own, sourceNotes);
     for (const [id, ref] of Object.entries(cfg.motors)) {
       const noteCount = own.length;
       const ignition = { event: knownIgnitionEvent(ref.ignitionEvent) ?? 'automatic', delay: ref.ignitionDelay ?? 0 } satisfies IgnitionTuple;
@@ -5126,7 +5148,6 @@ export function exportRkt(input: RktExportInput): string {
   // its absolute angle, then restores the enclosing frame for siblings.
   let podAngle: number | null = null;
   let wroteFinCant = false;
-  let wroteSpillHole = false;
   const writtenFinRotation = (node: ComponentNode): number => {
     const rotation = finRotationForFile(nnum(node, 'rotation', 0));
     return podAngle === null ? rotation : reducePi(rotation + podAngle);
@@ -5555,7 +5576,6 @@ export function exportRkt(input: RktExportInput): string {
         emit(`<ChuteCount>${count}</ChuteCount>`);
         const hole = nnum(node, 'spillHoleDiameter', 0) / Math.sqrt(count) * LEN;
         emit(`<SpillHoleDia>${hole}</SpillHoleDia>`);
-        if (hole > 0) wroteSpillHole = true;
         emit('</Parachute>');
         break;
       }
@@ -5621,8 +5641,7 @@ export function exportRkt(input: RktExportInput): string {
         emit('<TypeCode>0</TypeCode>');
         // Keep the source Len for an untouched import, including a clamped one.
         const rawLength = numOpt(node, 'rocksimLen');
-        const importedLength = numOpt(node, 'rocksimImportedLength') ?? (rawLength === undefined ? undefined
-          : applyFieldLimit(fieldLimit('masscomponent', 'length')!, massObjectLengthInParent(rawLength, parent)));
+        const importedLength = numOpt(node, 'rocksimImportedLength') ?? bodyLen;
         const writtenLength = bodyLen === importedLength ? rawLength ?? bodyLen : bodyLen;
         emit(`<Len>${writtenLength * LEN}</Len>`);
         if (chargeLinks.has(node)) chargeOutputs.set(node, chargeOutputs.has(node) ? null : lines.length);
@@ -5753,7 +5772,6 @@ export function exportRkt(input: RktExportInput): string {
     emit(`</${slot}>`);
   }
   if (wroteFinCant) compatibilityNotes?.push('When reopening this .rkt, desktop OR drops fin cant, which can change how the rocket rolls.');
-  if (wroteSpillHole) compatibilityNotes?.push('When reopening this .rkt, desktop OR ignores parachute spill holes, which can slow the predicted descent.');
   emitRecovery('SimulationEventList');
   emit('</RocketDesign>');
   emit('</DesignInformation>');

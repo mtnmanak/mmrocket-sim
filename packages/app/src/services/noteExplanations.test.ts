@@ -114,7 +114,7 @@ it('explains every import note code the app can emit, wherever its producer live
   for (const file of readdirSync(new URL('..', import.meta.url), { recursive: true, encoding: 'utf8' })) {
     if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file) || /noteExplanations\.ts$/.test(file) || /[\\/]?changelog/.test(file)) continue;
     const source = readFileSync(new URL(`../${file.replace(/\\/g, '/')}`, import.meta.url), 'utf8');
-    for (const [code] of source.matchAll(/\bI\d{2}\.[a-z-]+\b/g)) codes.add(code);
+    for (const [code] of source.matchAll(/\bI\d{2}\.[a-z0-9-]+\b/g)) codes.add(code);
   }
   expect(codes.has('I03.ignored-components')).toBe(true);
   expect(codes.has('I05.mass-component-parts')).toBe(true); // from tree/
@@ -136,6 +136,8 @@ it('recognizes only explicit static tokens and typed import identities', () => {
   expect(staticWarningCode('[Warning.DISCONTINUITY]: "Tube"')).toBe('DISCONTINUITY');
   expect(staticWarningCode('"[Warning.DISCONTINUITY]": near a fin')).toBeUndefined();
   expect(importNoteCode('I03.left-out')).toBe('I03.left-out');
+  expect(importNoteCode('I21.cdx1-fin-location')).toBe('I21.cdx1-fin-location');
+  expect(explanationFor('I21.cdx1-fin-location').meaning).toContain('flush with the back');
   expect(importNoteCode('note')).toBeUndefined();
   expect(importNoteCode('config-applied')).toBeUndefined();
   expect(explanationFor('I03.left-out').remedy).toContain('missing parts');

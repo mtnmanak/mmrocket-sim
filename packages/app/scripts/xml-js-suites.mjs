@@ -22,6 +22,10 @@
  * Paths are relative to packages/app.
  */
 export const XML_JS_SUITES = [
+  // v0.298: D30-4 and D30-9 open and save through both parsers.
+  'src/services/exportCompatibility.test.ts',
+  'src/services/importRemainders.test.ts',
+  'src/services/rasaeroCaseWarning.test.ts',
   // Flight-log truth uses imported app examples as the engine inputs.
   'src/services/flightLog/coastReduction.test.ts',
   // RECOVERY-CHARGES-1: charge marks in both design formats and share links.

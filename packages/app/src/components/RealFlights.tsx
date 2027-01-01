@@ -27,17 +27,21 @@ interface FlightDraft {
   fields: ReturnType<typeof createRealFlightFormDraft>;
 }
 
+type FlightDraftStore = DraftStore<FlightDraft | undefined> & { deletedEdit: DraftStore<boolean> };
+
 function CancelParkedFlightDraft({ fields, onCancel }: {
   fields: FlightDraft['fields'];
   onCancel: (button: HTMLButtonElement) => void;
 }) {
-  const saving = useSyncExternalStore(fields.subscribe, () => fields.getSnapshot().saving);
+  const saving = useSyncExternalStore(fields.subscribe, () => fields.getSnapshot().saving, () => fields.getSnapshot().saving);
   return <button type="button" className="file-btn" disabled={saving}
     onClick={event => onCancel(event.currentTarget)}>Cancel draft</button>;
 }
 
-export function useRealFlightDrafts(store: RealFlightStore, supplied?: DraftStore<FlightDraft | undefined>) {
-  const [local] = useState(() => createDraftStore<FlightDraft | undefined>(undefined));
+export function useRealFlightDrafts(store: RealFlightStore, supplied?: FlightDraftStore) {
+  const [local] = useState<FlightDraftStore>(() => ({
+    ...createDraftStore<FlightDraft | undefined>(undefined), deletedEdit: createDraftStore(false),
+  }));
   const drafts = supplied ?? local;
   useEffect(() => {
     // The owner stays subscribed while Results is closed. Deleting and then
@@ -45,7 +49,10 @@ export function useRealFlightDrafts(store: RealFlightStore, supplied?: DraftStor
     if (supplied) return;
     return store.subscribe(() => {
       const original = drafts.getSnapshot()?.original;
-      if (original && !store.getSnapshot().records.some(record => record.id === original.id)) drafts.set(undefined);
+      if (original && !store.getSnapshot().records.some(record => record.id === original.id)) {
+        drafts.deletedEdit.set(true);
+        drafts.set(undefined);
+      }
     });
   }, [store, drafts, supplied]);
   return drafts;
@@ -56,12 +63,19 @@ export function RealFlights({ selected, runs, store, snapshot, drafts: supplied,
   runs: readonly SimRun[];
   store: RealFlightStore;
   snapshot: ReturnType<RealFlightStore['getSnapshot']>;
-  drafts?: DraftStore<FlightDraft | undefined>;
+  drafts?: FlightDraftStore;
   onSelectRun?: (run: SimRun) => void;
 }) {
   const { prefs } = usePrefs();
   const drafts = useRealFlightDrafts(store, supplied);
-  const draft = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
+  const draft = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
+  const deletedEdit = useSyncExternalStore(drafts.deletedEdit.subscribe, drafts.deletedEdit.getSnapshot, drafts.deletedEdit.getSnapshot);
+  const selectedId = selected?.run.id;
+  useLayoutEffect(() => {
+    if (draft && !draft.original && draft.identity.runId !== selectedId && !draft.fields.getSnapshot().hasInput) {
+      drafts.set(undefined);
+    }
+  }, [draft, drafts, selectedId]);
   const [deleted, setDeleted] = useState<RealFlight>();
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -96,6 +110,8 @@ export function RealFlights({ selected, runs, store, snapshot, drafts: supplied,
     const summary = original?.simulated ?? selected?.summary;
     if (!summary) return;
     const defaults = defaultsFor(identity.runId);
+    drafts.deletedEdit.set(false);
+    setStatus('');
     editorFocus.handTo('date');
     drafts.set({ identity, original, summary, defaults, fields: createRealFlightFormDraft(prefs.units, defaults, original) });
   };
@@ -114,6 +130,7 @@ export function RealFlights({ selected, runs, store, snapshot, drafts: supplied,
     setBusy(true);
     setError('');
     setStatus('');
+    drafts.deletedEdit.set(false);
     try { await operation(); }
     catch (problem) { setError(problem instanceof Error ? problem.message : 'Could not update real flights.'); }
     finally { setBusy(false); working.current = false; }
@@ -147,7 +164,11 @@ export function RealFlights({ selected, runs, store, snapshot, drafts: supplied,
         handoffFocus(event.currentTarget, heading.current);
         void operate(async () => {
           const removed = await store.remove(flight.id);
-          if (removed) { setDeleted(removed); setStatus('Real flight deleted.'); }
+          if (removed) {
+            drafts.deletedEdit.set(false);
+            setDeleted(removed);
+            setStatus('Real flight deleted.');
+          }
         });
       }}>Delete<span className="sr-only"> real flight {flight.date || flight.rocket}</span></button>
     </div>
@@ -199,7 +220,8 @@ export function RealFlights({ selected, runs, store, snapshot, drafts: supplied,
         });
       }}>Undo delete</button>}
     </div>
-    <div role="status">{snapshot.notice && <p>{snapshot.notice}</p>}{busy ? 'Working with real flights…' : status}</div>
+    <div role="status">{snapshot.notice && <p>{snapshot.notice}</p>}{busy ? 'Working with real flights…'
+      : deletedEdit ? 'The real flight was deleted in another tab. The edit draft was closed.' : status}</div>
     <div role="alert">{error}</div>
     <div role="status">{parked ? `Real flight draft for ${draftLabel}. Return to that simulation to finish it.`
       : simulationMissing ? `Real flight draft for ${draftLabel}. Its simulation is no longer in Saved simulations.`

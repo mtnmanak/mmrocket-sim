@@ -1,5 +1,5 @@
 {
   "version": "0.298",
   "released": "2026-12-31",
-  "note": "What you type in a form stays when you change the tab, and files from OpenRocket 22.02 get the right packed lengths."
+  "note": "Half-filled forms such as Real flight stay when you go to another tab, and OpenRocket 22.02 files open with the packed sizes that OpenRocket 24.12 uses."
 }

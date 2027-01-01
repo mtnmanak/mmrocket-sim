@@ -54,6 +54,14 @@ it('N046 shows producer codes beside import lines without changing their text or
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('missing parts');
 });
 
+it('v0.298 r3 opens the explanation for a receipt code containing a digit', () => {
+  draw([open([{ kind: 'I21.cdx1-fin-location', tier: 'caution', text: 'The file gives no usable fin location.' }], 'warn')]);
+  const code = host.querySelector<HTMLButtonElement>('button[aria-label="Explain note I21.cdx1-fin-location"]');
+  expect(code).not.toBeNull();
+  act(() => code!.click());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('flush with the back');
+});
+
 it('returns focus to the toggle when a focused WarningCode expires', () => {
   const receipt: Notice = { id: 'receipt', severity: 'info', text: 'Share link copied.' };
   draw([receipt]);

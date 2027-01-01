@@ -199,7 +199,7 @@ describe('export compatibility', () => {
     expect(checkFormatLoss('rkt', lossInput(flat)).compatibilityNotes).toBeUndefined();
   });
 
-  it('E4-3 warns once about spill holes in desktop OR and keeps the nominal Cd and hole on reopening here', () => {
+  it('E4-3 keeps the nominal Cd and spill hole on reopening without adding a compatibility note', () => {
     const chute: ComponentNode = { type: 'parachute', diameter: 0.3, spillHoleDiameter: 0.06, cd: 0.8, rktRecoveryCount: 2 };
     const tree = design(tube('Tube', [chute, { ...chute }]));
     const notes: string[] = [];
@@ -209,8 +209,8 @@ describe('export compatibility', () => {
     expect(notes.join('\n')).not.toMatch(/desktop OR.*spill hole/);
     const report = checkFormatLoss('rkt', lossInput(tree));
     expect(report.losses.join('\n')).not.toMatch(/desktop OR.*spill hole/);
-    expect(report.compatibilityNotes).toEqual([expect.stringMatching(/desktop OR.*spill hole/)]);
-    expect(compatibilityNotes).toEqual(report.compatibilityNotes);
+    expect(report.compatibilityNotes).toBeUndefined();
+    expect(compatibilityNotes).toEqual([]);
     const unvented = design(tube('Tube', [{ ...chute, spillHoleDiameter: 0 }]));
     expect(checkFormatLoss('rkt', lossInput(unvented)).compatibilityNotes).toBeUndefined();
   });
@@ -244,6 +244,21 @@ describe('export compatibility', () => {
     expect(exportRkt(saveInput(scaled)).match(/<MassObject>[\s\S]*?<\/MassObject>/)![0]).toContain('<Len>600</Len>');
   });
 
+  it('v0.298 r3 uses the live mass length after an edit or Scale returns it to the imported value', () => {
+    const { tree } = importRkt(massObjectRkt(1524));
+    const mass = partOf(tree, 'masscomponent');
+    const lengthXml = (t: RocketTree) => exportRkt(saveInput(t)).match(/<MassObject>[\s\S]*?<\/MassObject>/)![0];
+    const shortened = updateNode(tree, mass.id!, { length: 0.15 });
+    for (const changed of [shortened, scaleRocket(shortened, 2).tree,
+      updateNode(shortened, mass.id!, { length: 0.3 }), scaleRocket(tree, 2).tree]) {
+      const edited = partOf(changed, 'masscomponent');
+      expect(edited).not.toHaveProperty('rocksimLen');
+      expect(edited).not.toHaveProperty('rocksimImportedLength');
+      expect(lengthXml(changed)).toContain(`<Len>${Number(edited['length']) * 1000}</Len>`);
+    }
+    expect(lengthXml(tree)).toContain('<Len>1524</Len>');
+  });
+
   it.each([[1524, 300], [-20, 0]])('E4-4 preserves legacy raw Len %s mm for an unchanged effective length of %s mm', (raw, effective) => {
     const { tree } = importRkt(massObjectRkt(raw));
     const mass = partOf(tree, 'masscomponent');
@@ -251,6 +266,8 @@ describe('export compatibility', () => {
     const lengthXml = (t: RocketTree) => exportRkt(saveInput(t)).match(/<MassObject>[\s\S]*?<\/MassObject>/)![0];
     expect(mass.length).toBeCloseTo(effective / 1000, 8);
     expect(lengthXml(tree)).toContain(`<Len>${raw}</Len>`);
+    const parentEdited = updateNode(tree, partOf(tree, 'bodytube').id!, { length: 0.45 });
+    expect(lengthXml(parentEdited)).toContain(`<Len>${raw}</Len>`);
     expect(lengthXml(updateNode(tree, mass.id!, { length: 0.1 }))).toContain('<Len>100</Len>');
   });
 

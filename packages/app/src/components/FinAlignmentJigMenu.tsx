@@ -25,7 +25,7 @@ export function FinAlignmentJigMenu({ tree, tube, fin, draftStore }: {
   const drafts = draftStore ?? localDraft;
   const finId = fin.id ?? '';
   const readClearance = () => drafts.getSnapshot().get(finId) ?? 0.0002;
-  const clearance = useSyncExternalStore(drafts.subscribe, readClearance);
+  const clearance = useSyncExternalStore(drafts.subscribe, readClearance, readClearance);
   const setClearance = (next: number) => {
     if (next !== readClearance()) drafts.set(new Map(drafts.getSnapshot()).set(finId, next));
   };

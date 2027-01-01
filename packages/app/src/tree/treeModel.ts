@@ -630,6 +630,11 @@ export function updateNode(
   const apply = (node: ComponentNode): ComponentNode => {
     const next = { ...node, ...patch };
     if (next.surfaceRoughness === undefined) delete next.surfaceRoughness;
+    if (node.type === 'masscomponent' && Object.hasOwn(patch, 'length') && patch['length'] !== node['length']
+      && !Object.hasOwn(patch, 'rocksimLen')) {
+      delete next['rocksimLen'];
+      delete next['rocksimImportedLength'];
+    }
     // An explicitly stated wall replaces the importer's assumed bore.
     if (node['boreAssumed'] === true && Object.hasOwn(patch, 'thickness')
       && numOpt(next, 'thickness') !== undefined && !Object.hasOwn(patch, 'boreAssumed')) {

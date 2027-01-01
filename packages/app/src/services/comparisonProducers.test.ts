@@ -1502,7 +1502,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // E5-2: 314 -> 316, two references to the stage below in the Never save note.
     // These describe the engine slots in the file. No measured threshold changes.
     // D30 F4-2 adds the Location selector. importRemainders.test covers absence and a stated zero.
-    'services/rasaeroFile.ts': 317,
+    // v0.298 r3 removes the separate fin Location presence check; importRemainders covers the fallback and explicit zero.
+    'services/rasaeroFile.ts': 316,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,
@@ -1662,7 +1663,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // importRemainders.test covers the valid source, a detached source and equal or differing overhangs.
     // D30-4 round 2 filters the overhang caution by mount identity and a 10 mm
     // floor. importRemainders.test covers both sides and an explicit zero.
-    'services/rocksimFile.ts': 361,
+    // v0.298 r3 compares overhangs with roundoff allowance at 10 mm; importRemainders covers both sides and the untouched default.
+    'services/rocksimFile.ts': 362,
     // D30 F4-1 shares the existing empty-stage advice with CDX1. "Below" refers to a stage.
     'services/importNotes.ts': 4,
     'services/runConfiguration.ts': reviewedCensus.app['services/runConfiguration.ts'] + 1,
@@ -1696,7 +1698,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // rkt280 adds static help for omitted pods and guide records and rejected densities.
     // S1b-b4 adds “More than one” to explain how many mounts were free, with no physical threshold.
     // D30 F6-1: the last + 1 is the same static advice in the note's explanation.
-    'services/noteExplanations.ts': 61 + 1 + 1 + 1 + 3 - 1 + 1 + 1 + 4 + 1 + 1,
+    // v0.298 r3 adds explanations of existing cautions. No flight limits are introduced by the lookup copy.
+    'services/noteExplanations.ts': 80,
     'services/motorMatch.ts': 11,
     // v0.276: the nested-mass note names the setting that decides. Same condition, one more sentence. preflightAudit.test holds the text.
     // BX26-12 adds two geometry comparisons. preflightAudit.test covers a different radius and wall.

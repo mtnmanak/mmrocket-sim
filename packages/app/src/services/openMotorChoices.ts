@@ -310,12 +310,14 @@ export async function applyOpenMotorChoices(
       if (staged) {
         if (config.unmatchedRefs) config.unmatchedRefs = lookupTable(config.unmatchedRefs);
         config.ignitions = applyRktIgnitions(state.tree, staged.ignitions, config.motors, config.unmatchedRefs, config.ignitions);
-        const updatedSources = noteFlags(staged.notes).filter(note => note.kind === 'I11.rocksim-ignition-source');
-        if (updatedSources.length || config.stageMassNoteKinds?.includes('I11.rocksim-ignition-source')) {
+        const isStaging = (kind: string) => kind === 'I11.rocksim-ignition-source' || kind === 'I11.staging-unresolved'
+          || kind === 'I11.staging-plugged' || kind === 'I11.staging-delays';
+        const updated = noteFlags(staged.notes).filter(note => isStaging(note.kind));
+        if (updated.length || config.stageMassNoteKinds?.some(isStaging)) {
           const previous = (config.stageMassNotes ?? []).map((text, index) => ({
             text, kind: config.stageMassNoteKinds?.[index] ?? 'I17.override-not-applied',
-          })).filter(note => note.kind !== 'I11.rocksim-ignition-source');
-          const retained = [...previous, ...updatedSources];
+          })).filter(note => !isStaging(note.kind));
+          const retained = [...previous, ...new Map(updated.map(note => [note.text, note])).values()];
           config.stageMassNotes = retained.map(note => note.text);
           config.stageMassNoteKinds = retained.map(note => note.kind);
         }

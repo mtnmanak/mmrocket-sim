@@ -17,6 +17,7 @@ export type FlightIdentity = Pick<RealFlight, 'id' | 'runId' | 'rocket' | 'confi
 type FlightDefaults = ReturnType<typeof realFlightDefaults>;
 type FlightReplay = (signal: AbortSignal) => Promise<RealFlight['simulated']>;
 interface FlightFields {
+  hasInput: boolean;
   values: Values;
   chosenDate?: string;
   chosenAltimeter?: Altimeter | '';
@@ -48,6 +49,7 @@ function measurement(unit: string, si: number | null | undefined): MeasurementDr
 export function createRealFlightFormDraft(units: UnitSelection, defaults: FlightDefaults, flight?: RealFlight) {
   const log = flight?.log;
   return createDraftStore<FlightFields>({
+    hasInput: false,
     values: {
       apogee: measurement(units.altitude, flight?.apogeeM), speed: measurement(units.velocity, flight?.topSpeedMs),
       temperature: measurement(units.temperature, log ? log.padTemperatureK : defaults.temperatureK),
@@ -82,8 +84,9 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, si
   const oldDerived = oldLog?.burnout?.source === 'weighed liftoff minus simulated propellant' ? oldLog.burnout : null;
   const oldLiftoff = oldLog?.liftoff;
   const { values, chosenDate, chosenAltimeter, notes, files, removed, received, comparison, selectionError, saveError, saving,
-    temperatureFromSim, liftoffWeighed, burnoutSource, derivedPropellantKg } = useSyncExternalStore(fields.subscribe, fields.getSnapshot);
+    temperatureFromSim, liftoffWeighed, burnoutSource, derivedPropellantKg } = useSyncExternalStore(fields.subscribe, fields.getSnapshot, fields.getSnapshot);
   const update = (patch: Partial<FlightFields>) => fields.set({ ...fields.getSnapshot(), ...patch });
+  const edit = (patch: Partial<FlightFields>) => update({ ...patch, hasInput: true });
   const worker = useRef<{ worker: Worker; files: File[] }>();
   const sequence = useRef(0);
   const picker = useRef<HTMLInputElement>(null);
@@ -178,7 +181,7 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, si
   }, [calculating, fields, replay]);
 
   const editField = (key: keyof Values, text: string) => {
-    update({ saveError: '', values: { ...fields.getSnapshot().values, [key]: { text, unit: units[quantityOf(key)] } },
+    edit({ saveError: '', values: { ...fields.getSnapshot().values, [key]: { text, unit: units[quantityOf(key)] } },
       ...(key === 'temperature' ? { temperatureFromSim: false } : {}),
       ...(key === 'burnout' ? { burnoutSource: burnoutSource === 'weighed' ? 'weighed' : 'entered' } : {}) });
   };
@@ -198,13 +201,13 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, si
   const choose = (selected: File[]) => {
     const error = blueRavenFilesError(selected);
     if (!error && !names.length) logFocus.handTo('replace');
-    update({ saveError: '', selectionError: error, ...(!error ? { files: selected } : {}) });
+    edit({ saveError: '', selectionError: error, ...(!error ? { files: selected } : {}) });
   };
   const remove = () => {
     worker.current?.worker.terminate();
     worker.current = undefined;
     logFocus.handTo('choose');
-    update({ files: undefined, removed: true, received: undefined, selectionError: '' });
+    edit({ files: undefined, removed: true, received: undefined, selectionError: '' });
   };
   const submit = async () => {
     if (parsing || calculating || waitingForReplay || fields.getSnapshot().saving) return;
@@ -228,14 +231,14 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, si
     <fieldset disabled={saving}>
       <legend>{flight ? 'Edit real flight' : 'Add a real flight'}</legend>
       <div className="real-flight-fields">
-        <label>Date (optional)<input ref={dateRef} type="date" value={date} onChange={event => update({ chosenDate: event.target.value })} /></label>
-        <label>Altimeter<select value={altimeter} onChange={event => update({ chosenAltimeter: event.target.value as Altimeter | '' })}>
+        <label>Date (optional)<input ref={dateRef} type="date" value={date} onChange={event => edit({ chosenDate: event.target.value })} /></label>
+        <label>Altimeter<select value={altimeter} onChange={event => edit({ chosenAltimeter: event.target.value as Altimeter | '' })}>
           <option value="">Choose a type</option>{ALTIMETERS.map(type => <option key={type}>{type}</option>)}
         </select></label>
         {numberInput('apogee', 'Apogee', apogee, false, names.length > 0 && 'Leave empty to use the log.')}
         {numberInput('speed', 'Top speed (optional)', speed, false, names.length > 0
           && 'A speed you enter compares with simulated ground speed. Leave empty to compare the log’s air speed with simulated air speed.')}
-        <label className="real-flight-wide">Notes<textarea rows={3} maxLength={2000} value={notes} onChange={event => update({ notes: event.target.value })} /></label>
+        <label className="real-flight-wide">Notes<textarea rows={3} maxLength={2000} value={notes} onChange={event => edit({ notes: event.target.value })} /></label>
       </div>
       <input ref={picker} type="file" accept=".csv,text/csv" multiple hidden onChange={event => {
         const selected = Array.from(event.target.files ?? []);
@@ -261,7 +264,7 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, si
           {numberInput('liftoff', 'Liftoff weight (optional)', liftoff, !!retained,
             liftoffWeighed && liftoff.si !== null && 'You weighed it at liftoff.',
             <label className="real-flight-check"><input type="checkbox" checked={liftoffWeighed} disabled={!!retained}
-              onChange={event => update({ liftoffWeighed: event.target.checked })} /> I weighed the rocket at liftoff</label>)}
+              onChange={event => edit({ liftoffWeighed: event.target.checked })} /> I weighed the rocket at liftoff</label>)}
           {numberInput('burnout', 'Weight after burnout', burnoutSource === 'weighed liftoff minus simulated propellant'
             ? { value: derivedKg === null ? '' : fmtSi('mass', units.mass, derivedKg), invalid: false } : burnout,
           !!retained,
@@ -271,10 +274,10 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, si
             <label className="real-flight-check"><input type="checkbox" checked={burnoutSource === 'weighed'}
               disabled={!!retained || burnoutKg === null || burnoutSource === 'from the simulation'
                 || burnoutSource === 'weighed liftoff minus simulated propellant'}
-              onChange={event => update({ burnoutSource: event.target.checked ? 'weighed' : 'entered' })} />
+              onChange={event => edit({ burnoutSource: event.target.checked ? 'weighed' : 'entered' })} />
               {' '}I weighed the rocket after burnout</label>)}
           {files && offeredBurnoutKg !== null && <button type="button" className="file-btn" onClick={() => {
-            update({ values: { ...fields.getSnapshot().values, burnout: measurement(units.mass, offeredBurnoutKg) },
+            edit({ values: { ...fields.getSnapshot().values, burnout: measurement(units.mass, offeredBurnoutKg) },
               derivedPropellantKg: defaults.propellantKg, burnoutSource: 'weighed liftoff minus simulated propellant' });
           }}>Use liftoff minus simulated propellant ({fmtSi('mass', units.mass, offeredBurnoutKg)} {units.mass})</button>}
           {retained && <p>Replace the log to recalculate with different air or weights.</p>}

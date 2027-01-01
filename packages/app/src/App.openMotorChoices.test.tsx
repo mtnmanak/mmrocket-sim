@@ -413,6 +413,7 @@ it('Dec21:BX-22 shows the selected RockSim guide note through switches, Results 
 
 it.each(['EX', 'empty', 'repick matched', 'repick unknown'])('O10/A1009:1 handles the RockSim booster answer (%s)', async answer => {
   const unknown = answer === 'repick unknown';
+  const twin = answer === 'empty';
   const boosterText = 'F67 28.6 127 6 0.043 0.112 Enerjet\n0 0\n0.1 80\n1 0';
   const booster = parseEng(boosterText)[0]!;
   const rival = { ...exToDbEntry(booster), motorId: 'rkt-auto-booster', manufacturerAbbrev: 'AeroTech', delays: '' };
@@ -426,10 +427,11 @@ it.each(['EX', 'empty', 'repick matched', 'repick unknown'])('O10/A1009:1 handle
   const body = (serial: number, name: string) => `<BodyTube><Name>${name}</Name><SerialNo>${serial}</SerialNo>
     <OD>40</OD><ID>38</ID><Len>300</Len><IsMotorMount>1</IsMotorMount></BodyTube>`;
   const xml = `<RockSimDocument><DesignInformation><RocketDesign><Name>Staging choice</Name><StageCount>2</StageCount>
-    <Stage3Parts>${body(3, 'Upper')}</Stage3Parts><Stage2Parts>${body(2, 'Booster')}</Stage2Parts><Stage1Parts/>
+    <Stage3Parts>${body(3, 'Upper')}${twin ? body(4, 'Second upper') : ''}</Stage3Parts><Stage2Parts>${body(2, 'Booster')}</Stage2Parts><Stage1Parts/>
     <SimulationResultsList><SimulationResults>
       <Stage3Engines><EngineSet><EngineCode>${unknown ? 'Unlisted G51' : 'G51'}</EngineCode><EngineMfg>AeroTech</EngineMfg>
-        <MountSerialNo>3</MountSerialNo><EjectionDelay>${answer.startsWith('repick') ? '3' : '-2'}</EjectionDelay><IgnitionDelay>1.1</IgnitionDelay></EngineSet></Stage3Engines>
+        <MountSerialNo>3</MountSerialNo><EjectionDelay>${answer.startsWith('repick') ? '3' : '-2'}</EjectionDelay><IgnitionDelay>1.1</IgnitionDelay></EngineSet>
+        ${twin ? '<EngineSet><EngineCode>G51</EngineCode><EngineMfg>AeroTech</EngineMfg><MountSerialNo>4</MountSerialNo><EjectionDelay>-2</EjectionDelay><IgnitionDelay>1.1</IgnitionDelay></EngineSet>' : ''}</Stage3Engines>
       <Stage2Engines><EngineSet><EngineCode>F67</EngineCode><EngineMfg>Enerjet</EngineMfg>
         <MountSerialNo>2</MountSerialNo><EjectionDelay>-1</EjectionDelay><IgnitionDelay>0</IgnitionDelay></EngineSet></Stage2Engines>
     </SimulationResults></SimulationResultsList></RocketDesign></DesignInformation></RockSimDocument>`;
@@ -455,23 +457,47 @@ it.each(['EX', 'empty', 'repick matched', 'repick unknown'])('O10/A1009:1 handle
       expect(effectiveIgnition()).toEqual({ event: 'burnout', delay: 1.1 });
       expect(notice()).toContain('set to Auto (optimal)');
       expect(notice()).toContain('after that stage\'s burnout');
-      expect(notice()).toContain('Motor G51: plugged');
+      expect(notice()).toContain(twin ? 'Motor G51 (2 mounts): plugged' : 'Motor G51: plugged');
       expect(notice()).toMatch(/launch conditions keep the settings you had/i);
     }
 
     if (answer === 'empty') {
+      const noteBefore = "after that stage's burnout";
+      const noteAfter = 'no motors are loaded on the stage below';
+      const expectOnce = (words: string) => {
+        expect(notice()?.split(words)).toHaveLength(2);
+        const config = stored().savedConfigs!.find(config => config.id === stored().activeConfigId);
+        expect(config?.stageMassNotes?.filter(line => line.includes(words))).toHaveLength(1);
+      };
+      expectOnce(noteBefore);
       const empty = [...dialog()!.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
         .find(input => input.closest('label')?.textContent?.match(/empty/i))!;
       await act(async () => empty.click());
       await act(async () => button('Apply').click());
       await waitFor(() => !dialog());
       flush();
-      expect(Object.keys(stored().mountMotors!)).toEqual([upperId]);
-      expect(notice()).toContain('Motor G51: plugged');
+      expect(Object.values(stored().mountMotors!).map(motor => motor.spec.designation)).toEqual(['G51', 'G51']);
+      expectOnce(noteAfter);
+      expect(notice()).not.toContain(noteBefore);
+      expect(notice()).toContain('Motor G51 (2 mounts): plugged');
       await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true })));
       flush();
-      expect(Object.keys(stored().mountMotors!)).toHaveLength(2);
-      expect(notice()).toContain('Motor G51: plugged');
+      expect(Object.keys(stored().mountMotors!)).toHaveLength(3);
+      expect(notice()).toContain('Motor G51 (2 mounts): plugged');
+      expectOnce(noteBefore);
+      await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, shiftKey: true })));
+      flush();
+      expectOnce(noteAfter);
+      await act(async () => button('Motors & Configuration').click());
+      const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="Flight configuration"]')!;
+      const importedValue = chooser.value;
+      for (const value of ['', importedValue]) {
+        await act(async () => { chooser.value = value; chooser.dispatchEvent(new Event('change', { bubbles: true })); });
+      }
+      flush();
+      const expand = host.querySelector<HTMLButtonElement>('[aria-label="Notices"] button[aria-expanded="false"]');
+      if (expand) await act(async () => expand.click());
+      expectOnce(noteAfter);
       return;
     }
     const input = dialog()!.querySelector<HTMLInputElement>('input[aria-label="Import motor files for Enerjet F67"]')!;

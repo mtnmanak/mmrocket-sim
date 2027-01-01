@@ -15,7 +15,7 @@ export function FlightExportLayoutEditor({ active = true, drafts, fallbackFocus 
   drafts: DraftStore<ExportLayoutDraft | undefined>;
   fallbackFocus?: () => HTMLElement | null | undefined;
 }) {
-  const draft = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
+  const draft = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
   const wasActive = useRef(active);
   useLayoutEffect(() => {
     const suspending = wasActive.current && !active && draft;

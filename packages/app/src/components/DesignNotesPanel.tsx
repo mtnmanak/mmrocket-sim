@@ -27,7 +27,7 @@ export function DesignNotesPanel({ tree, onChange, onAddRevision, draftStore }: 
   const p = tree.provenance ?? {};
   const [localDraft] = useState(() => createDraftStore(emptyRevisionDraft()));
   const drafts = draftStore ?? localDraft;
-  const { date: chosenDate, text, dateError, open } = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
+  const { date: chosenDate, text, dateError, open } = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot, drafts.getSnapshot);
   const date = chosenDate ?? today();
   const update = (patch: Partial<RevisionDraft>) => drafts.set({ ...drafts.getSnapshot(), ...patch });
   const patch = (key: keyof typeof PROVENANCE_FIELDS, value: string) => {

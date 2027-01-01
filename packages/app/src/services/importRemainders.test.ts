@@ -155,6 +155,24 @@ it('F3-3 discloses a lower detachable motor without changing the saved ignition'
     .toContain('cannot trigger this motor');
 });
 
+it('v0.298 r3 gives one staging caution for a plugged detachable source while keeping burnout ignition', () => {
+  const pod = `<ExternalPod><Name>Detachable pod</Name><Detachable>1</Detachable>
+    <AttachedParts>${tube(3)}</AttachedParts></ExternalPod>`;
+  const sameMotor = engine(4).replace('Fictional4', 'Fictional1');
+  const opened = importRkt(rkt(tube(1) + tube(4), tube(2, `<AttachedParts>${pod}</AttachedParts>`),
+    `<SimulationResults>${engine(1)}${sameMotor}${engine(3, -2)}</SimulationResults>`));
+  const cfg = opened.configs[0]!;
+  const motors = Object.fromEntries(Object.entries(cfg.motors)
+    .map(([id, ref]) => [id, motor(ref.designation, ref.delay)]));
+  const staging = (lines: string[]) => lines.filter(line => /waits for burnout|after that stage's burnout/.test(line));
+  expect(staging(opened.notes)).toEqual([expect.stringMatching(/RockSim counts.*waits for burnout.*no other loaded motor can/)]);
+  const upper = Object.entries(cfg.motors).filter(([, ref]) => ref.designation === 'Fictional1');
+  expect(upper.map(([, ref]) => ref.ignitionEvent)).toEqual(['burnout', 'burnout']);
+  const confirmed = resolveRktStaging(opened.rktStaging!, opened.tree, cfg, motors, motors, new Set())!;
+  expect(staging(confirmed.notes)).toEqual(staging(opened.notes));
+  expect(upper.map(([id]) => confirmed.ignitions[id]?.event)).toEqual(['burnout', 'burnout']);
+});
+
 it('F3-2 cautions for solid bored parts with no active known mass', () => {
   const solid = '<ConstructionType>0</ConstructionType><CoreDia>10</CoreDia>';
   const transition = (name: string, extra: string) => `<Transition><Name>${name}</Name><FrontDia>40</FrontDia><RearDia>20</RearDia>${extra}</Transition>`;
@@ -191,6 +209,33 @@ it('F3-4 only compares overhangs with the mount named by the simulation', () => 
   expect(mounts.map(n => n.name)).toEqual(['Tube 2', 'Tube 3']);
   expect(opened.noteTiers?.filter(n => n.kind === 'I12.rocksim-overhang')).toEqual([]);
 });
+
+it('v0.298 r3 groups six mount names by overhang pair across folded simulations', () => {
+  const mounts = [1, 2, 3, 4, 5, 6];
+  const simulation = (value: (id: number) => number) => `<SimulationResults>${mounts
+    .map(id => engine(id, 4, `<EngineOverhang>${value(id)}</EngineOverhang>`)).join('')}</SimulationResults>`;
+  const opened = importRkt(rkt(mounts.map(id => tube(id, '<EngineOverhang>20</EngineOverhang>')).join(''), '',
+    simulation(() => 30) + simulation(() => 30) + simulation(id => id === 6 ? 40 : 30)));
+  expect(opened.configs).toHaveLength(1);
+  const cautions = opened.noteTiers!.filter(note => note.kind === 'I12.rocksim-overhang').map(note => note.text);
+  expect(cautions).toEqual([
+    expect.stringMatching(/Simulation 1 gives “Tube 1”, “Tube 2” and 4 more/),
+    expect.stringMatching(/Simulation 3 gives “Tube 6”/),
+  ]);
+});
+
+it.each(['0.5', '0.50000', '0.50038'])('v0.298 r3 ignores RockSim’s default overhang %s', value => {
+  const opened = importRkt(rkt(tube(1, '<EngineOverhang>30</EngineOverhang>'), '', `<SimulationResults>
+    ${engine(1, 4, `<EngineOverhang>${value}</EngineOverhang>`)}</SimulationResults>`));
+  expect(opened.noteTiers!.filter(note => note.kind === 'I12.rocksim-overhang')).toEqual([]);
+});
+
+it.each([[20, 30, true], [30, 40, true], [20, 29.9999, false]])(
+  'v0.298 r3 checks the 10 mm overhang threshold for %s and %s mm', (tubeMm, statedMm, cautioned) => {
+    const opened = importRkt(rkt(tube(1, `<EngineOverhang>${tubeMm}</EngineOverhang>`), '',
+      `<SimulationResults>${engine(1, 4, `<EngineOverhang>${statedMm}</EngineOverhang>`)}</SimulationResults>`));
+    expect(importNoteKinds(opened).has('I12.rocksim-overhang')).toBe(cautioned);
+  });
 
 const catalogue = ['F41X', 'F42X', 'F43X'].map((designation): MotorDbEntry => ({
   designation, commonName: designation, motorId: designation, manufacturerAbbrev: 'AT',
@@ -267,13 +312,14 @@ it('F4-1 refreshes the active receipt and saved CDX1 cautions after explicit mot
   }
 });
 
-it('F4-2 puts fins with no Location flush and preserves a stated 0', () => {
+it.each(['', '<Location/>', '<Location>unreadable</Location>'])('F4-2 puts fins with no usable Location %s flush and preserves a stated 0', location => {
   const fin = (location: string) => `<Fin><Chord>3</Chord><Span>2</Span><Count>3</Count>${location}</Fin>`;
-  const opened = importCdx1(cdx(cdxTube('BodyTube', fin('')) + cdxTube('BodyTube', fin('<Location>0</Location>'))));
+  const opened = importCdx1(cdx(cdxTube('BodyTube', fin(location)) + cdxTube('BodyTube', fin('<Location>0</Location>'))));
   const first = all(opened.tree.components).filter(n => n.type === 'trapezoidfinset');
   expect(first[0]!.position).toEqual({ method: 'bottom', offset: 0 });
   expect(first[1]!.position?.offset).toBeCloseTo(0.0762);
   expect(opened.noteTiers!.filter(n => n.kind === 'I21.cdx1-fin-location')).toHaveLength(1);
+  expect(opened.noteTiers!.filter(n => n.kind === 'I04.unreadable-numbers' && n.text.includes('<Location>'))).toEqual([]);
 });
 
 it('F2-1 reports an aim difference only for a tilted into-wind rod and turning AGL winds', () => {

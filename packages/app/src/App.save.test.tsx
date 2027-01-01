@@ -6505,6 +6505,29 @@ it.each([false, true])('shows desktop OR compatibility apart from RockSim losses
   }
 });
 
+it('v0.298 r3 restores an imported mass length through Undo after Scale', async () => {
+  const host = await mountApp();
+  await pick(host, new File([`<RockSimDocument><DesignInformation><RocketDesign><Name>Imported mass length</Name>
+    <StageCount>1</StageCount><Stage3Parts><BodyTube><Len>300</Len><OD>40</OD><ID>38</ID>
+      <AttachedParts><MassObject><Name>Sled</Name><TypeCode>0</TypeCode><Len>1524</Len>
+        <KnownMass>100</KnownMass></MassObject></AttachedParts>
+    </BodyTube></Stage3Parts></RocketDesign></DesignInformation></RockSimDocument>`], 'mass.rkt'));
+  await waitFor(() => shownName(host) === 'Imported mass length', 'the imported mass object');
+  await act(async () => button(host, 'Scale').click());
+  await type(document.getElementById('scale-factor') as HTMLInputElement, '2');
+  await act(async () => button(document, 'Scale to 200').click());
+  const savedLength = async () => {
+    const count = vi.mocked(saveFile).mock.calls.length;
+    await saveAs(host, 'Save .rkt');
+    await waitFor(() => vi.mocked(saveFile).mock.calls.length > count, 'the RockSim save');
+    const xml = await (vi.mocked(saveFile).mock.lastCall![0] as Blob).text();
+    return xml.match(/<MassObject>[\s\S]*?<\/MassObject>/)?.[0];
+  };
+  expect(await savedLength()).toContain('<Len>600</Len>');
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-history-button="undo"]')!.click());
+  expect(await savedLength()).toContain('<Len>1524</Len>');
+}, 30000);
+
 it('S1d-5 lists the omitted Mach-Alt table in the .rkt confirmation and save receipt', async () => {
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {},
     launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), fileMachAlt: [[0.5, 1000], [1, 1500]] }));
