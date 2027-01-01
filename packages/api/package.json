@@ -9,11 +9,11 @@
     "@online-openrocket/engine": "*",
     "@xmldom/xmldom": "^0.9.12",
     "css-select": "^7.0.0",
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "saxes": "^6.0.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "esbuild": "0.28.2",
     "miniflare": "5.20261217.1",
     "typescript": "^5.5.0",
