@@ -43,7 +43,7 @@ import {
   type OrkMotorRef,
 } from './orkFile.js';
 import { applyPresetLinks, createPresetLinkResolver, type PendingPresetLink, type Preset } from './presets.js';
-import { DISPLAY_NAME, fieldLimit, interleaveRotation, MAX_EVENT_ALTITUDE_M, nearestFinish, presetSurfaceRoughness, surfaceRoughnessOf } from '../tree/schema.js';
+import { applyFieldLimit, DISPLAY_NAME, fieldLimit, interleaveRotation, MAX_EVENT_ALTITUDE_M, nearestFinish, presetSurfaceRoughness, surfaceRoughnessOf } from '../tree/schema.js';
 import { evidenceGatedMotorId, findDbMotor, type MotorDbEntry } from './motorDb.js';
 import { physicalEvidenceFits, type MotorMatchContext } from './motorMatchPolicy.js';
 import { resolvedRocksimMotorIndex, rocksimBurnTime, rocksimMotorEvidence, MAX_RKT_SERIAL_CHARACTERS, MAX_RKT_SERIAL_LENGTH, MAX_RKT_SERIAL_RECORDS } from './rocksimMotorEvidence.js';
@@ -287,6 +287,11 @@ export function rktPackedChuteSize(parent: ComponentNode | null | undefined, dia
     return Math.max(nnum(parent, 'outerRadius', 0.0095) - nnum(parent, 'thickness', 0.0005), 0) * 0.9;
   }
   return Math.max(diameterM, 0) * 0.025;
+}
+
+function massObjectLengthInParent(rawLength: number, parent: ComponentNode | null | undefined): number {
+  const parentLength = parent ? axialLength(parent) : 0;
+  return parentLength > 0 ? Math.min(rawLength, parentLength) : rawLength;
 }
 
 // ============================ IMPORT ============================
@@ -1762,8 +1767,10 @@ export function importRkt(data: ArrayBuffer | Uint8Array | string, opts?: {
         // inside its parent; pin the CG on the point.
         const rawLen = num(el, 'Len', 20) / LEN;
         n['rocksimLen'] = rawLen;
-        const parentLen = parent ? axialLength(parent) : 0;
-        n['length'] = parentLen > 0 ? Math.min(rawLen, parentLen) : rawLen;
+        const length = massObjectLengthInParent(rawLen, parent);
+        n['length'] = length;
+        // The tree sanitizer applies this limit before the user sees the length.
+        n['rocksimImportedLength'] = applyFieldLimit(fieldLimit('masscomponent', 'length')!, length);
         // Its KnownMass became this component's real mass one line above, so the
         // override readCommon set from the SAME element is a duplicate and would
         // count the mass twice. Nothing diverges from desktop here.
@@ -4340,6 +4347,8 @@ export interface RktExportInput {
    * opened again is said out loud rather than left to be found at the field.
    */
   notes?: string[];
+  /** Notes about desktop OR opening fields that RockSim stores. */
+  compatibilityNotes?: string[];
   /**
    * Raise every refusal and push every note exactly as a real save does, but
    * build no XML (the result is ''). For checkFormatLoss, which runs after
@@ -4466,7 +4475,7 @@ function subtreeOverrideNotes(stages: readonly ComponentNode[]): string[] {
 }
 
 export function exportRkt(input: RktExportInput): string {
-  const { name, tree, overrides = {}, compInfo, measured, notes, dryRun, distanceUnit = 'm' } = input;
+  const { name, tree, overrides = {}, compInfo, measured, notes, compatibilityNotes, dryRun, distanceUnit = 'm' } = input;
   const checkSavedOutline = notes && savedFinOutlineBudget(notes);
   let { motors } = input;
   motors = exportIgnitions(tree, motors, overrides);
@@ -5049,6 +5058,8 @@ export function exportRkt(input: RktExportInput): string {
   // Inherited by ordinary descendants; each pod instance replaces it with
   // its absolute angle, then restores the enclosing frame for siblings.
   let podAngle: number | null = null;
+  let wroteFinCant = false;
+  let wroteSpillHole = false;
   const writtenFinRotation = (node: ComponentNode): number => {
     const rotation = finRotationForFile(nnum(node, 'rotation', 0));
     return podAngle === null ? rotation : reducePi(rotation + podAngle);
@@ -5309,8 +5320,10 @@ export function exportRkt(input: RktExportInput): string {
           emit(`<TabOffset>${finTabFront(outlined, finRootChord(outlined)) * LEN}</TabOffset>`);
         }
         // Radians — matching the desktop's RockSim exporter (FinSetDTO).
-        if (nnum(node, 'cant', 0) !== 0) {
-          emit(`<CantAngle>${nnum(node, 'cant', 0)}</CantAngle>`);
+        const cant = nnum(node, 'cant', 0);
+        if (cant !== 0) {
+          emit(`<CantAngle>${cant}</CantAngle>`);
+          wroteFinCant = true;
         }
         const rotation = writtenFinRotation(node);
         if (rotation !== 0) {
@@ -5473,7 +5486,9 @@ export function exportRkt(input: RktExportInput): string {
           emit(`<ShroudLineMaterial>${esc(shroud.name.trim() ? shroud.name : 'custom')}</ShroudLineMaterial>`);
         }
         emit(`<ChuteCount>${count}</ChuteCount>`);
-        emit(`<SpillHoleDia>${nnum(node, 'spillHoleDiameter', 0) / Math.sqrt(count) * LEN}</SpillHoleDia>`);
+        const hole = nnum(node, 'spillHoleDiameter', 0) / Math.sqrt(count) * LEN;
+        emit(`<SpillHoleDia>${hole}</SpillHoleDia>`);
+        if (hole > 0) wroteSpillHole = true;
         emit('</Parachute>');
         break;
       }
@@ -5537,9 +5552,12 @@ export function exportRkt(input: RktExportInput): string {
           knownMass: massKg * MASS, useKnownCG: true, point: { cg, length: bodyLen },
         });
         emit('<TypeCode>0</TypeCode>');
-        // The file's OWN <Len> where we clamped one on import, so a .rkt round trip
-        // returns the value RockSim wrote rather than the body we simulate.
-        emit(`<Len>${nnum(node, 'rocksimLen', nnum(node, 'length', 0.02)) * LEN}</Len>`);
+        // Keep the source Len for an untouched import, including a clamped one.
+        const rawLength = numOpt(node, 'rocksimLen');
+        const importedLength = numOpt(node, 'rocksimImportedLength') ?? (rawLength === undefined ? undefined
+          : applyFieldLimit(fieldLimit('masscomponent', 'length')!, massObjectLengthInParent(rawLength, parent)));
+        const writtenLength = bodyLen === importedLength ? rawLength ?? bodyLen : bodyLen;
+        emit(`<Len>${writtenLength * LEN}</Len>`);
         if (chargeLinks.has(node)) chargeOutputs.set(node, chargeOutputs.has(node) ? null : lines.length);
         // RECOVERY-CHARGES-1: every Deployment charge keeps its type and note, so a second save loses nothing.
         if (isDeploymentCharge(node)) {
@@ -5667,6 +5685,8 @@ export function exportRkt(input: RktExportInput): string {
     }
     emit(`</${slot}>`);
   }
+  if (wroteFinCant) compatibilityNotes?.push('When reopening this .rkt, desktop OR drops fin cant, which can change how the rocket rolls.');
+  if (wroteSpillHole) compatibilityNotes?.push('When reopening this .rkt, desktop OR ignores parachute spill holes, which can slow the predicted descent.');
   emitRecovery('SimulationEventList');
   emit('</RocketDesign>');
   emit('</DesignInformation>');
@@ -5935,7 +5955,7 @@ export function exportRkt(input: RktExportInput): string {
   // sibling geometry and loadouts can prevent an apparent cluster merging.
   if (notes && fileParts <= MAX_DESIGN_PARTS && emittedParts > MAX_DESIGN_PARTS) {
     try {
-      const xml = dryRun ? exportRkt({ ...input, notes: undefined, dryRun: false }) : lines.join('\n');
+      const xml = dryRun ? exportRkt({ ...input, notes: undefined, compatibilityNotes: undefined, dryRun: false }) : lines.join('\n');
       emittedParts = countParts(importRkt(xml).tree.components);
     } catch (error) {
       if (!(error instanceof Error) || error.name !== TOO_MANY_PARTS_ERROR_NAME) throw error;

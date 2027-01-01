@@ -3174,6 +3174,12 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   for (const [i, slot] of stageSlots.entries()) {
     const stage = stagesIn[i]!;
     const lowerEngine = stageEngines.slice(i + 1).some(Boolean);
+    if (slot.engine && slot.motor && knownIgnitionEvent(slot.motor.ignitionEvent) === 'never') {
+      const timing = !lowerEngine ? 'lights at launch with no delay'
+        : stageEngines[i + 1] ? 'lights when the stage below separates'
+          : 'stays unlit because the stage immediately below has no exported engine';
+      notes?.push(`The Never setting for motor “${noteField(slot.motor.designation)}” is lost. If the reader finds all the motors named in the file, this motor ${timing}.`);
+    }
     if (slot.engine && slot.motor && !lowerEngine) {
       if (!stageSlots[i + 1]?.excludedLoadedMotor && knownIgnitionEvent(slot.motor.ignitionEvent) === 'burnout') {
         notes?.push(`Motor “${noteField(slot.motor.designation)}” reopens at launch with no delay because there is no exported lower engine; its burnout trigger is not kept. This can turn an unlit motor into a lit motor and change the flight. Save .ork to keep the timing.`);
@@ -3198,7 +3204,8 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
     if (slot.excludedMotors?.length) {
       const motorNames = new Intl.ListFormat('en').format(slot.excludedMotors.map(m => noteField(m.designation)));
       const aboveDelay = above.motor?.ignitionDelay ?? 0;
-      const lights = slot.excludedLoadedMotor && above.engine && !lowerEngine && !(aboveEvent === 'launch' && aboveDelay === 0);
+      const lights = slot.excludedLoadedMotor && above.engine && !lowerEngine && aboveEvent !== 'never'
+        && !(aboveEvent === 'launch' && aboveDelay === 0);
       const timing = unlit || (lights ? ` The motor above it then lights at launch${aboveDelay !== 0 ? `, without its ${aboveDelay} s delay` : ''}.` : '');
       notes?.push(`“${noteField(nameOr(stage, `Stage ${i + 1}`))}” is switched off in this configuration, so RASAero flies without it. `
         + (slot.excludedLoadedMotor ? "The app's own flights include it. " : '')
@@ -3409,9 +3416,21 @@ export function exportCdx1({ name, tree, overrides = {}, stageActiveness, launch
   };
   const lugXml = (tube: ComponentNode): void => {
     const lug = cdx1LugOf(tube);
-    const diameter = fmt(lug ? nnum(lug, 'outerRadius', 0.0022) * 2 * IN : 0);
-    const length = fmt(lug ? nnum(lug, 'length', 0.05) * IN : 0);
-    if (positive(diameter) && positive(length)) reopenedParts++;
+    const lugDiameter = (part: ComponentNode) => fmt(nnum(part, 'outerRadius', 0.0022) * 2 * IN);
+    const lugLength = (part: ComponentNode) => fmt(nnum(part, 'length', 0.05) * IN);
+    const diameter = lug ? lugDiameter(lug) : '0';
+    const length = lug ? lugLength(lug) : '0';
+    if (positive(diameter) && positive(length)) {
+      reopenedParts++;
+      if (notes) {
+        const count = (tube.children ?? []).reduce((total, child) => child.type === 'launchlug'
+          && positive(lugDiameter(child)) && positive(lugLength(child))
+          ? total + lineInstanceCount(child) : total, 0);
+        const location = noteField(nameOr(tube, 'Body tube'));
+        if (count === 1) notes.push(`RASAero uses your one launch lug as a pair on “${location}”.`);
+        if (count > 2) notes.push(`RASAero uses two launch lugs on “${location}”. The extra lugs are lost.`);
+      }
+    }
     else if (lug) notes?.push(`“${noteField(nameOr(lug, 'Launch lug'))}”: the saved lug needs positive length and diameter. The lugs and their drag are omitted on reopening. Check both dimensions or save .ork.`);
     emit(`<LaunchLugDiameter>${diameter}</LaunchLugDiameter>`);
     emit(`<LaunchLugLength>${length}</LaunchLugLength>`);

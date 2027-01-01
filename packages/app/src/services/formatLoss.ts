@@ -32,6 +32,7 @@ export interface FormatLossReport {
   /** An empty design is also refused by the .ork writer. */
   orkFallback?: false;
   losses: string[];
+  compatibilityNotes?: string[];
   hasMachAlt?: true;
 }
 
@@ -143,6 +144,7 @@ function nodesOf(tree: RocketTree): ComponentNode[] {
 /** Shared assembly for preview, header and post-save notice; never reads the engine or storage. */
 export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): FormatLossReport {
   const losses: string[] = [];
+  const compatibilityNotes: string[] = [];
   const active = input.configs.find(c => c.id === input.activeConfigId);
   losses.push(...designProvenanceLossNotes(input.tree, format));
   if (Object.values(input.motors).some(motor => motor.curveAsFiled && !motor.unresolvedReference)
@@ -168,7 +170,7 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
     // writer, which runs dry: every refusal and note, no XML.
     if (format === 'rkt') exportRkt({ name: rocketDisplayName(input.tree.name), tree: input.tree,
       motors: input.motors, overrides: input.overrides, measured: input.measured, compInfo: input.compInfo ?? {},
-      notes: losses, dryRun: true, writtenChargeTypes,
+      notes: losses, compatibilityNotes, dryRun: true, writtenChargeTypes,
       ...(input.distanceUnit !== undefined ? { distanceUnit: input.distanceUnit } : {}) });
     else exportCdx1({ name: rocketDisplayName(input.tree.name), tree: input.tree,
       motors: input.motors, overrides: input.overrides, launch: input.launch, ...input.cdx1Figures,
@@ -408,12 +410,14 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
       const motor = overrideFor(input.motors, n.id ?? '');
       return motor && !('cdx1Omission' in motor && motor.cdx1Omission) && !excludedMotors.has(motor) ? [motor] : [];
     }));
+    const launchEngineIndex = exportedEngines.reduce((lowest, engine, index) => engine ? index : lowest, -1);
     for (const [stageIndex, slot] of engineSlots.entries()) {
       const m = slot.motor;
       if (!slot.engine || !m) continue;
       add((m.delay !== undefined || Boolean(m.autoDelay)) && !slot.delayLossNoted,
         `Motor “${noteField(m.designation)}”: selected ejection delay (including plugged/Auto) is not kept; the reader chooses its own delay.`);
       const ignition = knownIgnitionEvent(m.ignitionEvent ?? null) ?? 'automatic';
+      if (ignition === 'never' || (ignition === 'launch' && stageIndex === launchEngineIndex && (m.ignitionDelay ?? 0) === 0)) continue;
       const chargeHandledByWriter = ignition === 'ejectioncharge' || (ignition === 'automatic' && cdx1ChargeTime(engineSlots[stageIndex + 1]) !== undefined);
       const coveredByExcludedBooster = Boolean(engineSlots[stageIndex + 1]?.excludedLoadedMotor);
       add(!coveredByExcludedBooster && !launchDelayNoted(m) && !chargeHandledByWriter && (!['automatic', 'burnout'].includes(ignition) || (ignition !== 'burnout' && (m.ignitionDelay ?? 0) !== 0)),
@@ -438,9 +442,10 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
           ? ` The lower motor is plugged, so “${noteField(m.designation)}” would stay unlit in the app.` : ''));
     }
     const bottom = engineSlots[2];
-    add(Boolean(bottom?.engine && bottom.motor && !launchDelayNoted(bottom.motor) && (bottom.motor.ignitionDelay ?? 0) !== 0),
+    add(Boolean(bottom?.engine && bottom.motor && knownIgnitionEvent(bottom.motor.ignitionEvent) !== 'never'
+      && !launchDelayNoted(bottom.motor) && (bottom.motor.ignitionDelay ?? 0) !== 0),
       'Bottom-stage ignition delay is not kept; Booster2 has no ignition-delay field.');
-    parts(n => n.type === 'launchlug', 'Launch lugs lose placement, spacing, walls and extra instances; only the first lug’s size on each supported sustainer tube is kept, and booster lugs are omitted');
+    parts(n => n.type === 'launchlug', 'Launch lugs lose placement, spacing and wall thickness. Only the first lug’s size on each supported sustainer tube or fin can is kept, and booster lugs are omitted');
     parts(n => n.type === 'railbutton', 'Rail buttons, including their geometry and drag, are omitted');
     parts(n => (n.type as string) === 'protuberance' && !written.omittedCanProtuberances.has(n), 'Protuberances lose placement, mass and custom Cd settings; grouped frontal areas on sustainer body tubes outside fin cans and two plate angles are kept, subject to rounding. Imported rail guides and launch shoes return to their hardware fields only as 90-degree flat plates with default Cd (unset or nonpositive), count 2 and positive dimensions and field values after formatting, on a written sustainer tube, fin-can tube or booster body. Each hardware field set holds one guide pair; shoe-pair areas combine');
     parts(n => written.omittedCanProtuberances.has(n), 'Protuberance drag on fin-can tubes is omitted. Save .ork to keep these parts and their drag');
@@ -473,7 +478,8 @@ export function checkFormatLoss(format: LossyFormat, input: FormatLossInput): Fo
   // of XML-field warnings. Show it only alongside a substantive loss.
   if (losses.length) losses.push('Some editing settings (how positions and automatic sizes were set, grouping and preset provenance) are saved as plain numbers or are not kept.');
   return { format, refused, ...(refused && !hasStageParts(input.tree) ? { orkFallback: false as const } : {}),
-    losses: [...new Set(losses)], ...(input.fileMachAlt?.length ? { hasMachAlt: true as const } : {}) };
+    losses: [...new Set(losses)], ...(!refused && compatibilityNotes.length ? { compatibilityNotes } : {}),
+    ...(input.fileMachAlt?.length ? { hasMachAlt: true as const } : {}) };
 }
 
 /** A checkFormatLossSafely report. `incomplete` marks the one-line report of a check that did not finish: its list is not a count. */

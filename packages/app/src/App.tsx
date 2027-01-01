@@ -1764,6 +1764,7 @@ export function App() {
   const lossyStatus = designFile && (designFile.format === 'rkt' || designFile.format === 'cdx1')
     ? lossySaveStatus(lossySaved, currentMark, lossyFlights)
       ?? (dirty ? 'Unsaved changes' : null) : null;
+  const showLossyStatus = lossyStatus?.startsWith('Saved as') && (lossySaved?.lossCount || lossySaved?.incomplete);
   const liveLossReport = liveLoss?.file === designFile ? liveLoss.report : null;
 
   // The rocket name lives INSIDE the file; the name on disk can be different.
@@ -4006,6 +4007,7 @@ export function App() {
     lossTier: NoteTier = losses.length ? 'caution' : 'information',
     generation: number,
     saveId: number,
+    compatibilityNotes: readonly string[] = [],
   ) => {
     if (exportDocumentChanged(generation)) return { kind: 'cancelled' } as const;
     // CSV gets a UTF-8 BOM: headers can carry non-ASCII (units, symbols), and
@@ -4042,6 +4044,7 @@ export function App() {
       invalidateSaved();
     }
     const said = saveOutcomeNote(out, losses);
+    if (said && compatibilityNotes.length) said.text += `\n${compatibilityNotes.join('\n')}`;
     const tier = out.kind === 'downloaded' && out.fellBack !== undefined ? 'caution' : lossTier;
     if (suffix === '' && ['ork', 'rkt', 'cdx1'].includes(ext.toLowerCase())
         && (out.kind === 'saved' || out.kind === 'downloaded')) {
@@ -4059,9 +4062,8 @@ export function App() {
           .then(note => { if (note !== undefined) recentFinished(note); }, () => recentFinished('The app could not keep a copy in Recent. Save a file to keep this design.'));
       }
     }
-    // Where it went, and what it could not carry (saveOutcomeNote); a
-    // cancelled dialog says nothing.
-    if (said) saveReceipt(generation, saveId, said.text, said.severity, tier);
+    // A cancelled dialog says nothing.
+    if (said) saveReceipt(generation, saveId, said.text, said.severity, tier, compatibilityNotes.length > 0);
     return out;
   };
   const orkExportInputRef = useRef({
@@ -4122,7 +4124,7 @@ export function App() {
       const losses = design.notes!;
       let omittedMotor = false;
       const hasPreparationNotes = losses.length > 0;
-      const out = await download(exportOrk({ ...design, onOmittedMotor: () => { omittedMotor = true; } }),
+      const out = await download(exportOrk({ ...design, forSavedFile: true, onOmittedMotor: () => { omittedMotor = true; } }),
         'ork', '', losses, omittedMotor || hasPreparationNotes ? 'caution' : highestTier(noteFlags(losses)), generation, saveId);
       // Only a real write counts. 'cancelled' means the user backed out of the
       // picker, and treating that as saved is how work gets discarded silently.
@@ -4321,7 +4323,8 @@ export function App() {
             stageActiveness: data.configs.find(c => c.id === data.activeConfigId)?.stageActiveness,
             ...data.cdx1Figures,
             ...(data.fileMachAlt ? { machAlt: [...data.fileMachAlt] } : {}) });
-        const out = await current.download(xml, format === 'rkt' ? 'rkt' : 'CDX1', '', report.losses, undefined, generation, saveId);
+        const out = await current.download(xml, format === 'rkt' ? 'rkt' : 'CDX1', '', report.losses, undefined, generation, saveId,
+          report.compatibilityNotes);
         if (generation === documentGeneration.current
             && (saveId > appliedSave.current || (out.kind === 'saved' && out.destination && out.destination === appliedSaveDestination.current))
             && (out.kind === 'saved' || out.kind === 'downloaded')) {
@@ -5976,7 +5979,7 @@ export function App() {
         </div>
         <div className="design-file">
           <span className="design-file-name" title={designFileTitle(designFile, tree.name, Boolean(fileMachAlt?.length))}>{designFileLabel(designFile, tree.name)}</span>
-          <span className={`design-save-status${lossyStatus?.startsWith('Saved as') ? ' design-save-status-lossy' : ''}`} role="status" aria-label="Design save status" aria-live="polite">
+          <span className={`design-save-status${showLossyStatus ? ' design-save-status-lossy' : ''}`} role="status" aria-label="Design save status" aria-live="polite">
             {lossyStatus ?? (dirty ? 'Unsaved changes' : 'No unsaved changes')}
           </span>
           {liveLossReport && (liveLossReport.refused || liveLossReport.losses.length > 0) && (
@@ -5984,6 +5987,11 @@ export function App() {
               {liveLossReport.refused ? `\u26a0 This design can't be saved in ${formatPhrase(liveLossReport.format)}${liveLossReport.orkFallback === false ? '' : ' — save as .ork'}`
                 : liveLossReport.incomplete ? `\u26a0 Couldn't fully check what ${formatPhrase(liveLossReport.format)} can store`
                 : `\u26a0 ${formatPhrase(liveLossReport.format, true)} can't store ${lossItems(liveLossReport.losses.length)} from this design. ${nativeSaveNote(Boolean(fileMachAlt?.length), liveLossReport.format)}`}
+            </button>
+          )}
+          {liveLossReport && !liveLossReport.refused && !liveLossReport.losses.length && Boolean(liveLossReport.compatibilityNotes?.length) && (
+            <button className="file-btn" onClick={() => setLossDialog({ report: liveLossReport, confirm: false })}>
+              Desktop OR compatibility for .rkt
             </button>
           )}
         </div>

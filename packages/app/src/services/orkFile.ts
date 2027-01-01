@@ -3163,6 +3163,8 @@ export interface OrkTreeExportInput {
   workingOverrides?: FlightOverrides;
   /** Include flight inputs the ordinary .ork format cannot round-trip. Only for hashing. */
   forFingerprint?: boolean;
+  /** Include desktop OR compatibility notes for the Save .ork action. */
+  forSavedFile?: boolean;
   /** Crash recovery and flight-data bundles can carry settings from a design with no parts. */
   allowEmptyRecovery?: boolean;
   /** A bundle without coordinates omits opaque simulation and document data. */
@@ -3523,7 +3525,7 @@ export function orkNozzleInheritance(node: ComponentNode, nozzle: number | null,
 export function exportOrk({
   name, tree, motors, launch, configs, activeConfigId, measured, flightData,
   flightDataDefault, notes, onOmittedMotor, workingOverrides = {}, newId, forFingerprint = false, allowEmptyRecovery = false,
-  omitOpaqueData = false, legacyAngleText = false, exLibrary,
+  forSavedFile = false, omitOpaqueData = false, legacyAngleText = false, exLibrary,
 }: OrkTreeExportInput): string {
   if (!forFingerprint && !allowEmptyRecovery && !hasStageParts(tree)) {
     throw new Error(EMPTY_DESIGN_SAVE_MESSAGE);
@@ -4281,7 +4283,13 @@ export function exportOrk({
         close('trapezoidfinset');
         break;
       }
+      // Desktop OR applies setters in file order. These root setters can shorten
+      // an existing tab, and the elliptical setter leaves its front based on
+      // the default chord. Fingerprint XML keeps the historical order.
       case 'freeformfinset': {
+        // On a tapered parent, setting the outline first can move the fin
+        // before desktop checks the tab depth at its still-default position.
+        const tabFirst = forFingerprint || parent?.type !== 'bodytube';
         open('freeformfinset');
         header(depth + 1, node, 'Freeform Fin Set');
         emit(depth + 1, `<instancecount>${n(node, 'finCount', 3)}</instancecount>`);
@@ -4296,7 +4304,7 @@ export function exportOrk({
         emit(depth + 1, `<crosssection>${escapeXml(String(node['crossSection'] ?? 'square'))}</crosssection>`);
         airfoilXml(depth + 1, node);
         emit(depth + 1, angleXml(node, 'cant', 'cant'));
-        finTabsXml(depth + 1, node);
+        if (tabFirst) finTabsXml(depth + 1, node);
         filletXml(depth + 1, node);
         emit(depth + 1, '<finpoints>');
         const ffPts = (node['points'] as [number, number][] | undefined) ?? [];
@@ -4305,6 +4313,7 @@ export function exportOrk({
           emit(depth + 2, `<point x="${px}" y="${py}"/>`);
         }
         emit(depth + 1, '</finpoints>');
+        if (!tabFirst) finTabsXml(depth + 1, node);
         close('freeformfinset');
         break;
       }
@@ -4323,10 +4332,11 @@ export function exportOrk({
         emit(depth + 1, `<crosssection>${escapeXml(String(node['crossSection'] ?? 'square'))}</crosssection>`);
         airfoilXml(depth + 1, node);
         emit(depth + 1, angleXml(node, 'cant', 'cant'));
-        finTabsXml(depth + 1, node);
+        if (forFingerprint) finTabsXml(depth + 1, node);
         filletXml(depth + 1, node);
         emit(depth + 1, `<rootchord>${n(node, 'rootChord', 0.05)}</rootchord>`);
         emit(depth + 1, `<height>${n(node, 'height', 0.03)}</height>`);
+        if (!forFingerprint) finTabsXml(depth + 1, node);
         close('ellipticalfinset');
         break;
       }
@@ -4583,7 +4593,19 @@ export function exportOrk({
         packedXml(depth + 1, node);
         emit(depth + 1, `<radialposition>${n(node, 'radialPosition', 0)}</radialposition>`);
         emit(depth + 1, angleXml(node, 'radialDirection', 'radialdirection', '', true));
-        emit(depth + 1, `<cordlength>${n(node, 'cordLength', 0.3)}</cordlength>`);
+        const cordLength = n(node, 'cordLength', 0.3);
+        emit(depth + 1, `<cordlength>${cordLength}</cordlength>`);
+        if (forSavedFile && !forFingerprint && notes && cordLength !== 0.4) {
+          // Desktop OR's ShockCord.setCordLength compares with MassObject.length
+          // using MathUtil.equals. Either order fails when both lengths are 25 mm.
+          const defaultPack = 0.025;
+          const packedLength = Math.max(0, n(node, 'packedLength', defaultPack));
+          const loadedPack = Math.abs(packedLength - defaultPack) < 1e-8 * packedLength ? defaultPack : packedLength;
+          const lengthMatchesPack = loadedPack < 5e-9 ? Math.max(0, cordLength) < 5e-9
+            : Math.abs(Math.max(0, cordLength) - loadedPack) < 1e-8 * loadedPack;
+          if (lengthMatchesPack) cautionNote(notes, 'S.ork-shockcord-length', `“${noteField(nameOr(node, 'Shock cord'))}” has matching cord and packed lengths, `
+            + 'so desktop OR opens this shock cord at 400 mm, which can change its mass.');
+        }
         material(depth + 1, node, 'line');
         close('shockcord');
         break;

@@ -949,10 +949,12 @@ describe('design-specific format losses', () => {
     expect(line('cdx1', d, 'Choose the motor on RASAero’s Flight Simulation screen')).toBe(true);
     expect(line('cdx1', input(), 'Choose the motor on RASAero’s Flight Simulation screen')).toBe(false);
     for (const text of ['selected ejection delay', 'ignition trigger/timing']) expect(line('cdx1', d, text)).toBe(false);
+    expect(line('cdx1', d, 'The Never setting')).toBe(false);
     d.motors.b.manufacturer = 'AeroTech';
-    for (const text of ['selected ejection delay', 'ignition trigger/timing']) {
+    for (const text of ['selected ejection delay', 'The Never setting for motor “EX-1” is lost. If the reader finds all the motors named in the file, this motor lights at launch with no delay']) {
       expect(line('cdx1', d, text)).toBe(true); expect(line('cdx1', input(), text)).toBe(false);
     }
+    expect(line('cdx1', d, 'ignition trigger/timing')).toBe(false);
     d.motors.b.ignitionEvent = 'burnout';
     expect(line('cdx1', d, 'Choose the motor on RASAero’s Flight Simulation screen')).toBe(false);
     expect(line('cdx1', d, 'ignition trigger/timing')).toBe(false);
@@ -963,6 +965,20 @@ describe('design-specific format losses', () => {
     d.motors.b.manufacturer = 'AeroTech';
     d.motors.b.ignitionDelay = 0;
     expect(line('cdx1', d, 'Bottom-stage ignition delay')).toBe(false);
+  });
+  it('reports Never instead of a separate ignition-delay loss for a written Booster2 motor', () => {
+    const d = input();
+    d.tree.components.push(
+      { type: 'stage', children: [{ type: 'bodytube', id: 'middle', length: 0.3, outerRadius: 0.02 }] },
+      { type: 'stage', children: [{ type: 'bodytube', id: 'bottom', length: 0.3, outerRadius: 0.02 }] },
+    );
+    d.motors.bottom = { designation: 'Test bottom', manufacturer: 'AeroTech', diameter: 0.024, length: 0.07,
+      cdx1SourceEngine: 'Test bottom  (AT)', delay: 5, ignitionEvent: 'never', ignitionDelay: 2 };
+    expect(exportCdx1({ name: 'Three stages', tree: d.tree, motors: d.motors })).toContain('<Booster2Engine>Test bottom  (AT)</Booster2Engine>');
+    expect(line('cdx1', d, 'The Never setting for motor “Test bottom” is lost')).toBe(true);
+    expect(line('cdx1', d, 'Bottom-stage ignition delay')).toBe(false);
+    d.motors.bottom.ignitionEvent = 'launch';
+    expect(line('cdx1', d, 'Bottom-stage ignition delay')).toBe(true);
   });
   it('W2I r4 S1c-g1 distinguishes an omitted immediate engine from no lower engine', () => {
     const d = input();

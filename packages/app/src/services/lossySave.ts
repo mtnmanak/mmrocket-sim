@@ -2,7 +2,7 @@ import type { DesignFileRef } from './designFileName.js';
 import { noteField } from './noteField.js';
 import { formatExtension, lossItems, type CheckedFormatLossReport, type FormatLossReport } from './formatLoss.js';
 
-/** Synchronous on purpose: a clean gate must preserve the picker’s click activation. */
+/** Saves with only compatibility notes go straight to the picker and preserve click activation. */
 export function gateLossySave(report: FormatLossReport, save: () => void, show: (report: FormatLossReport) => void): void {
   if (report.refused || report.losses.length) show(report);
   else save();

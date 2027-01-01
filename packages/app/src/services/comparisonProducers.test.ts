@@ -1499,7 +1499,9 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // D30 F6-1: 313 -> 314, "far too low" in the note for a stage without a stated weight. Scope
     // exemption: static advice about a missing figure; nothing is compared and no threshold changed.
     // rasaeroConfigMass.test covers weight, CG, both, a refused figure and hand entry.
-    'services/rasaeroFile.ts': 314,
+    // E5-2: 314 -> 316, two references to the stage below in the Never save note.
+    // These describe the engine slots in the file. No measured threshold changes.
+    'services/rasaeroFile.ts': 316,
     // CDX1-STAGE-1: in a design an older version opened, a separation delay above zero, and the ignition before or after it.
     // cdx1StagingCheck.test covers separation at 0 s, ignition before it, exactly at it and after it. No flight changed.
     'services/cdx1StagingCheck.ts': 7,

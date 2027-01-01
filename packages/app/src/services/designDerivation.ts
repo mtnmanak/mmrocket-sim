@@ -112,6 +112,7 @@ export function effectiveSupersonicOf(aeroMode: AeroMode, autoSupersonic: boolea
 /** Fields shared by physics projection and identical-tube comparison. */
 export const NON_PHYSICAL_COMPONENT_KEYS: readonly string[] = [
   'name', 'color', 'comment', 'fileMotorIds', 'boreAssumed', ...CHARGE_KEYS, // RECOVERY-CHARGES-1
+  'rocksimImportedLength', // RockSim re-export baseline only.
 ];
 
 function componentPositions(components: readonly ComponentNode[]): Map<string, string> {

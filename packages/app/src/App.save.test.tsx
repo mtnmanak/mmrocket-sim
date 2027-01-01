@@ -6440,6 +6440,71 @@ it('S1d-5 and Dec21:S1d-b9 disclose the omitted Mach-Alt table in the filename a
   } finally { delete (navigator as { clipboard?: unknown }).clipboard; }
 });
 
+it('shows the desktop OR cord note when saving .ork and keeps it out of the share receipt', async () => {
+  const tree: RocketTree = { name: 'Equal cord lengths', components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'bodytube', id: 'tube', length: 0.4, outerRadius: 0.025, thickness: 0.001, children: [
+      { type: 'shockcord', id: 'cord', cordLength: 0.3, packedLength: 0.3 },
+      { type: 'parachute', id: 'chute', diameter: 0.3, spillHoleDiameter: 0.06 },
+    ] },
+  ] }] };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, mountMotors: {},
+    appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    await saveAs(host, 'Copy share link');
+    await waitFor(() => writeText.mock.calls.length > 0, 'share clipboard');
+    expect(host.textContent).toContain('Share link copied');
+    expect(host.textContent).not.toContain('desktop OR opens this shock cord at 400 mm');
+    await saveAs(host, 'Save .ork');
+    expect(host.textContent).toContain('desktop OR opens this shock cord at 400 mm');
+    expect(host.textContent).not.toMatch(/desktop OR ignores parachute spill holes/);
+  } finally { delete (navigator as { clipboard?: unknown }).clipboard; }
+});
+
+it.each([false, true])('shows desktop OR compatibility apart from RockSim losses (rail button: %s)', async hasLoss => {
+  const tree: RocketTree = { name: 'RockSim cant', components: [{ type: 'stage', id: 'stage', children: [
+    { type: 'bodytube', id: 'tube', length: 0.3, outerRadius: 0.025, thickness: 0.001, children: [
+      { type: 'trapezoidfinset', id: 'fins', rootChord: 0.05, tipChord: 0.025, height: 0.03, cant: 0.05 },
+      ...(hasLoss ? [{ type: 'railbutton' as const, id: 'button' }] : []),
+    ] },
+  ] }] };
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ tree, launch: DEFAULT_CONDITIONS, mountMotors: {},
+    appVersion: APP_VERSION, savedAt: Date.now() }));
+  const host = await mountApp();
+  const compatibility = /desktop OR drops fin cant/;
+  await saveAs(host, 'Save .rkt', false);
+  let lossCount = 0;
+  if (hasLoss) {
+    expect(saveFile).not.toHaveBeenCalled();
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const lost = dialog.querySelector('[aria-label="Items lost on save"]')!;
+    expect(lost.textContent).toContain('Rail buttons');
+    expect(lost.textContent).not.toMatch(compatibility);
+    expect(dialog.querySelector('[aria-label="Desktop OR compatibility"]')?.textContent).toMatch(compatibility);
+    lossCount = lost.querySelectorAll('li').length;
+    await act(async () => { button(dialog, 'Save .rkt anyway').click(); });
+  }
+  expect(saveFile).toHaveBeenCalledOnce();
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.querySelector('.notice-bar')?.textContent ?? host.textContent).toMatch(compatibility);
+  if (hasLoss) {
+    const header = host.querySelector<HTMLButtonElement>('.design-loss-warning')!;
+    expect(header.textContent).toContain(`can't store ${lossCount} items`);
+    expect(host.querySelector('.design-save-status')?.textContent).toBe(`Saved as .rkt — ${lossCount} items not stored`);
+  } else {
+    const header = button(host, 'Desktop OR compatibility for .rkt');
+    expect(header.textContent).toBe('Desktop OR compatibility for .rkt');
+    expect(host.querySelector('.design-save-status')?.textContent).toBe('Saved as .rkt, not .ork');
+    expect(host.querySelector('.design-save-status-lossy')).toBeNull();
+    await act(async () => { header.click(); });
+    const dialog = host.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toMatch(compatibility);
+    expect(dialog.textContent).not.toMatch(/will be lost|can't store/);
+  }
+});
+
 it('S1d-5 lists the omitted Mach-Alt table in the .rkt confirmation and save receipt', async () => {
   localStorage.setItem(SESSION_KEY, JSON.stringify({ tree: defaultTree(), mountMotors: {},
     launch: DEFAULT_CONDITIONS, appVersion: APP_VERSION, savedAt: Date.now(), fileMachAlt: [[0.5, 1000], [1, 1500]] }));
