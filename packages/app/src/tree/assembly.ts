@@ -53,6 +53,13 @@ export function resolveAssemblyRadius(pod: ComponentNode, parentOuterRadius: num
   return (method === 'surface' ? 0 : offset) + parentOuterRadius + assemblyBoundingRadius(pod);
 }
 
+/** SymmetricComponent.inline passes the symmetric child, which adds no bounding radius. */
+export function inlineAssemblyRadius(method: string, offset: number, hostTubeRadius: number): boolean {
+  if (method === 'coaxial') return true;
+  const radius = method === 'free' ? offset : hostTubeRadius + (method === 'surface' ? 0 : offset);
+  return Math.abs(radius) < 5e-9;
+}
+
 export interface RingInstance { y: number; z: number; angle: number }
 
 /**

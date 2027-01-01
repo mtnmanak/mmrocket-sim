@@ -37,6 +37,7 @@ import {
 import { followNozzle, installedStageMotorKey, stageMotors, type StageMotors } from './nozzleFollow.js';
 import { inactiveStageNames, resolveFlightState, sparsify } from './flightState.js';
 import { resolveRktStaging, type RktImportResult } from './rocksimFile.js';
+import { cdx1StagingGapNote } from './rasaeroFile.js';
 import { isStatedGuideNote, rktGuideLengthText, statedGuideNotes } from './statedGuides.js';
 import { inactiveStagesDisclosure } from './runConfiguration.js';
 import {
@@ -838,7 +839,7 @@ export function planImport(
         }
       }
     }
-    const staged = imported.rktStaging && resolveRktStaging(imported.rktStaging, cfg, cfgMotors);
+    const staged = imported.rktStaging && resolveRktStaging(imported.rktStaging, importedTree, cfg, cfgMotors);
     let ignitions = cfg.ignitions;
     if (staged) {
       ignitions = applyRktIgnitions(importedTree, staged.ignitions, cfgMotors, cfgUnmatchedRefs, ignitions);
@@ -863,6 +864,23 @@ export function planImport(
       ? tierLines([...ownNotes, ...(staged?.notes ?? [])], [...(imported.noteTiers ?? []), ...noteFlags(staged?.notes ?? [])])
         .filter(line => line.tier === 'caution' && (!line.kind.startsWith('I24.') || line.kind === 'I24.guide-record-limit'))
       : (cfg.stageMassNotes ?? []).map((text, index) => ({ text, kind: cfg.stageMassNoteKinds?.[index] ?? 'I17.override-not-applied' }));
+    if (imported.sourceFormat === 'cdx1') {
+      // The final matcher can load an EX motor the CDX1 reader could not see.
+      const kind = 'I11.staging-unresolved';
+      const at = cautions.findIndex(line => line.kind === kind);
+      const gap = cdx1StagingGapNote(importedTree.components, cfg, (_ref, id) => !!ownEntry(cfgMotors, id));
+      if (cautions[at]?.text !== gap) {
+        if (at >= 0) {
+          const [obsolete] = cautions.splice(at, 1);
+          const shown = cfg.id === chosenId ? notes.indexOf(obsolete!.text) : -1;
+          if (shown >= 0) notes.splice(shown, 1);
+        }
+        if (gap) {
+          cautions.push({ text: gap, kind });
+          if (cfg.id === chosenId) cautionNote(notes, kind, gap);
+        }
+      }
+    }
     // Once each, also when a folded simulation says the same thing under its own name.
     const distinctCautions = [...new Map(cautions.map(line => [line.text, line])).values()]
       .filter(line => !cautions.some(other => other.text !== line.text && line.text.endsWith(`: ${other.text}`)));

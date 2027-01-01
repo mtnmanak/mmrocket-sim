@@ -195,3 +195,7 @@ export function renameNote(notes: string[], index: number, text: string): void {
   const hit = flags.get(notes)?.find((r) => r.text === before);
   if (hit) hit.text = text;
 }
+
+export function unpoweredStageIgnitionNote(designation: string): string {
+  return `“${noteField(designation)}”: this configuration has no motor in the stage below, so this motor will not ignite. Check the staging on Motors & Configuration before flying.`;
+}

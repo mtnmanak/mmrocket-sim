@@ -2604,10 +2604,10 @@ describe('RockSim ejection-delay sentinels', () => {
       spec: { designation: db.designation, diameter: db.diameter / 1000, length: db.length / 1000,
         ejectionDelay: ref.delay, cgX: 0, times: [0, 1], thrusts: [0, 0], masses: [1, 1] },
     };
-    const staged = resolveRktStaging(opened.rktStaging!, cfg, { [id]: motor });
+    const staged = resolveRktStaging(opened.rktStaging!, opened.tree, cfg, { [id]: motor });
     expect(staged?.notes.join(' ')).toContain('the selected EX motor lists');
     expect(staged?.previousNotes.join(' ')).toContain('the motor database lists');
-    const reversed = resolveRktStaging(opened.rktStaging!, cfg,
+    const reversed = resolveRktStaging(opened.rktStaging!, opened.tree, cfg,
       { [id]: { ...motor, meta: { label: db.designation } } }, { [id]: motor });
     expect(reversed?.notes.join(' ')).toContain('the motor database lists');
     expect(reversed?.previousNotes.join(' ')).toContain('the selected EX motor lists');

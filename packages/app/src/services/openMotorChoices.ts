@@ -19,6 +19,7 @@ import type { DesignSnapshot } from './dirtyState.js';
 import { motorFitWarnings, refreshFileMotorIds } from './motorFitWarnings.js';
 import { noteFlags, tierLines, type ImportNote } from './importNotes.js';
 import { resolveRktStaging } from './rocksimFile.js';
+import { cdx1StagingGapNote } from './rasaeroFile.js';
 
 function stillFitsQuestion(ref: OrkMotorRef, offered: MotorDbEntry, dimensions: Pick<MotorDbEntry, 'diameter' | 'length'>): boolean {
   // An original offer may already differ from the file's stated dimensions.
@@ -146,7 +147,7 @@ export function collectOpenMotorIdentities(
 export async function applyOpenMotorChoices(
   state: OpenMotorState & Pick<DesignSnapshot, 'tree'>, activeConfigId: string | null, groups: OpenMotorIdentity[],
   choices: Record<string, OpenMotorChoice>, fetchSpec?: NonNullable<MotorMatchDeps['fetchSpec']>, units: UnitSelection = INITIAL_UNITS,
-  rocksim?: Pick<ImportedDesign, 'rktStaging' | 'configs'>,
+  imported?: Pick<ImportedDesign, 'rktStaging' | 'configs' | 'sourceFormat'>,
 ): Promise<OpenMotorState & Pick<DesignSnapshot, 'tree'> & {
   fitNotes: ImportNote[];
   motorNotes: { removed: Set<string>; added: ImportNote[] };
@@ -261,7 +262,7 @@ export async function applyOpenMotorChoices(
     const choice = ownEntry(choices, group.key);
     if (!choice) throw new Error(`Choose a motor for ${noteField(group.ref.manufacturer ?? '')} ${noteField(group.ref.designation)}.`);
     for (const { configId, mountId, ref, candidates, makerNote } of group.locations) {
-      if (rocksim?.rktStaging && configId !== null) {
+      if ((imported?.rktStaging || imported?.sourceFormat === 'cdx1') && configId !== null) {
         let emptied = emptiedByConfig.get(configId);
         if (!emptied) { emptied = new Set(); emptiedByConfig.set(configId, emptied); }
         if (choice.kind === 'empty') emptied.add(mountId);
@@ -299,24 +300,52 @@ export async function applyOpenMotorChoices(
     }
   }
   let stagingNotes: { previousNotes: string[]; lines: ImportNote[] } | undefined;
-  if (rocksim?.rktStaging) for (const source of rocksim.configs ?? []) {
+  if (imported?.rktStaging) for (const source of imported.configs ?? []) {
     const emptied = emptiedByConfig.get(source.id);
     if (!emptied) continue;
     const before = state.savedConfigs.find(c => c.id === source.id);
     const config = savedConfigs.find(c => c.id === source.id);
     if (before && config) {
-      const staged = resolveRktStaging(rocksim.rktStaging, source, config.motors, before.motors, emptied);
+      const staged = resolveRktStaging(imported.rktStaging, state.tree, source, config.motors, before.motors, emptied);
       if (staged) {
         if (config.unmatchedRefs) config.unmatchedRefs = lookupTable(config.unmatchedRefs);
         config.ignitions = applyRktIgnitions(state.tree, staged.ignitions, config.motors, config.unmatchedRefs, config.ignitions);
+        const updatedSources = noteFlags(staged.notes).filter(note => note.kind === 'I11.rocksim-ignition-source');
+        if (updatedSources.length || config.stageMassNoteKinds?.includes('I11.rocksim-ignition-source')) {
+          const previous = (config.stageMassNotes ?? []).map((text, index) => ({
+            text, kind: config.stageMassNoteKinds?.[index] ?? 'I17.override-not-applied',
+          })).filter(note => note.kind !== 'I11.rocksim-ignition-source');
+          const retained = [...previous, ...updatedSources];
+          config.stageMassNotes = retained.map(note => note.text);
+          config.stageMassNoteKinds = retained.map(note => note.kind);
+        }
       }
     }
     if (source.id === activeConfigId) {
-      const staged = resolveRktStaging(rocksim.rktStaging, source, mountMotors, state.mountMotors, emptied);
+      const staged = resolveRktStaging(imported.rktStaging, state.tree, source, mountMotors, state.mountMotors, emptied);
       if (!staged) continue;
       applyRktIgnitions(state.tree, staged.ignitions, mountMotors, unmatchedRefs);
       stagingNotes = { previousNotes: staged.previousNotes, lines: tierLines(staged.notes, noteFlags(staged.notes)) };
     }
+  }
+  if (imported?.sourceFormat === 'cdx1') for (const source of imported.configs ?? []) {
+    if (!emptiedByConfig.has(source.id)) continue;
+    const config = savedConfigs.find(c => c.id === source.id);
+    if (!config) continue;
+    const kind = 'I11.staging-unresolved';
+    const previous = (config.stageMassNotes ?? []).map((text, index) => ({
+      text, kind: config.stageMassNoteKinds?.[index] ?? 'I17.override-not-applied',
+    }));
+    const previousNotes = previous.filter(note => note.kind === kind).map(note => note.text);
+    const active = source.id === activeConfigId;
+    const loads = active ? mountMotors : config.motors;
+    const gap = cdx1StagingGapNote(state.tree.components, source, (_ref, id) => !!ownEntry(loads, id));
+    if (previousNotes.length === (gap ? 1 : 0) && previousNotes[0] === gap) continue;
+    const lines: ImportNote[] = gap ? [{ kind, tier: 'caution', text: gap }] : [];
+    const retained = [...previous.filter(note => note.kind !== kind), ...lines];
+    config.stageMassNotes = retained.map(note => note.text);
+    config.stageMassNoteKinds = retained.map(note => note.kind);
+    if (active) stagingNotes = { previousNotes, lines };
   }
   const tree = refreshOpenMotorFileIds(state.tree, { mountMotors, savedConfigs, unmatchedRefs }, activeConfigId, groups);
   const fitNotes: ImportNote[] = motorFitWarnings(tree, Object.entries(mountMotors), units)
