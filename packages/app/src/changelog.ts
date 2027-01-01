@@ -40,6 +40,26 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.298",
+    "date": "2026-12-31",
+    "title": "What you type stays when you change the tab; better notes for other programs' files",
+    "summary": [
+      "A half-filled Real flight form, a revision note, a plot name and an export layout are no longer lost when you change the tab.",
+      "Designs saved by OpenRocket 22.02: the packed length of a parachute, streamer, shock cord or mass now follows its new automatic diameter, as in desktop OR. This can move the balance point a little.",
+      "Opening a RockSim or RASAero file tells you about more things that can change the flight, for example a motor overhang that differs from the one in the simulation.",
+      "Saving for RASAero tells you that one launch lug becomes two, and how a motor set to Never will light."
+    ],
+    "items": [
+      "TYPED TEXT STAYS. These used to lose what you typed when you changed the tab: the Real flight form (New and Edit), the revision note and its date in the design notes, the name of a flight plot, the editor for export layouts, and the slot clearance of the fin alignment jig. They now keep it until you save, cancel or open another design. A new real flight belongs to the simulation you started it for. If you look at another simulation, the form steps aside, and \"Return to draft simulation\" brings you back. If that simulation is no longer in the history, you can still finish and save the form. The text is kept while the app is open. It is not part of the design file.",
+      "OPENROCKET 22.02 FILES. OpenRocket 22.02 stores a diameter next to the word auto. Since v0.240 the app works such a diameter out again, but it kept the old packed length. Desktop OR keeps the packed volume, so a wider bundle gets shorter. The app now does the same. Example: the parachute in a LOC IV design was 81 mm long and is now 19.7 mm, the same as in OpenRocket 24.12. The weight does not change, but the balance point can move a little.",
+      "PODS IN OPENROCKET 22.02 FILES. A tube in a pod beside the body could take over the diameter of the body tube. In one design, fin tubes of 50 mm opened with 101 mm. They now keep the size from the file, and a note says so.",
+      "OPENING ROCKSIM FILES. New notes: an upper motor waits for the ejection charge of a motor in a pod that drops away, so it never lights. A solid nose cone or tail cone has a bore in RockSim, which the app does not take off its weight. The motor overhang in a simulation differs by 10 mm or more from the one on the tube; the app uses the one on the tube.",
+      "OPENING RASAERO FILES. If the middle stage has no motor, a note says that the motor above it will not ignite. Fins without a stated place now sit at the end of their tube, with a caution. Before, they sat behind it. A wrong remark about the motor name is gone when the name is clear.",
+      "SAVING FOR RASAERO. RASAero always counts launch lugs as a pair. The save note now says when one lug becomes two, or when more than two are lost. It also says how a motor that is set to Never will light after you open the file again. A launch motor with no delay no longer gets a timing note it does not need.",
+      "SAVING FOR ROCKSIM AND DESKTOP OR. Desktop OR drops fin cant and spill holes when it opens a .rkt file. The save now says so, apart from the list of things the file cannot hold. If you change the length of an imported mass object, or use Scale, the .rkt file now gets the new length. In an .ork file, elliptical and freeform fins are written so that desktop OR keeps the place and length of their tabs. If a shock cord is exactly as long as its packed length, a note says that desktop OR will open it with 400 mm."
+    ]
+  },
+  {
     "version": "0.297",
     "date": "2026-12-31",
     "title": "Couplers and rings inside a nose cone get their real weight",

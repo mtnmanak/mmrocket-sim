@@ -1,5 +1,5 @@
 {
-  "version": "0.297",
+  "version": "0.298",
   "released": "2026-12-31",
-  "note": "Couplers, engine blocks and rings inside a nose cone get their real weight, and the 50 mm limit on some transition shoulders is gone."
+  "note": "What you type in a form stays when you change the tab, and files from OpenRocket 22.02 get the right packed lengths."
 }
