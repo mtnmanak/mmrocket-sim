@@ -122,6 +122,24 @@ public class FinSetCalc extends RocketComponentCalc {
 	}
 	
 	/**
+	 * PATCH (round 2 row 24; research switch, default OFF, see LEDGER.md): roll
+	 * from fin cant, forcing and damping corrected TOGETHER. Off: bit-identical.
+	 * On: (1) the forcing takes the wing-incidence factor of NACA Report 1307,
+	 * equation 19, for (1 + tau), which is the factor for a body at an angle of
+	 * attack; (2) the damping strip takes the finite-span slope of the same fin
+	 * (calculateFinCNa1 at zero angle) at every Mach number, where 24.12 takes the
+	 * two-dimensional 2 pi / beta below Mach 0.9, blends linearly to Mach 1.5 and
+	 * takes one surface of the section above; each strip is limited at 15 degrees.
+	 * Never use one of the two alone: the forcing is 2 to 2.7 times and the damping
+	 * 4 to 14 times too large below Mach 1, and the roll rate is their ratio.
+	 */
+	private boolean experimentalRollPair = false;
+
+	public void setExperimentalRollPair(boolean enabled) {
+		this.experimentalRollPair = enabled;
+	}
+
+	/**
 	 * builds a calculator of aerodynamic forces a specified fin
 	 * @param component		The fin in consideration
 	 */
@@ -351,7 +369,8 @@ public class FinSetCalc extends RocketComponentCalc {
 		//		forces.CrollForce = fins * (macSpan+r) * cna1 * component.getCantAngle() / 
 		//			conditions.getRefLength();
 		// With body-fin interference effect:
-		forces.setCrollForce((macSpan + r) * cna1 * (1 + tau) * cantAngle / conditions.getRefLength());
+		double rollFactor = experimentalRollPair ? kWIncidence1307(tau) : 1 + tau;
+		forces.setCrollForce((macSpan + r) * cna1 * rollFactor * cantAngle / conditions.getRefLength());
 		
 		if (conditions.getAOA() > STALL_ANGLE) {
 			forces.setCrollForce(forces.getCrollForce() * MathUtil.clamp(
@@ -981,11 +1000,49 @@ public class FinSetCalc extends RocketComponentCalc {
 		return (2 / Math.PI) * num / pow2(1 - lam);
 	}
 	
+	/**
+	 * PATCH (round 2 row 24): NACA Report 1307 equation 19, the lift of a wing at
+	 * an incidence on a body at zero angle, over the lift of the wing alone. lam is
+	 * r/(s+r). Limits: 1 as lam goes to 0 and to 1; lowest 0.935 near 0.35.
+	 */
+	private static double kWIncidence1307(double lam) {
+		if (lam <= 1e-6 || lam >= 1 - 1e-6) {
+			return 1;
+		}
+		double q = 1 / lam;
+		double q2 = q * q;
+		double as = Math.asin((q2 - 1) / (q2 + 1));
+		double c = pow2(q2 + 1) / (q2 * pow2(q - 1));
+		return (pow2(Math.PI) / 4 * pow2(q + 1) / q2 + Math.PI * c * as - 2 * Math.PI * (q + 1) / (q * (q - 1))
+				+ c * pow2(as) - 4 * (q + 1) / (q * (q - 1)) * as
+				+ 8 / pow2(q - 1) * Math.log((q2 + 1) / (2 * q))) / pow2(Math.PI);
+	}
+
+	/** PATCH (round 2 row 24): see experimentalRollPair. */
+	private double finSlopeDampingMoment(FlightConditions conditions) {
+		FlightConditions straight = conditions.clone();
+		straight.setAOA(0);
+		// Slope per unit of fin area: cna1 is referred to the reference area.
+		double slope = calculateFinCNa1(straight) / finArea;
+		double rate = conditions.getRollRate() / conditions.getVelocity();
+		double limit = 15 * Math.PI / 180;
+		double dy = span / (DIVISIONS - 1);
+		double sum = 0;
+		for (int i = 0; i < DIVISIONS; i++) {
+			double arm = bodyRadius + i * dy;
+			sum += chordLength[i] * arm * MathUtil.clamp(rate * arm, -limit, limit);
+		}
+		return slope * sum * dy / conditions.getRefLength();
+	}
+
 	private double calculateDampingMoment(FlightConditions conditions) {
 		double rollRate = conditions.getRollRate();
 		
 		if (Math.abs(rollRate) < 0.1)
 			return 0;
+		
+		if (experimentalRollPair)
+			return finSlopeDampingMoment(conditions);
 		
 		double mach = conditions.getMach();
 		double absRate = Math.abs(rollRate);

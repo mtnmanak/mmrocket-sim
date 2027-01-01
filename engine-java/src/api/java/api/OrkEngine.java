@@ -607,6 +607,16 @@ public final class OrkEngine {
         ((RocketCtx) get(rocketHandle)).experimentalKbfSectionSweep = enabled;
     }
 
+    /**
+     * Round 2 row 24 research switch, OFF by default: roll from fin cant with the
+     * forcing AND the damping corrected together (FinSetCalc). Acts in every
+     * model it is set on. No UI, no app default, no .ork field.
+     */
+    @JSExport
+    public static void setExperimentalRollPair(int rocketHandle, boolean enabled) {
+        ((RocketCtx) get(rocketHandle)).experimentalRollPair = enabled;
+    }
+
     @JSExport
     public static void setHybridBand(int rocketHandle, double low, double high) {
         if (!Double.isFinite(low) || !Double.isFinite(high) || low < 0 || high <= low) {
@@ -734,6 +744,7 @@ public final class OrkEngine {
         calc.setExperimentalSupersonicBase(ctx.experimentalSupersonicBase);
         calc.setExperimentalSweepWave(ctx.experimentalSweepWave);
         calc.setExperimentalKbfSectionSweep(ctx.experimentalKbfSectionSweep);
+        calc.setExperimentalRollPair(ctx.experimentalRollPair);
         calc.setPressureThrustEnabled(ctx.pressureThrustEnabled);
         calc.setNozzleBaseReliefEnabled(ctx.nozzleBaseReliefEnabled);
         calc.setBodyBaseCandidate(ctx.bodyBaseCandidate);
@@ -1309,6 +1320,8 @@ public final class OrkEngine {
         if (pressureThrustTailoff != null) {
             aeroCalc.setPressureThrustTailoff(parsePressureThrustTailoff(pressureThrustTailoff));
         }
+        aeroCalc.setExperimentalRollPair(JsonLite.bool(o, "experimentalRollPair",
+                ctx.experimentalRollPair));
         int randomSeed = (int) JsonLite.dbl(o, "randomSeed", 42);
         conditions.setWindModel(windModelFor(o, randomSeed));
         conditions.setAerodynamicCalculator(aeroCalc);
@@ -1494,6 +1507,8 @@ public final class OrkEngine {
         boolean experimentalSupersonicBase = true;
         boolean experimentalSweepWave = true;
         boolean experimentalKbfSectionSweep = true;
+        /** Round 2 row 24 research switch; off by default, waits on Eric's ruling. */
+        boolean experimentalRollPair = false;
         boolean pressureThrustEnabled = true;
         boolean nozzleBaseReliefEnabled = true;
         // C17 (Eric, 2026-12-14): candidate A is the default; "off" flies the pre-C17 law.

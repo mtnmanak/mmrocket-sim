@@ -1,5 +1,22 @@
 # Patch ledger
 
+## Round 2 row 24: roll from canted fins, forcing and damping together (research switch, default OFF, 2026-12-31)
+
+- **Why.** 24.12's roll forcing uses `1 + tau`, the factor for a body at an angle of attack: 2.0 to 2.7 times the measured forcing below
+  Mach 1 (Basic Finner, Allen's configuration 3, Arcas). Its damping strip uses the two-dimensional slope `2 pi / beta`: 4 to 14 times the measured
+  damping. The steady roll rate is their ratio, 0.34 to 0.52 of the measured one below Mach 1.4. OpenRocket's pull 3263 changed the forcing alone,
+  which lowers that further (0.50 to 0.35 at Mach 0.22). Found through @thzero's comparison of engines.
+- **Change (switch on only).** `FinSetCalc`: the forcing takes `kWIncidence1307`, equation 19 of NACA Report 1307; the damping strip takes the
+  slope `calculateFinCNa1` gives the same fin at zero angle, at every Mach number, with each strip limited at 15 degrees. That replaces
+  three branches, a linear blend from Mach 0.9 to 1.5 and a jump of 2.6 times at a tip angle of 15 degrees above Mach 1.5 (ROLL-15DEG-1).
+  Setter `setExperimentalRollPair`, simulate key `experimentalRollPair`. It acts in every model it is set on. Carved base files unchanged.
+- **Limits.** It works by cancellation: below Mach 1.4 both coefficients stay too high (1.3 to 2.2 and 1.2 to 2.3 times), so the spin-up is
+  too quick. On AEDC's swept fin of low aspect ratio the Supersonic damping goes from 7 to 17 % low to 21 to 33 % high (Mach 1.76 to 2.5). Report 1307
+  leaves differential incidence out of its scope. Only the Basic Finner has a measured roll rate.
+- **Who moves.** Nobody: off by default. On, only designs with cant, and the damping of any roll.
+- **Evidence.** `docs/research/roll-cant-2026-12-31/` (predictions in `verdict.md` before this was built; the kernel meets each within 0.02).
+- **Checks.** `packages/engine/src/rollPair.test.ts`.
+
 ## SETTLE-1: ring walls, transition shoulders and fin tabs are set once every part has its place (2026-12-31)
 
 - **Why.** `ComponentFactory` set them while the tree was still being attached. A part then sits at its raw offset and has

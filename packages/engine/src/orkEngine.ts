@@ -184,6 +184,11 @@ export interface SimulationOptions extends NozzleTermOptions {
   pitchDampingCandidate?: PitchDampingCandidate;
   /** Per-flight override of the boat-tail base law (default 'A16'; acts in Supersonic and Hybrid). */
   boatTailCandidate?: BoatTailCandidate;
+  /**
+   * Research only (round 2 row 24): roll forcing and roll damping of canted fins corrected together.
+   * Absent or false = the kernel's default, bit-identical.
+   */
+  experimentalRollPair?: boolean;
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
   delayProbe?: boolean;
   launchRodLength?: number;
@@ -1005,6 +1010,11 @@ export class OrkRocket {
     ork.setExperimentalKbfSectionSweep(this.handle, enabled);
   }
 
+  /** Row 13 research switch: Supersonic-model roll damping on the model's own fin slope. Off by default. */
+  setExperimentalRollPair(enabled: boolean): void {
+    ork.setExperimentalRollPair(this.handle, enabled);
+  }
+
   /** Independently enable pressure thrust in non-Classic models. Enabled by default. */
   setPressureThrustEnabled(enabled: boolean): void {
     ork.setPressureThrustEnabled(this.handle, enabled);
@@ -1187,6 +1197,7 @@ export class OrkRocket {
       pitchDampingCandidate: options.pitchDampingCandidate,
       boatTailCandidate: options.boatTailCandidate,
       pressureThrustTailoff: options.pressureThrustTailoff,
+      experimentalRollPair: options.experimentalRollPair,
     }));
     const parsed = JSON.parse(raw) as FlightResult & { error?: string };
     if (parsed.error) {

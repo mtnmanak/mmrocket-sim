@@ -444,6 +444,8 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	private boolean experimentalSupersonicBase = true;
 	private boolean experimentalSweepWave = true;
 	private boolean experimentalKbfSectionSweep = true;
+	// Round 2 row 24: research switch, OFF by default; see FinSetCalc and LEDGER.md.
+	private boolean experimentalRollPair = false;
 
 	private final double stallAngle = 17.5 * Math.PI / 180;
 	// PATCH (OR #3093): no mutable stallMargin; see getStallAngle().
@@ -496,6 +498,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			copy.setExperimentalSupersonicBase(kbf.experimentalSupersonicBase);
 			copy.setExperimentalSweepWave(kbf.experimentalSweepWave);
 			copy.setExperimentalKbfSectionSweep(kbf.experimentalKbfSectionSweep);
+			copy.setExperimentalRollPair(supersonic.experimentalRollPair);
 			copy.setPressureThrustEnabled(isPressureThrustEnabled());
 			copy.setNozzleBaseReliefEnabled(kbf.nozzleBaseReliefEnabled);
 			copy.setBodyBaseCandidate(kbf.bodyBaseCandidate);
@@ -537,6 +540,12 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		public void setExperimentalKbfSectionSweep(boolean enabled) {
 			kbf.setExperimentalKbfSectionSweep(enabled);
 			supersonic.setExperimentalKbfSectionSweep(enabled);
+		}
+
+		@Override
+		public void setExperimentalRollPair(boolean enabled) {
+			kbf.setExperimentalRollPair(enabled);
+			supersonic.setExperimentalRollPair(enabled);
 		}
 
 		@Override
@@ -687,6 +696,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 		c.experimentalSupersonicBase = this.experimentalSupersonicBase;
 		c.experimentalSweepWave = this.experimentalSweepWave;
 		c.experimentalKbfSectionSweep = this.experimentalKbfSectionSweep;
+		c.experimentalRollPair = this.experimentalRollPair;
 		c.pressureThrustEnabled = this.pressureThrustEnabled;
 		c.nozzleBaseReliefEnabled = this.nozzleBaseReliefEnabled;
 		c.bodyBaseCandidate = this.bodyBaseCandidate;
@@ -713,6 +723,18 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	public void setExperimentalKbfSectionSweep(boolean enabled) {
 		if (experimentalKbfSectionSweep != enabled) {
 			experimentalKbfSectionSweep = enabled;
+			calcMap = null;
+		}
+	}
+
+	/**
+	 * Round 2 row 24 research switch (default off): roll forcing and roll damping
+	 * of canted fins corrected together, in FinSetCalc. Hybrid forwards it to both
+	 * endpoints.
+	 */
+	public void setExperimentalRollPair(boolean enabled) {
+		if (experimentalRollPair != enabled) {
+			experimentalRollPair = enabled;
 			calcMap = null;
 		}
 	}
@@ -2642,6 +2664,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			finCalc.setSupersonicAero(supersonicAero); // PATCH (feature #1 Phase 1)
 			finCalc.setExperimentalSweepWave(experimentalSweepWave);
 			finCalc.setExperimentalKbfSectionSweep(experimentalKbfSectionSweep);
+			finCalc.setExperimentalRollPair(experimentalRollPair);
 			return finCalc;
 		}
 		if (comp instanceof TubeFinSet)
