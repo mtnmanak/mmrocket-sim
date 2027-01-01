@@ -1,15 +1,40 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { exportColumnCatalog } from '../services/flightDataCsv.js';
 import { configUuid } from '../services/configSnapshot.js';
+import type { DraftStore } from '../services/draftStore.js';
 import { EXPORT_EVENTS, type FlightExportLayout } from '../services/flightExportLayouts.js';
 import { Modal } from './Modal.js';
 
 const catalog = exportColumnCatalog();
 
-export function FlightExportLayoutDialog({ layout, onClose }: {
+export interface ExportLayoutDraft { layout?: FlightExportLayout; opener: HTMLButtonElement }
+
+export function FlightExportLayoutEditor({ active = true, drafts, fallbackFocus }: {
+  active?: boolean;
+  drafts: DraftStore<ExportLayoutDraft | undefined>;
+  fallbackFocus?: () => HTMLElement | null | undefined;
+}) {
+  const draft = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
+  const wasActive = useRef(active);
+  useLayoutEffect(() => {
+    const suspending = wasActive.current && !active && draft;
+    wasActive.current = active;
+    const focused = document.activeElement;
+    if (suspending && (focused === document.body || !focused?.isConnected)) fallbackFocus?.()?.focus();
+  }, [active, draft, fallbackFocus]);
+  if (!draft) return null;
+  return <FlightExportLayoutDialog visible={active} layout={draft.layout} onClose={() => {
+    if (draft.opener.isConnected && !draft.opener.disabled) draft.opener.focus();
+    else fallbackFocus?.()?.focus();
+    drafts.set(undefined);
+  }} />;
+}
+
+export function FlightExportLayoutDialog({ layout, onClose, visible = true }: {
   layout?: FlightExportLayout;
   onClose: () => void;
+  visible?: boolean;
 }) {
   const { prefs, editPrefs } = usePrefs();
   const [openedLayout] = useState(layout);
@@ -51,6 +76,7 @@ export function FlightExportLayoutDialog({ layout, onClose }: {
     if (failure) { setError(failure); return; }
     onClose();
   };
+  if (!visible) return null;
   return <Modal label={openedLayout ? 'Edit export layout' : 'New export layout'} onClose={onClose}>
     <div className="flight-export-layout-editor">
     <h2>{openedLayout ? 'Edit export layout' : 'New export layout'}</h2>

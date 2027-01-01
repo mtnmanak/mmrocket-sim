@@ -26,8 +26,9 @@ import { flightXlsx } from '../services/flightXlsx.js';
 import { CSV_BOM, timedName } from '../services/fileName.js';
 import { captureExportDownloadFallback, downloadBlobWithOutcome } from '../services/saveFile.js';
 import { XLSX_MIME } from '../services/xlsx.js';
-import { FlightExportLayoutDialog } from './FlightExportLayoutDialog.js';
-import { SavedFlightPlots } from './SavedFlightPlots.js';
+import { FlightExportLayoutEditor, type ExportLayoutDraft } from './FlightExportLayoutDialog.js';
+import { SavedFlightPlots, type PlotNameDraft } from './SavedFlightPlots.js';
+import { createDraftStore, type DraftStore } from '../services/draftStore.js';
 import { emphasizeSeries } from '../chartEmphasis.js';
 import { DEFAULT_PLOT_EVENTS, PLOT_EVENTS, eventPlugin } from '../flightPlotEvents.js';
 import { PlotEventKey, eventCaptions } from './PlotEventKey.js';
@@ -246,7 +247,8 @@ function chartSeries({ series, events }: Pick<FlightResult, 'series' | 'events'>
   return withRollPitchRatio(withStabilityDiagnostics(withStabilityPercent(series, events), events));
 }
 
-export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning, headingRef, atmosphere, cantedFins = false }: {
+export function FlightCharts({ result, flightName, onFullSeries, designName, staleReason, flightRunning, headingRef, atmosphere, cantedFins = false,
+  plotNameDraft, exportLayoutDraft }: {
   result: FlightResult;
   /**
    * The design has a fin set with nonzero cant (revisionInertia's hasRollForcing). Its roll-rate
@@ -283,6 +285,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
    * outlasts the flight.
    */
   flightRunning?: boolean;
+  plotNameDraft?: DraftStore<PlotNameDraft | undefined>;
+  exportLayoutDraft?: DraftStore<ExportLayoutDraft | undefined>;
 }) {
   const { prefs, editPrefs } = usePrefs();
   const palette = useChartPalette();
@@ -305,7 +309,8 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       }
     },
   };
-  const [layoutEditor, setLayoutEditor] = useState<null | 'new' | 'edit'>(null);
+  const [localLayoutEditor] = useState(() => createDraftStore<ExportLayoutDraft | undefined>(undefined));
+  const layoutEditor = exportLayoutDraft ?? localLayoutEditor;
   const [comparison, setComparison] = useState('');
   const [custom, setCustom] = useState({ x: 'time', y: 'altitude' });
   const [selectedEvents, setSelectedEvents] = useState<string[]>(DEFAULT_PLOT_EVENTS);
@@ -518,9 +523,10 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
           {prefs.flightExportLayouts?.map(l => <option key={l.id} value={l.id}>{layoutLabels.get(l.id)}</option>)}
         </select></label>
         <button className="file-btn" onClick={() => editPrefs(latest => ({ ...latest, flightExportLayoutId: undefined }))}>{FULL_EXPORT_LABEL}</button>
-        <button className="file-btn" onClick={() => setLayoutEditor('new')}>New layout</button>
+        <button className="file-btn" onClick={event => layoutEditor.set({ opener: event.currentTarget })}>New layout</button>
         {exportLayout && <>
-          <button className="file-btn" {...exportLayoutActionFocus} onClick={() => setLayoutEditor('edit')}>Edit layout</button>
+          <button className="file-btn" {...exportLayoutActionFocus}
+            onClick={event => layoutEditor.set({ layout: exportLayout, opener: event.currentTarget })}>Edit layout</button>
           <button className="file-btn" {...exportLayoutActionFocus} onClick={() => {
             editPrefs(stored => ({
               ...stored,
@@ -530,8 +536,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
           }}>Remove layout</button>
         </>}
       </div>}
-      {layoutEditor && <FlightExportLayoutDialog layout={layoutEditor === 'edit' ? exportLayout : undefined}
-        onClose={() => setLayoutEditor(null)} />}
+      {!exportLayoutDraft && <FlightExportLayoutEditor drafts={layoutEditor} />}
       {/* role="alert" (2026-09-08 audit): this is the outcome of a re-fly the
           user pressed a button for and waited several seconds on, and it was
           announced to nobody. PropertyPanel and MotorBrowser both use
@@ -702,7 +707,7 @@ export function FlightCharts({ result, flightName, onFullSeries, designName, sta
       {onFullSeries && <p className="chart-comparison-note">{exportLayout
         ? `Downloads use layout “${exportLayoutLabel}” for all flight branches. Missing series stay blank; a missing selected event leaves that branch without samples.`
         : 'Downloads include every recorded series and all flight branches.'} The comparison choice and zoom do not change the files.</p>}
-      <SavedFlightPlots current={{ panels: [...selected].map(String), comparison, custom, events: selectedEvents }} onApply={layout => {
+      <SavedFlightPlots draftStore={plotNameDraft} current={{ panels: [...selected].map(String), comparison, custom, events: selectedEvents }} onApply={layout => {
         setPreviousPlots(null);
         setSelected(new Set(layout.panels)); setComparison(layout.comparison); setCustom(layout.custom ?? { x: 'time', y: 'altitude' });
         setSelectedEvents(layout.events ?? DEFAULT_PLOT_EVENTS);

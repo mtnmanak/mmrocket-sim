@@ -1,12 +1,14 @@
-import { useRef, useState } from 'react';
-import { RealFlightForm } from './RealFlightForm.js';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { RealFlightForm, createRealFlightFormDraft, type FlightIdentity } from './RealFlightForm.js';
 import { RealFlightResult, RealFlightSummary } from './RealFlightResult.js';
-import { handoffFocus } from './useFocusHandoff.js';
+import { handoffFocus, useFocusHandoff } from './useFocusHandoff.js';
+import { usePrefs } from '../prefs/PrefsContext.js';
+import { createDraftStore, type DraftStore } from '../services/draftStore.js';
 import { realFlightDefaults } from '../services/realFlightComparison.js';
 import { readRealFlightArchive, realFlightArchive, realFlightId, type RealFlight } from '../services/realFlights.js';
 import type { RealFlightStore } from '../services/realFlightStore.js';
 import { runConfigurationLabel } from '../services/runConfiguration.js';
-import { formatRunLabel, type SimRun } from '../services/simReport.js';
+import { formatRunLabel, formatRunWhen, type SimRun } from '../services/simReport.js';
 import { exportDownloadFallbackNote, saveFile } from '../services/saveFile.js';
 
 interface SelectedFlightRun {
@@ -17,13 +19,49 @@ interface SelectedFlightRun {
   waitingForReplay?: boolean;
 }
 
-export function RealFlights({ selected, runs, store, snapshot }: {
+interface FlightDraft {
+  identity: FlightIdentity;
+  original?: RealFlight;
+  summary: RealFlight['simulated'];
+  defaults: ReturnType<typeof realFlightDefaults>;
+  fields: ReturnType<typeof createRealFlightFormDraft>;
+}
+
+function CancelParkedFlightDraft({ fields, onCancel }: {
+  fields: FlightDraft['fields'];
+  onCancel: (button: HTMLButtonElement) => void;
+}) {
+  const saving = useSyncExternalStore(fields.subscribe, () => fields.getSnapshot().saving);
+  return <button type="button" className="file-btn" disabled={saving}
+    onClick={event => onCancel(event.currentTarget)}>Cancel draft</button>;
+}
+
+export function useRealFlightDrafts(store: RealFlightStore, supplied?: DraftStore<FlightDraft | undefined>) {
+  const [local] = useState(() => createDraftStore<FlightDraft | undefined>(undefined));
+  const drafts = supplied ?? local;
+  useEffect(() => {
+    // The owner stays subscribed while Results is closed. Deleting and then
+    // restoring a record in that interval still invalidates its old editor.
+    if (supplied) return;
+    return store.subscribe(() => {
+      const original = drafts.getSnapshot()?.original;
+      if (original && !store.getSnapshot().records.some(record => record.id === original.id)) drafts.set(undefined);
+    });
+  }, [store, drafts, supplied]);
+  return drafts;
+}
+
+export function RealFlights({ selected, runs, store, snapshot, drafts: supplied, onSelectRun }: {
   selected?: SelectedFlightRun;
   runs: readonly SimRun[];
   store: RealFlightStore;
   snapshot: ReturnType<RealFlightStore['getSnapshot']>;
+  drafts?: DraftStore<FlightDraft | undefined>;
+  onSelectRun?: (run: SimRun) => void;
 }) {
-  const [draft, setDraft] = useState<{ kind: 'new'; id: string; runId: string; recordedAt: number } | { kind: 'edit'; flight: RealFlight }>();
+  const { prefs } = usePrefs();
+  const drafts = useRealFlightDrafts(store, supplied);
+  const draft = useSyncExternalStore(drafts.subscribe, drafts.getSnapshot);
   const [deleted, setDeleted] = useState<RealFlight>();
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -31,10 +69,44 @@ export function RealFlights({ selected, runs, store, snapshot }: {
   const working = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const add = useRef<HTMLButtonElement>(null);
-  const editButton = useRef<HTMLButtonElement | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  const closeFocus = useRef<FlightDraft>();
+  const editorFocus = useFocusHandoff<'date'>();
+  useEffect(() => drafts.subscribe(() => {
+    const active = document.activeElement;
+    if (!drafts.getSnapshot() && !closeFocus.current && active && formRef.current?.contains(active)) {
+      handoffFocus(active, heading.current);
+    }
+  }), [drafts]);
+  useLayoutEffect(() => {
+    const closed = closeFocus.current;
+    if (!closed || draft) return;
+    closeFocus.current = undefined;
+    const target = closed.original ? editButtons.current.get(closed.original.id) : add.current;
+    (target && !target.disabled ? target : heading.current)?.focus();
+  }, [draft]);
   const selectedRows = snapshot.records.filter(flight => flight.runId === selected?.run.id);
   const savedIds = new Set(runs.map(run => run.id));
   const orphans = snapshot.records.filter(flight => !savedIds.has(flight.runId));
+  const defaultsFor = (runId: string) => selected && selected.run.id === runId
+    ? selected.defaults : realFlightDefaults(runs.find(run => run.id === runId));
+  const openDraft = (identity: FlightIdentity, original?: RealFlight) => {
+    if (drafts.getSnapshot()) return;
+    const summary = original?.simulated ?? selected?.summary;
+    if (!summary) return;
+    const defaults = defaultsFor(identity.runId);
+    editorFocus.handTo('date');
+    drafts.set({ identity, original, summary, defaults, fields: createRealFlightFormDraft(prefs.units, defaults, original) });
+  };
+  const closeDraft = (closing: FlightDraft, from?: HTMLButtonElement) => {
+    if (drafts.getSnapshot() !== closing) return;
+    const active = document.activeElement;
+    if (active === from || (formRef.current && (active === document.body || formRef.current.contains(active)))) {
+      closeFocus.current = closing;
+    }
+    drafts.set(undefined);
+  };
 
   const operate = async (operation: () => Promise<void>) => {
     if (working.current) return;
@@ -67,44 +139,49 @@ export function RealFlights({ selected, runs, store, snapshot }: {
       <RealFlightResult flight={flight} />
     </details>
     <div className="real-flight-actions">
-      <button type="button" className="file-btn" disabled={busy} onClick={event => {
-        editButton.current = event.currentTarget;
-        setDraft({ kind: 'edit', flight });
-      }}>Edit<span className="sr-only"> real flight {flight.date || flight.rocket}</span></button>
+      <button type="button" className="file-btn" disabled={busy || !!draft} ref={button => {
+        if (button) editButtons.current.set(flight.id, button);
+        else editButtons.current.delete(flight.id);
+      }} onClick={() => openDraft(flight, flight)}>Edit<span className="sr-only"> real flight {flight.date || flight.rocket}</span></button>
       <button type="button" className="file-btn" disabled={busy} onClick={event => {
         handoffFocus(event.currentTarget, heading.current);
         void operate(async () => {
           const removed = await store.remove(flight.id);
           if (removed) { setDeleted(removed); setStatus('Real flight deleted.'); }
-          if (draft?.kind === 'edit' && draft.flight.id === flight.id) setDraft(undefined);
         });
       }}>Delete<span className="sr-only"> real flight {flight.date || flight.rocket}</span></button>
     </div>
   </article>;
 
-  const edited = draft?.kind === 'edit' ? draft.flight : undefined;
-  const form = draft && (edited || (draft.kind === 'new' && selected?.run.id === draft.runId)) ? <RealFlightForm
-    key={edited?.id ?? (draft.kind === 'new' ? draft.id : undefined)}
+  const edited = draft?.original;
+  const selectedDraftRun = draft && draft.identity.runId === selected?.run.id ? selected : undefined;
+  const draftRun = draft && runs.find(run => run.id === draft.identity.runId);
+  const simulationMissing = !!draft && !edited && !draftRun;
+  const parked = draft && !edited && !selectedDraftRun && draftRun;
+  const draftLabel = draftRun ? `${formatRunLabel(draftRun)} (${formatRunWhen(draftRun.when)})` : draft?.identity.rocket || 'Unnamed rocket';
+  const form = draft && !parked ? <RealFlightForm
+    key={draft.identity.id}
     flight={edited}
-    identity={edited ?? { id: draft.kind === 'new' ? draft.id : '', runId: selected!.run.id,
-      rocket: (selected!.run.rocket ?? '').slice(0, 2048), configuration: runConfigurationLabel(selected!.run).slice(0, 2048),
-      motor: formatRunLabel({ ...selected!.run, rocket: '' }).slice(0, 2048), recordedAt: draft.kind === 'new' ? draft.recordedAt : 0 }}
-    defaults={edited?.runId === selected?.run.id || !edited ? selected!.defaults : realFlightDefaults(runs.find(r => r.id === edited.runId))}
-    summary={edited?.simulated ?? selected!.summary}
-    replay={edited ? undefined : selected?.replay}
-    waitingForReplay={!edited && selected?.waitingForReplay}
+    identity={draft.identity}
+    defaults={simulationMissing ? draft.defaults : defaultsFor(draft.identity.runId)}
+    summary={simulationMissing ? { ...draft.summary, dragReason: 'Coast drag needs a replay of the original simulation.' }
+      : selectedDraftRun?.summary ?? draft.summary}
+    replay={edited ? undefined : selectedDraftRun?.replay}
+    simulationMissing={simulationMissing}
+    waitingForReplay={!edited && selectedDraftRun?.waitingForReplay}
+    fields={draft.fields}
+    formRef={formRef}
+    dateRef={editorFocus.refFor('date')}
     onSave={record => store.save(record, edited)}
-    onClose={() => {
-      setDraft(undefined);
-      const target = edited ? editButton.current : add.current;
-      (target?.isConnected ? target : heading.current)?.focus();
-    }} /> : null;
+    onClose={() => closeDraft(draft)} /> : null;
 
   return <section className="panel real-flight" aria-label="Real flight">
     <h2 ref={heading} tabIndex={-1}>Real flight</h2>
     <div className="real-flight-actions">
-      {selected && <button type="button" ref={add} className="file-btn" disabled={!snapshot.ready || busy}
-        onClick={() => { setDraft({ kind: 'new', id: realFlightId(), runId: selected.run.id, recordedAt: Date.now() }); }}>Add a real flight</button>}
+      {selected && <button type="button" ref={add} className="file-btn" disabled={!snapshot.ready || busy || !!draft}
+        onClick={() => openDraft({ id: realFlightId(), runId: selected.run.id, recordedAt: Date.now(),
+          rocket: (selected.run.rocket ?? '').slice(0, 2048), configuration: runConfigurationLabel(selected.run).slice(0, 2048),
+          motor: formatRunLabel({ ...selected.run, rocket: '' }).slice(0, 2048) })}>Add a real flight</button>}
       <button type="button" className="file-btn" disabled={!snapshot.records.length || busy} onClick={() => { void exportFlights(); }}>Export real flights</button>
       <label className="file-btn" aria-disabled={!snapshot.ready || busy}>Import real flights
         <input type="file" className="file-btn-input" accept=".json,application/json" disabled={!snapshot.ready || busy} onChange={event => {
@@ -124,6 +201,17 @@ export function RealFlights({ selected, runs, store, snapshot }: {
     </div>
     <div role="status">{snapshot.notice && <p>{snapshot.notice}</p>}{busy ? 'Working with real flights…' : status}</div>
     <div role="alert">{error}</div>
+    <div role="status">{parked ? `Real flight draft for ${draftLabel}. Return to that simulation to finish it.`
+      : simulationMissing ? `Real flight draft for ${draftLabel}. Its simulation is no longer in Saved simulations.`
+        : edited && !selectedDraftRun ? `Editing a real flight for ${draftLabel}.` : ''}</div>
+    {parked && <div className="real-flight-actions">
+      {onSelectRun && <button type="button" className="file-btn" onClick={() => {
+        if (draft.fields.getSnapshot().saving) heading.current?.focus();
+        else editorFocus.handTo('date');
+        onSelectRun(parked);
+      }}>Return to draft simulation</button>}
+      <CancelParkedFlightDraft fields={draft.fields} onCancel={from => closeDraft(draft, from)} />
+    </div>}
     {form}
     {selectedRows.map(flight => showRecord(flight, false))}
     {orphans.length > 0 && <section aria-label="Real flights without their simulation">

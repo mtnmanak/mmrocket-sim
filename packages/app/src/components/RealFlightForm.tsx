@@ -1,25 +1,78 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { usePrefs } from '../prefs/PrefsContext.js';
 import { displayUnitDraft, type UnitDraft } from '../prefs/unitDraft.js';
-import { fmtFieldValue, fmtSi, readDecimal, siToUi, uiToSi } from '../prefs/units.js';
+import { fmtFieldValue, fmtSi, readDecimal, siToUi, uiToSi, type UnitSelection } from '../prefs/units.js';
+import { createDraftStore, type DraftStore } from '../services/draftStore.js';
 import { blueRavenFilesError, type LogAnswer, type LogRequest } from '../services/realFlightLog.js';
 import { ALTIMETERS, type Altimeter, type RealFlight, type WeightSource } from '../services/realFlights.js';
 import { RealFlightResult } from './RealFlightResult.js';
+import { useFocusHandoff } from './useFocusHandoff.js';
 import type { realFlightDefaults } from '../services/realFlightComparison.js';
 
 type Field = 'altitude' | 'velocity' | 'temperature' | 'mass';
 type MeasurementDraft = UnitDraft & { originalSi?: number };
 interface Values { apogee: MeasurementDraft; speed: MeasurementDraft; temperature: MeasurementDraft; liftoff: MeasurementDraft; burnout: MeasurementDraft }
 interface Received { files: File[]; conditions: string; answer: LogAnswer }
-type FlightIdentity = Pick<RealFlight, 'id' | 'runId' | 'rocket' | 'configuration' | 'motor' | 'recordedAt'>;
+export type FlightIdentity = Pick<RealFlight, 'id' | 'runId' | 'rocket' | 'configuration' | 'motor' | 'recordedAt'>;
+type FlightDefaults = ReturnType<typeof realFlightDefaults>;
+type FlightReplay = (signal: AbortSignal) => Promise<RealFlight['simulated']>;
+interface FlightFields {
+  values: Values;
+  chosenDate?: string;
+  chosenAltimeter?: Altimeter | '';
+  notes: string;
+  files?: File[];
+  removed: boolean;
+  received?: Received;
+  comparison?: { replay: FlightReplay; simulated: RealFlight['simulated'] };
+  selectionError: string;
+  saveError: string;
+  saving: boolean;
+  temperatureFromSim: boolean;
+  liftoffWeighed: boolean;
+  burnoutSource: WeightSource;
+  derivedPropellantKg: number | null;
+}
 
-export function RealFlightForm({ flight, identity, defaults, summary, replay, waitingForReplay, onSave, onClose }: {
+function savedPropellant(log: RealFlight['log'] | undefined): number | null {
+  if (!log) return null;
+  const inferred = log.burnout?.source === 'weighed liftoff minus simulated propellant' && log.liftoff
+    ? log.liftoff.kg - log.burnout.kg : 0;
+  return log.propellantKg ?? (inferred > 0 ? inferred : null);
+}
+
+function measurement(unit: string, si: number | null | undefined): MeasurementDraft {
+  return { unit, text: '', ...(si == null ? {} : { originalSi: si }) };
+}
+
+export function createRealFlightFormDraft(units: UnitSelection, defaults: FlightDefaults, flight?: RealFlight) {
+  const log = flight?.log;
+  return createDraftStore<FlightFields>({
+    values: {
+      apogee: measurement(units.altitude, flight?.apogeeM), speed: measurement(units.velocity, flight?.topSpeedMs),
+      temperature: measurement(units.temperature, log ? log.padTemperatureK : defaults.temperatureK),
+      liftoff: measurement(units.mass, log?.liftoff?.kg), burnout: measurement(units.mass, log ? log.burnout?.kg : defaults.burnoutKg),
+    },
+    chosenDate: flight?.dateEntered ? flight.date : flight?.dateEntered === false ? undefined : flight?.date || undefined,
+    chosenAltimeter: flight?.altimeterEntered === false ? undefined : flight?.altimeter,
+    notes: flight?.notes ?? '', removed: false, selectionError: '', saveError: '', saving: false,
+    temperatureFromSim: log?.padTemperatureFromSimulation ?? defaults.temperatureK !== null,
+    liftoffWeighed: log?.liftoff?.source === 'weighed', burnoutSource: log?.burnout?.source ?? 'from the simulation',
+    derivedPropellantKg: savedPropellant(log),
+  });
+}
+
+export function RealFlightForm({ flight, identity, defaults, summary, replay, simulationMissing, waitingForReplay, fields, formRef, dateRef, onSave, onClose }: {
   flight?: RealFlight;
   identity: FlightIdentity;
-  defaults: ReturnType<typeof realFlightDefaults>;
+  defaults: FlightDefaults;
   summary: RealFlight['simulated'];
-  replay?: (signal: AbortSignal) => Promise<RealFlight['simulated']>;
+  replay?: FlightReplay;
+  simulationMissing?: boolean;
   waitingForReplay?: boolean;
+  fields: DraftStore<FlightFields>;
+  formRef: Ref<HTMLFormElement>;
+  dateRef: Ref<HTMLInputElement>;
   onSave: (record: RealFlight) => Promise<string>;
   onClose: () => void;
 }) {
@@ -28,43 +81,14 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, wa
   const oldLog = flight?.log;
   const oldDerived = oldLog?.burnout?.source === 'weighed liftoff minus simulated propellant' ? oldLog.burnout : null;
   const oldLiftoff = oldLog?.liftoff;
-  const inferredPropellant = oldDerived && oldLiftoff ? oldLiftoff.kg - oldDerived.kg : 0;
-  const savedPropellantKg = oldLog?.propellantKg ?? (inferredPropellant > 0 ? inferredPropellant : null);
-  const draft = (quantity: Field, si: number | null | undefined): MeasurementDraft => ({ unit: units[quantity],
-    text: '', ...(si == null ? {} : { originalSi: si }) });
-  const [values, setValues] = useState<Values>(() => ({
-    apogee: draft('altitude', flight?.apogeeM), speed: draft('velocity', flight?.topSpeedMs),
-    temperature: draft('temperature', oldLog ? oldLog.padTemperatureK : defaults.temperatureK),
-    liftoff: draft('mass', oldLog?.liftoff?.kg), burnout: draft('mass', oldLog ? oldLog.burnout?.kg : defaults.burnoutKg),
-  }));
-  const [chosenDate, setDate] = useState<string | undefined>(flight?.dateEntered ? flight.date
-    : flight?.dateEntered === false ? undefined : flight?.date || undefined);
-  const [chosenAltimeter, setAltimeter] = useState<Altimeter | '' | undefined>(
-    flight?.altimeterEntered === false ? undefined : flight?.altimeter);
-  const [notes, setNotes] = useState(flight?.notes ?? '');
-  const [files, setFiles] = useState<File[]>();
-  const [removed, setRemoved] = useState(false);
-  const [received, setReceived] = useState<Received>();
-  const [selectionError, setSelectionError] = useState('');
-  const [saveError, setSaveError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [temperatureFromSim, setTemperatureFromSim] = useState(oldLog?.padTemperatureFromSimulation ?? defaults.temperatureK !== null);
-  const [liftoffWeighed, setLiftoffWeighed] = useState(oldLog?.liftoff?.source === 'weighed');
-  const [burnoutSource, setBurnoutSource] = useState<WeightSource>(oldLog?.burnout?.source ?? 'from the simulation');
-  const [derivedPropellantKg, setDerivedPropellantKg] = useState(savedPropellantKg);
-  const [comparison, setComparison] = useState<{ replay: NonNullable<typeof replay>; simulated: RealFlight['simulated'] }>();
+  const { values, chosenDate, chosenAltimeter, notes, files, removed, received, comparison, selectionError, saveError, saving,
+    temperatureFromSim, liftoffWeighed, burnoutSource, derivedPropellantKg } = useSyncExternalStore(fields.subscribe, fields.getSnapshot);
+  const update = (patch: Partial<FlightFields>) => fields.set({ ...fields.getSnapshot(), ...patch });
   const worker = useRef<{ worker: Worker; files: File[] }>();
   const sequence = useRef(0);
   const picker = useRef<HTMLInputElement>(null);
-  const chooseButton = useRef<HTMLButtonElement>(null);
-  const replaceButton = useRef<HTMLButtonElement>(null);
-  const dateInput = useRef<HTMLInputElement>(null);
+  const logFocus = useFocusHandoff<'choose' | 'replace'>();
   const fieldId = useId();
-  useEffect(() => { dateInput.current?.focus(); }, []);
-  useLayoutEffect(() => {
-    if (files) replaceButton.current?.focus();
-    else if (removed) chooseButton.current?.focus();
-  }, [files, removed]);
 
   const quantityOf = (key: keyof Values): Field => key === 'apogee' ? 'altitude' : key === 'speed' ? 'velocity'
     : key === 'temperature' ? 'temperature' : 'mass';
@@ -90,7 +114,7 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, wa
       ? liftoff.si - propellantKg : null;
   const offeredBurnoutKg = subtractPropellant(defaults.propellantKg);
   const derivedKg = oldDerived && liftoffWeighed === (oldLiftoff?.source === 'weighed')
-    && values.liftoff.originalSi === oldLiftoff?.kg && derivedPropellantKg === savedPropellantKg
+    && values.liftoff.originalSi === oldLiftoff?.kg && derivedPropellantKg === savedPropellant(oldLog)
     ? oldDerived.kg : subtractPropellant(derivedPropellantKg);
   const burnoutKg = burnoutSource === 'weighed liftoff minus simulated propellant' ? derivedKg : burnout.si;
   const gravity = oldLog?.gravityMs2 ?? defaults.gravityMs2;
@@ -114,16 +138,16 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, wa
   const hasReading = apogee.si !== null || speed.si !== null || log !== null;
   const needsReplay = !flight && (hasReading || !!files);
   const calculating = !!replay && needsReplay && comparison?.replay !== replay;
-  const simulated = flight?.simulated ?? (comparison?.replay === replay ? comparison?.simulated : undefined) ?? summary;
+  const simulated = flight?.simulated ?? (simulationMissing || comparison?.replay === replay ? comparison?.simulated : undefined) ?? summary;
 
   useEffect(() => {
-    if (!files) return;
+    if (!files || answer) return;
     const id = ++sequence.current;
     let active = true;
     const timer = setTimeout(() => {
       const existing = worker.current?.files === files ? worker.current.worker : undefined;
       const accept = (reply: LogAnswer) => {
-        if (active && id === reply.id) setReceived({ files, conditions, answer: reply });
+        if (active && id === reply.id) fields.set({ ...fields.getSnapshot(), received: { files, conditions, answer: reply } });
       };
       try {
         if (!existing) worker.current?.worker.terminate();
@@ -142,22 +166,21 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, wa
       } catch { accept({ id, error: 'Could not start reading the Blue Raven files.' }); }
     }, 150);
     return () => { clearTimeout(timer); active = false; };
-  }, [files, conditions, gravity, temperature.si, burnoutKg]);
+  }, [fields, files, answer, conditions, gravity, temperature.si, burnoutKg]);
   useEffect(() => () => { worker.current?.worker.terminate(); worker.current = undefined; }, []);
   useEffect(() => {
-    if (!needsReplay || !replay) return;
+    if (!calculating || !replay) return;
     const controller = new AbortController();
     void replay(controller.signal).then(result => {
-      if (!controller.signal.aborted) setComparison({ replay, simulated: result });
+      if (!controller.signal.aborted) fields.set({ ...fields.getSnapshot(), comparison: { replay, simulated: result } });
     });
     return () => controller.abort();
-  }, [needsReplay, replay]);
+  }, [calculating, fields, replay]);
 
   const editField = (key: keyof Values, text: string) => {
-    setSaveError('');
-    if (key === 'temperature') setTemperatureFromSim(false);
-    if (key === 'burnout') setBurnoutSource(burnoutSource === 'weighed' ? 'weighed' : 'entered');
-    setValues(previous => ({ ...previous, [key]: { text, unit: units[quantityOf(key)] } }));
+    update({ saveError: '', values: { ...fields.getSnapshot().values, [key]: { text, unit: units[quantityOf(key)] } },
+      ...(key === 'temperature' ? { temperatureFromSim: false } : {}),
+      ...(key === 'burnout' ? { burnoutSource: burnoutSource === 'weighed' ? 'weighed' : 'entered' } : {}) });
   };
   const numberInput = (key: keyof Values, label: string, value: Pick<ReturnType<typeof field>, 'value' | 'invalid'>,
     disabled = false, hint?: string | false, check?: ReactNode) => {
@@ -173,49 +196,46 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, wa
   };
 
   const choose = (selected: File[]) => {
-    setSaveError('');
     const error = blueRavenFilesError(selected);
-    setSelectionError(error);
-    if (!error) setFiles(selected);
+    if (!error && !names.length) logFocus.handTo('replace');
+    update({ saveError: '', selectionError: error, ...(!error ? { files: selected } : {}) });
   };
   const remove = () => {
     worker.current?.worker.terminate();
     worker.current = undefined;
-    setFiles(undefined);
-    setRemoved(true);
-    setReceived(undefined);
-    setSelectionError('');
+    logFocus.handTo('choose');
+    update({ files: undefined, removed: true, received: undefined, selectionError: '' });
   };
   const submit = async () => {
-    if (parsing || calculating || waitingForReplay || saving) return;
+    if (parsing || calculating || waitingForReplay || fields.getSnapshot().saving) return;
     if (apogee.invalid || speed.invalid || (files && (temperature.invalid || liftoff.invalid || burnout.invalid))) {
-      setSaveError('Check the highlighted measurements. Enter a number in the unit shown or leave the field blank.'); return;
+      update({ saveError: 'Check the highlighted measurements. Enter a number in the unit shown or leave the field blank.' }); return;
     }
-    if (files && !log) { setSaveError('Replace or remove the unreadable log before saving.'); return; }
-    if (!hasReading) { setSaveError('Enter an apogee or top speed, or add a Blue Raven log.'); return; }
-    setSaving(true);
+    if (files && !log) { update({ saveError: 'Replace or remove the unreadable log before saving.' }); return; }
+    if (!hasReading) { update({ saveError: 'Enter an apogee or top speed, or add a Blue Raven log.' }); return; }
+    update({ saving: true });
     try {
       const error = await onSave({ ...identity, date, dateEntered: chosenDate !== undefined,
         altimeter, altimeterEntered: chosenAltimeter !== undefined,
         apogeeM: apogee.si, topSpeedMs: speed.si, notes, log, simulated });
-      if (error) setSaveError(error);
+      if (error) update({ saveError: error });
       else onClose();
-    } catch { setSaveError('Could not save this real flight.'); }
-    finally { setSaving(false); }
+    } catch { update({ saveError: 'Could not save this real flight.' }); }
+    finally { update({ saving: false }); }
   };
 
-  return <form className="real-flight-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
+  return <form ref={formRef} className="real-flight-form" onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset disabled={saving}>
       <legend>{flight ? 'Edit real flight' : 'Add a real flight'}</legend>
       <div className="real-flight-fields">
-        <label>Date (optional)<input ref={dateInput} type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
-        <label>Altimeter<select value={altimeter} onChange={event => setAltimeter(event.target.value as Altimeter | '')}>
+        <label>Date (optional)<input ref={dateRef} type="date" value={date} onChange={event => update({ chosenDate: event.target.value })} /></label>
+        <label>Altimeter<select value={altimeter} onChange={event => update({ chosenAltimeter: event.target.value as Altimeter | '' })}>
           <option value="">Choose a type</option>{ALTIMETERS.map(type => <option key={type}>{type}</option>)}
         </select></label>
         {numberInput('apogee', 'Apogee', apogee, false, names.length > 0 && 'Leave empty to use the log.')}
         {numberInput('speed', 'Top speed (optional)', speed, false, names.length > 0
           && 'A speed you enter compares with simulated ground speed. Leave empty to compare the log’s air speed with simulated air speed.')}
-        <label className="real-flight-wide">Notes<textarea rows={3} maxLength={2000} value={notes} onChange={event => setNotes(event.target.value)} /></label>
+        <label className="real-flight-wide">Notes<textarea rows={3} maxLength={2000} value={notes} onChange={event => update({ notes: event.target.value })} /></label>
       </div>
       <input ref={picker} type="file" accept=".csv,text/csv" multiple hidden onChange={event => {
         const selected = Array.from(event.target.files ?? []);
@@ -223,13 +243,13 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, wa
         if (selected.length) choose(selected);
       }} />
       <h3>Blue Raven log</h3>
-      {names.length === 0 && <button type="button" ref={chooseButton} className="file-btn"
+      {names.length === 0 && <button type="button" ref={logFocus.refFor('choose')} className="file-btn"
         onClick={() => picker.current?.click()}>Choose the Blue Raven files…</button>}
       <p className="hint real-flight-hint">The files stay on this device. The app keeps the results, not the files.</p>
       {names.length > 0 && <>
         <ul>{names.map((name, index) => <li key={index + '/' + name}>{name}</li>)}</ul>
         <div className="real-flight-actions">
-          <button type="button" ref={replaceButton} className="file-btn" onClick={() => picker.current?.click()}>Replace log</button>
+          <button type="button" ref={logFocus.refFor('replace')} className="file-btn" onClick={() => picker.current?.click()}>Replace log</button>
           <button type="button" className="file-btn" onClick={remove}>Remove log</button>
         </div>
       </>}
@@ -241,7 +261,7 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, wa
           {numberInput('liftoff', 'Liftoff weight (optional)', liftoff, !!retained,
             liftoffWeighed && liftoff.si !== null && 'You weighed it at liftoff.',
             <label className="real-flight-check"><input type="checkbox" checked={liftoffWeighed} disabled={!!retained}
-              onChange={event => setLiftoffWeighed(event.target.checked)} /> I weighed the rocket at liftoff</label>)}
+              onChange={event => update({ liftoffWeighed: event.target.checked })} /> I weighed the rocket at liftoff</label>)}
           {numberInput('burnout', 'Weight after burnout', burnoutSource === 'weighed liftoff minus simulated propellant'
             ? { value: derivedKg === null ? '' : fmtSi('mass', units.mass, derivedKg), invalid: false } : burnout,
           !!retained,
@@ -251,12 +271,11 @@ export function RealFlightForm({ flight, identity, defaults, summary, replay, wa
             <label className="real-flight-check"><input type="checkbox" checked={burnoutSource === 'weighed'}
               disabled={!!retained || burnoutKg === null || burnoutSource === 'from the simulation'
                 || burnoutSource === 'weighed liftoff minus simulated propellant'}
-              onChange={event => setBurnoutSource(event.target.checked ? 'weighed' : 'entered')} />
+              onChange={event => update({ burnoutSource: event.target.checked ? 'weighed' : 'entered' })} />
               {' '}I weighed the rocket after burnout</label>)}
           {files && offeredBurnoutKg !== null && <button type="button" className="file-btn" onClick={() => {
-            setValues(previous => ({ ...previous, burnout: draft('mass', offeredBurnoutKg) }));
-            setDerivedPropellantKg(defaults.propellantKg);
-            setBurnoutSource('weighed liftoff minus simulated propellant');
+            update({ values: { ...fields.getSnapshot().values, burnout: measurement(units.mass, offeredBurnoutKg) },
+              derivedPropellantKg: defaults.propellantKg, burnoutSource: 'weighed liftoff minus simulated propellant' });
           }}>Use liftoff minus simulated propellant ({fmtSi('mass', units.mass, offeredBurnoutKg)} {units.mass})</button>}
           {retained && <p>Replace the log to recalculate with different air or weights.</p>}
         </div>
