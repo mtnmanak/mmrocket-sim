@@ -1,5 +1,5 @@
 {
-  "version": "0.298",
-  "released": "2026-12-31",
-  "note": "Half-filled forms such as Real flight stay when you go to another tab, and OpenRocket 22.02 files open with the packed sizes that OpenRocket 24.12 uses."
+  "version": "0.299",
+  "released": "2027-01-02",
+  "note": "Rockets with canted fins roll at a more realistic rate in every aerodynamics model except Classic. Press Launch again if your design has canted fins."
 }

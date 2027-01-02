@@ -40,6 +40,28 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    "version": "0.299",
+    "date": "2027-01-02",
+    "title": "Rockets with canted fins roll at a more realistic rate",
+    "summary": [
+      "If your rocket has canted fins, its roll rate changes in every aerodynamics model except Classic Extended Barrowman. At low speed it was too slow. A 4 inch test rocket with 1° of cant now turns 5.7 times a second at Mach 0.67 instead of 1.6.",
+      "Without cant almost nothing changes. Of 133 design files without cant, one flight moved, by 2 cm.",
+      "An unstable rocket with canted fins can seem to fly straight in the app. Trust the stability margin and its Danger note, not such a flight.",
+      "A shock cord of exactly 25 mm no longer weighs as much as one of 400 mm.",
+      "Press Launch again for designs with canted fins. Saved flights that this can change are marked."
+    ],
+    "items": [
+      "WHAT WAS WRONG. Canted fins push the rocket around, and the same fins brake it while it turns. The roll rate is the balance of the two. Compared with wind tunnel tests, the push was about 2 to 2.7 times too strong below Mach 1, and the brake 3.5 to 14 times. So the rocket turned too slowly. Above about Mach 1.8 it turned too fast, most of all in the Supersonic model. OpenRocket 24.12 has the same two formulas.",
+      "WHAT CHANGED. Both formulas are replaced in Rogers Kbf, Auto, Supersonic and Hybrid. The push uses the factor from NACA Report 1307 for a fin that is turned on a body, and the brake uses the lift of the real fin with its real span. Only one rocket shape has a measured roll rate at a known cant, the Basic Finner. From Mach 0.22 to 3.8 the app now gives 0.86 to 1.04 times the measured rate. Before, it was 0.33 to 1.26 times with Rogers Kbf and 0.37 to 2.29 times with Supersonic.",
+      "EXAMPLES. A 4 inch test rocket with four fins and 1° of cant: 5.7 turns a second instead of 1.6 at a top speed of Mach 0.67, and 14.9 instead of 20.5 at Mach 1.75 with Rogers Kbf. Its apogee changes by 0.5 to 1.3 m. The two OpenRocket example designs with cant land farther away, 71 m from the pad instead of 46 m and 104 m instead of 65 m.",
+      "KNOWN LIMITS. Below about Mach 1.3 push and brake are both still too strong, they just cancel out better, so the rocket reaches its roll rate too quickly. Do not rely on the roll rate above about 10° of cant. The equations of the app leave out the gyroscopic effect, as OpenRocket's do. With a fast roll, do not read a change of apogee, drift or landing point as a prediction. The charts still call the roll rate of canted fins a rough estimate.",
+      "UNSTABLE ROCKETS. For the same reason an unstable rocket with canted fins can seem to fly straight. In one check with 1° of cant, a rocket with its center of pressure 2 calibers ahead of its center of gravity tumbled in v0.298 and flies to 3.8 km in this version. Another unstable rocket flew before and tumbles now. The app shows a Danger for the stability margin in such a case. Trust the margin.",
+      "SAVED FLIGHTS are marked when this can change them: designs with canted fins in every model except Classic, and flights without cant that recorded some roll or have no record of it. Press Launch to fly them again. To get the old roll rate back, choose Classic Extended Barrowman under Preferences, Aerodynamics; that changes the other parts of the model too. Flights with canted fins take longer to calculate, up to about 2.5 times.",
+      "SHOCK CORD OF 25 MM. A new shock cord is packed to 25 mm. If the cord itself was exactly as long, the app kept a length of 400 mm for its weight: 0.72 g instead of 0.045 g for a cord of 1.8 g/m. This applied in every model. None of the 135 design files that were checked has such a cord.",
+      "AEROTECH H123W AND J570W. thrustcurve.org changed the propellant weights of both motors on 1 January. Without a change in the app, their thrust curves would no longer be scaled to the listed total impulse after the next motor update, and both would fly with 5 to 6 % too much. They stay scaled. Your flights with these motors do not change."
+    ]
+  },
+  {
     "version": "0.298",
     "date": "2026-12-31",
     "title": "Half-filled forms stay when you change the tab; exact packed sizes for OpenRocket 22.02 files",
