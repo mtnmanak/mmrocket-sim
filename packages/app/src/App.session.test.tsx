@@ -41,7 +41,7 @@ import { exportCdx1 } from './services/rasaeroFile.js';
 import { exportRkt } from './services/rocksimFile.js';
 import { decodeShareFragment, encodeShareFragment } from './services/shareLink.js';
 import { applyCatalogueCurveChoice, type RepairedMotorSpec } from './services/thrustcurve.js';
-import { HELD_TOTALS } from './services/curveImpulsePolicy.mjs';
+import { CURVE_IMPULSE_POLICY, HELD_TOTALS } from './services/curveImpulsePolicy.mjs';
 
 const curveChoice = (host: HTMLElement) => [...host.querySelectorAll('label')]
   .find(label => label.textContent?.trim() === 'Fly the file as it is')?.querySelector('input');
@@ -75,7 +75,7 @@ it.each(['scaled', 'held', 'inactive', 'unsaved'] as const)('restores the saved 
     lossySaved: { mark: variant === 'unsaved' ? 'stale' : mark, flights: 0, format: 'rkt', lossCount: 1 },
   }, (_key, value: unknown) => value === Infinity ? 'Infinity' : value));
   const host = await mountApp();
-  await waitFor(() => storedSession()?.curveImpulsePolicyVersion === 1, 'migrated autosave');
+  await waitFor(() => storedSession()?.curveImpulsePolicyVersion === CURVE_IMPULSE_POLICY, 'migrated autosave');
   const saved = storedSession()!;
   const migrated = (inactive ? saved.savedConfigs?.[0]?.motors[id]?.spec : saved.mountMotors?.[id]?.spec) as RepairedMotorSpec;
   if (variant === 'held') {

@@ -110,6 +110,46 @@ describe('row 24: roll forcing and damping together', () => {
     }
   });
 
+  // The Basic Finner's fin is a rectangle, so the strip sum has a closed form: chord times the integral of
+  // arm * min(rate * arm / V, 15 degrees) from root to tip, times the slope the forcing used (forcing = slope *
+  // mean arm * equation 19 * cant). A root and tip strip at full weight reads 2.5 % high; no limit, far too high.
+  it.each(PAIR_MODELS)('adds the strips up as an integral, each limited at 15 degrees, in both directions: %s', model => {
+    const s = 0.045, R = 0.0225, limit = 15 * DEG;
+    const cube = (lo: number, hi: number) => (hi ** 3 - lo ** 3) / 3, square = (lo: number, hi: number) => (hi ** 2 - lo ** 2) / 2;
+    for (const mach of [0.3, 1.1, 2]) {
+      const r = open(model), v = mach * VS;
+      const perArm = r.forceSamples([mach], 0, 0, 0, 1)[0]![FORCE]! / DEG / 0.9349 / (s * (R + s / 2));
+      const damp = (rate: number) => r.forceSamples([mach], 0, 0, 0, rate)[0]![DAMP]!;
+      // The radius where a strip reaches the limit: beyond the tip, in mid-span, inside the root.
+      for (const edge of [3 * (R + s), R + s / 2, R / 2]) {
+        const rate = limit * v / edge, from = Math.min(Math.max(edge, R), R + s);
+        const want = perArm * (rate / v * cube(R, from) + limit * square(from, R + s));
+        for (const sign of [1, -1]) expect(Math.abs(sign * damp(sign * rate) / want - 1), `Mach ${mach}, limit at ${edge} m`).toBeLessThan(0.003);
+      }
+      // Every strip at its limit: a faster roll adds nothing.
+      const full = limit * v / R * 1.01;
+      expect(damp(5 * full)).toBeCloseTo(damp(full), 12);
+      expect(damp(-5 * full)).toBeCloseTo(-damp(full), 12);
+    }
+  });
+
+  it('gives a number, zero, where a fin root on the axis turns without airspeed', () => {
+    // A nose cone takes freeform fins only.
+    const tip = { name: 'tip fins', components: [
+      { type: 'nosecone', shape: 'conical', length: 0.135, aftRadius: 0.0225, thickness: 0.001, children: [{
+        type: 'freeformfinset', finCount: 3, points: [[0, 0], [0, 0.03], [0.03, 0.03], [0.03, 0.007]], thickness: 0.002, cant: DEG,
+        position: { method: 'top', offset: 0 } }] },
+      { type: 'bodytube', length: 0.4, outerRadius: 0.0225, thickness: 0.001 },
+    ] } as unknown as RocketTree;
+    for (const model of PAIR_MODELS) for (const rate of [0, 10, -10]) {
+      const still = open(model, undefined, tip).forceSamples([0], 0, 0, 0, rate)[0]!;
+      expect(still.slice(ROLL, DAMP + 1).every(Number.isFinite), `${model} ${rate}`).toBe(true);
+      expect(still[DAMP]!).toBeCloseTo(0, 12);
+      const flying = open(model, undefined, tip).forceSamples([0.3], 0, 0, 0, rate)[0]!;
+      expect(Math.sign(flying[DAMP]!)).toBe(Math.sign(rate));
+    }
+  });
+
   it('gives no roll moment to fins without cant that do not turn', () => {
     for (const model of MODELS) expect(open(model, undefined, finner(0)).forceSamples([0.5], 0, 0, 0, 0)[0]!.slice(ROLL, DAMP + 1)).toEqual([0, 0, 0]);
   });

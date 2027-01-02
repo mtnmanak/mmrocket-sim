@@ -1019,19 +1019,30 @@ public class FinSetCalc extends RocketComponentCalc {
 				+ 8 / pow2(q - 1) * Math.log((q2 + 1) / (2 * q))) / pow2(Math.PI);
 	}
 
-	/** PATCH (round 2 row 24): see rollPair. */
+	/**
+	 * PATCH (round 2 row 24): see rollPair. The strips run from the root to the tip,
+	 * both ends included, so the two end strips count half (trapezoid rule). No
+	 * airspeed or no finite roll rate gives no damping: with a fin root on the axis
+	 * the strip angle there would be infinity times 0.
+	 */
 	private double finSlopeDampingMoment(FlightConditions conditions) {
+		double velocity = conditions.getVelocity();
+		double rollRate = conditions.getRollRate();
+		if (!(velocity > 0) || Double.isNaN(rollRate) || Double.isInfinite(rollRate)) {
+			return 0;
+		}
 		FlightConditions straight = conditions.clone();
 		straight.setAOA(0);
 		// Slope per unit of fin area: cna1 is referred to the reference area.
 		double slope = calculateFinCNa1(straight) / finArea;
-		double rate = conditions.getRollRate() / conditions.getVelocity();
+		double rate = rollRate / velocity;
 		double limit = 15 * Math.PI / 180;
 		double dy = span / (DIVISIONS - 1);
 		double sum = 0;
 		for (int i = 0; i < DIVISIONS; i++) {
 			double arm = bodyRadius + i * dy;
-			sum += chordLength[i] * arm * MathUtil.clamp(rate * arm, -limit, limit);
+			double weight = i == 0 || i == DIVISIONS - 1 ? 0.5 : 1;
+			sum += weight * chordLength[i] * arm * MathUtil.clamp(rate * arm, -limit, limit);
 		}
 		return slope * sum * dy / conditions.getRefLength();
 	}

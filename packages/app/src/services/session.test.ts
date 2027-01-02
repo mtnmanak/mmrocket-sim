@@ -132,7 +132,7 @@ it.each(['file integral', 'flown integral', 'pointwise scale', 'listed factor', 
         break;
     }
     localStorage.setItem('online-openrocket.session.v1', JSON.stringify({
-      ...state(), curveImpulsePolicyVersion: 1, mountMotors: { m: { ...motor, spec, meta } },
+      ...state(), curveImpulsePolicyVersion: CURVE_IMPULSE_POLICY, mountMotors: { m: { ...motor, spec, meta } },
     }));
     expect(loadSession()?.mountMotors?.m?.spec).toEqual(expected);
   },

@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
 import { CONFIRMED_TOTALS, HELD_TOTALS } from './curveImpulsePolicy.mjs';
 import { exToMotorSpec, parseEng } from './exMotors.js';
+import { MOTOR_DB } from './motorDb.js';
 import {
-  applyCatalogueCurveChoice, catalogueCurveScale, impulseNote, isImpulseNote, type RepairedMotorSpec,
+  applyCatalogueCurveChoice, bundledOnlyFetchSpec, catalogueCurveScale, impulseNote, isImpulseNote, type RepairedMotorSpec,
 } from './thrustcurve.js';
 
 it.each([-1, 1])('uses the inclusive 1 percent boundary in direction %s', direction => {
@@ -105,12 +106,20 @@ it.each(['eng', 'rse', 'archive'] as const)('leaves %s source thrust unchanged e
   expect(applyCatalogueCurveChoice(spec, 'catalogue-fixture', 100)).toBe(spec);
 });
 
-it('keeps a confirmed total when only the listed propellant weight changes (H123W and J570W, 1 January 2027)', () => {
-  for (const name of ['AeroTech H123W', 'AeroTech J570W']) {
-    const [id, confirmed] = Object.entries(CONFIRMED_TOTALS).find(([, entry]) => entry!.motor === name)!;
-    const listed = confirmed!.listedNs, file = listed * 1.055;
-    // The file's propellant is 5 % above the new listing: without an entry that reads as another loading.
-    expect(catalogueCurveScale('unreviewed', listed, file, 100, 105)).toBeUndefined();
-    expect(catalogueCurveScale(id, listed, file, 100, 105)).toEqual({ fileNs: file, listedNs: listed, factor: listed / file });
-  }
+// Literals on purpose: an id or total mistyped in CONFIRMED_TOTALS has to fail here. thrustcurve.org changed the two
+// propellant weights on 1 January 2027; the curves are the ones the app ships.
+it.each([
+  ['5f4294d20002310000000080', 'H123W', 223.6, 122],
+  ['5f4294d20002310000000126', 'J570W', 973.1, 524],
+] as const)('scales the shipped curve of %s (%s) to %s N·s with the new propellant weight', async (motorId, designation, totImpulseNs, propWeightG) => {
+  const row = MOTOR_DB.find(m => m.motorId === motorId)!;
+  expect(row.designation).toBe(designation);
+  const spec: RepairedMotorSpec = await bundledOnlyFetchSpec({ ...row, totImpulseNs, propWeightG }, 10);
+  const fileNs = spec.curveScale?.fileNs ?? NaN;
+  expect(spec.curveScale).toEqual({ fileNs, listedNs: totImpulseNs, factor: totImpulseNs / fileNs });
+  // The file is more than 3 % off and carries more propellant by about as much: unconfirmed, that is another loading.
+  const filePropellantG = (spec.masses[0]! - spec.masses.at(-1)!) * 1000;
+  expect(fileNs / totImpulseNs).toBeGreaterThan(1.03);
+  expect(catalogueCurveScale('unreviewed', totImpulseNs, fileNs, propWeightG, filePropellantG)).toBeUndefined();
+  expect(catalogueCurveScale(motorId, totImpulseNs, fileNs, propWeightG, filePropellantG)).toBeDefined();
 });

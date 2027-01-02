@@ -41,25 +41,32 @@ export function hasRollForcing(tree: RocketTree): boolean {
 /** The fin sets whose cant reaches the kernel: its bridge passes no cant to tube fins. */
 const flatFins = new Set(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset']);
 
-const someFlatFin = (tree: RocketTree, test: (node: ComponentNode) => boolean): boolean => {
-  const visit = (node: ComponentNode): boolean => (flatFins.has(node.type) && test(node)) || (node.children?.some(visit) ?? false);
+/** What the kernel flies as a flat fin set: a camera shroud is lowered to one freeform fin, without cant. */
+const flatFinOrShroud = new Set([...flatFins, 'fairing']);
+const somePart = (tree: RocketTree, test: (node: ComponentNode) => boolean): boolean => {
+  const visit = (node: ComponentNode): boolean => test(node) || (node.children?.some(visit) ?? false);
   return tree.components.some(visit);
 };
-export const hasFlatFins = (tree: RocketTree): boolean => someFlatFin(tree, () => true);
+/** A part whose roll damping follows the corrected law. */
+export const hasFlatFins = (tree: RocketTree): boolean => somePart(tree, node => flatFinOrShroud.has(node.type));
 /** A flat fin set with cant, in any stage or pod: each of its flights takes the corrected roll pair (round 2 row 24). */
-export const hasFlatFinCant = (tree: RocketTree): boolean => someFlatFin(tree, node => num(node, 'cant', 0) !== 0);
+export const hasFlatFinCant = (tree: RocketTree): boolean =>
+  somePart(tree, node => flatFins.has(node.type) && num(node, 'cant', 0) !== 0);
 
 /**
  * Reach of the corrected roll damping in a flight WITHOUT cant. Nothing drives its roll, but the step-by-step
  * integration of hard pitching leaves a small roll rate, and the kernel damps a roll from 0.1 rad/s up
- * (FinSetCalc.calculateDampingMoment), so a run whose recorded peak reached that flew through the changed law.
- * Measured against the kernel before it: of 133 design files without cant (each in four models) one flight moved,
- * by 1 cm, and its record stayed under 0.1 (a step inside the integration crossed it). In random designs in
- * wind every run with a record of 0.1 or more moved: by up to 1 cm, and with two fins by up to 430 m.
+ * (FinSetCalc.calculateDampingMoment). A step inside the integration can cross that while the recorded samples
+ * stay lower, so the line is drawn at a tenth of it: flights that moved had records down to 0.02 rad/s. No record
+ * counts as reached. Measured old against new kernel, 133 design files without cant in four models: 9 of 532
+ * flights (6 files) recorded 0.01 or more and none of those moved; one flight moved, by 2 cm, with a record of 0.008.
+ * At 0.005 it would be caught, with 30 flights marked. Separated boosters are not recorded and need no rule of
+ * their own: in 120 staged flights (30 files) no booster moved, and none turned faster than 0.002 rad/s.
  */
-const KERNEL_DAMPED_ROLL_RAD_S = 0.1;
+const MARKED_ROLL_RAD_S = 0.01;
 export function rollDampingRunReached(run: { maxRollRateRadS?: number | null }): boolean {
-  return typeof run.maxRollRateRadS === 'number' && run.maxRollRateRadS >= KERNEL_DAMPED_ROLL_RAD_S;
+  const peak = run.maxRollRateRadS;
+  return !(typeof peak === 'number' && Number.isFinite(peak) && Math.abs(peak) < MARKED_ROLL_RAD_S);
 }
 
 /**

@@ -705,12 +705,18 @@ describe('corrected roll damping of a flight without cant (Tier 0 row 230)', () 
   const run = (maxRollRateRadS?: number | null, rogersKbf = true) =>
     ({ physicsRevision: 'tumble-gate-v18', aeroModel: 'classic', rogersKbf, maxRollRateRadS } as const);
 
-  it.each([[undefined, false], [null, false], [1e-7, false], [0.0999, false], [0.1, true], [0.29, true]] as const)(
+  it.each([[undefined, true], [null, true], [Number.NaN, true], [0, false], [1e-7, false], [0.0099, false], [0.01, true], [0.02, true], [0.29, true]] as const)(
     'a recorded peak roll rate of %s rad/s is stale: %s', (peak, stale) => {
       expect(physicsRevisionsMissed(run(peak), cur(plain)).map(r => r.id)).toEqual(stale ? [revision] : []);
       // Classic keeps the damping it had.
       expect(physicsRevisionsMissed(run(peak, false), cur(plain, false))).toEqual([]);
     });
+
+  it('counts a camera shroud as a flat fin: the kernel flies it as one, without cant', () => {
+    const shroud = treeWith({ type: 'fairing', cant: 0.1 });
+    expect(physicsRevisionsMissed(run(0.2), cur(shroud)).map(r => r.id)).toEqual([revision]);
+    expect(physicsRevisionsMissed(run(0), cur(shroud))).toEqual([]);
+  });
 
   it('leaves tube fins alone, and names a canted design once', () => {
     expect(physicsRevisionsMissed(run(5), cur(treeWith({ type: 'tubefinset' })))).toEqual([]);

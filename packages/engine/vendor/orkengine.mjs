@@ -29385,13 +29385,19 @@ ioca_BarrowmanCalculator_usesRollPair = $this => {
     return var$1;
 },
 ioca_BarrowmanCalculator_setRogersKbf = ($this, $enabled) => {
-    $this.$rogersKbf = $enabled;
+    if ($this.$rogersKbf != $enabled) {
+        $this.$rogersKbf = $enabled;
+        $this.$calcMap = null;
+    }
 },
 ioca_BarrowmanCalculator_isRogersKbf = $this => {
     return $this.$rogersKbf;
 },
 ioca_BarrowmanCalculator_setSupersonicAero = ($this, $enabled) => {
-    $this.$supersonicAero = $enabled;
+    if ($this.$supersonicAero != $enabled) {
+        $this.$supersonicAero = $enabled;
+        $this.$calcMap = null;
+    }
 },
 ioca_BarrowmanCalculator_isSupersonicAero = $this => {
     return $this.$supersonicAero;
@@ -37791,21 +37797,27 @@ iocab_FinSetCalc_kWIncidence1307 = $lam => {
     return 1.0;
 },
 iocab_FinSetCalc_finSlopeDampingMoment = ($this, $conditions) => {
-    let $straight, $slope, $rate, $limit, $dy, $sum, $i, $arm;
-    $straight = $conditions.$clone7();
-    $straight.$setAOA(0.0);
-    $slope = $this.$calculateFinCNa1($straight) / $this.$finArea;
-    $rate = $conditions.$getRollRate() / $conditions.$getVelocity();
-    $limit = 0.2617993877991494;
-    $dy = $this.$span0 / 47.0;
-    $sum = 0.0;
-    $i = 0;
-    while ($i < 48) {
-        $arm = $this.$bodyRadius + $i * $dy;
-        $sum = $sum + $this.$chordLength.data[$i] * $arm * iocu_MathUtil_clamp($rate * $arm, (-0.2617993877991494), $limit);
-        $i = $i + 1 | 0;
+    let $velocity, $rollRate, $straight, $slope, $rate, $limit, $dy, $sum, $i, $arm, $weight;
+    $velocity = $conditions.$getVelocity();
+    $rollRate = $conditions.$getRollRate();
+    if ($velocity > 0.0 && !(isNaN($rollRate) ? 1 : 0) && !jl_Double_isInfinite($rollRate)) {
+        $straight = $conditions.$clone7();
+        $straight.$setAOA(0.0);
+        $slope = $this.$calculateFinCNa1($straight) / $this.$finArea;
+        $rate = $rollRate / $velocity;
+        $limit = 0.2617993877991494;
+        $dy = $this.$span0 / 47.0;
+        $sum = 0.0;
+        $i = 0;
+        while ($i < 48) {
+            $arm = $this.$bodyRadius + $i * $dy;
+            $weight = $i && $i != 47 ? 1.0 : 0.5;
+            $sum = $sum + $weight * $this.$chordLength.data[$i] * $arm * iocu_MathUtil_clamp($rate * $arm, (-0.2617993877991494), $limit);
+            $i = $i + 1 | 0;
+        }
+        return $slope * $sum * $dy / $conditions.$getRefLength();
     }
-    return $slope * $sum * $dy / $conditions.$getRefLength();
+    return 0.0;
 },
 iocab_FinSetCalc_calculateDampingMoment = ($this, $conditions) => {
     let $rollRate, $mach, $absRate, $sum, $i, $dist, $aoa, var$9, var$10, $cond, $subsonic, $supersonic, $vel, $k1, $k2, $k3, $y, $angle;

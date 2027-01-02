@@ -2045,7 +2045,7 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // Tier 0 row 230 (Eric, 2027-01-01: "make the corrected roll the default in every model except
   // Classic"): roll force and roll damping of flat fins corrected together. Two entries, because its reach is
   // read from two places. Every flight of a design with cant moves. Without cant only a flight that
-  // turned at 0.1 rad/s or more can: see rollDampingRunReached.
+  // turns a little from hard pitching can: see rollDampingRunReached.
   { id: 'roll-damping-v20', description: 'roll damping', affectsTree: tree => hasFlatFins(tree) && !hasFlatFinCant(tree),
     affectsModel: usesGeopotentialIsa, affectsRun: rollDampingRunReached },
   { id: 'canted-fin-roll-v21', description: 'canted-fin roll',

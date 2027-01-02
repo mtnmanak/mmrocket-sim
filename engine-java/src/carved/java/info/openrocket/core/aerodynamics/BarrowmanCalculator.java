@@ -752,7 +752,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * (the per-component calculators bind the flag when calcMap is built).
 	 */
 	public void setRogersKbf(boolean enabled) {
-		this.rogersKbf = enabled;
+		if (rogersKbf != enabled) {
+			rogersKbf = enabled;
+			calcMap = null; // usesRollPair() and the fin calculators depend on it
+		}
 	}
 
 	public boolean isRogersKbf() {
@@ -765,7 +768,10 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	 * calculators bind the flag when calcMap is built).
 	 */
 	public void setSupersonicAero(boolean enabled) {
-		this.supersonicAero = enabled;
+		if (supersonicAero != enabled) {
+			supersonicAero = enabled;
+			calcMap = null; // usesRollPair() and the fin calculators depend on it
+		}
 	}
 
 	public boolean isSupersonicAero() {
