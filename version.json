@@ -1,5 +1,5 @@
 {
   "version": "0.299",
   "released": "2027-01-02",
-  "note": "Rockets with canted fins roll at a more realistic rate in every aerodynamics model except Classic. Press Launch again if your design has canted fins."
+  "note": "New roll formulas for rockets with canted fins, in every aerodynamics model except Classic. Press Launch again if your design has canted fins."
 }
