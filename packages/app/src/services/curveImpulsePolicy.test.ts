@@ -104,3 +104,13 @@ it.each(['eng', 'rse', 'archive'] as const)('leaves %s source thrust unchanged e
     ...(source === 'archive' ? { origin: 'design-file' as const } : {}) }, 5);
   expect(applyCatalogueCurveChoice(spec, 'catalogue-fixture', 100)).toBe(spec);
 });
+
+it('keeps a confirmed total when only the listed propellant weight changes (H123W and J570W, 1 January 2027)', () => {
+  for (const name of ['AeroTech H123W', 'AeroTech J570W']) {
+    const [id, confirmed] = Object.entries(CONFIRMED_TOTALS).find(([, entry]) => entry!.motor === name)!;
+    const listed = confirmed!.listedNs, file = listed * 1.055;
+    // The file's propellant is 5 % above the new listing: without an entry that reads as another loading.
+    expect(catalogueCurveScale('unreviewed', listed, file, 100, 105)).toBeUndefined();
+    expect(catalogueCurveScale(id, listed, file, 100, 105)).toEqual({ fileNs: file, listedNs: listed, factor: listed / file });
+  }
+});

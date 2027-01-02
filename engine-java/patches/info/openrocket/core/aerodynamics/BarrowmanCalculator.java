@@ -444,8 +444,9 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	private boolean experimentalSupersonicBase = true;
 	private boolean experimentalSweepWave = true;
 	private boolean experimentalKbfSectionSweep = true;
-	// Round 2 row 24: research switch, OFF by default; see FinSetCalc and LEDGER.md.
-	private boolean experimentalRollPair = false;
+	// Round 2 row 24 (Eric, 2027-01-01): on by default. usesRollPair() keeps it out of
+	// Classic, so nothing has to be switched when the model changes. See FinSetCalc.
+	private boolean experimentalRollPair = true;
 
 	private final double stallAngle = 17.5 * Math.PI / 180;
 	// PATCH (OR #3093): no mutable stallMargin; see getStallAngle().
@@ -498,7 +499,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			copy.setExperimentalSupersonicBase(kbf.experimentalSupersonicBase);
 			copy.setExperimentalSweepWave(kbf.experimentalSweepWave);
 			copy.setExperimentalKbfSectionSweep(kbf.experimentalKbfSectionSweep);
-			copy.setExperimentalRollPair(supersonic.experimentalRollPair);
+			copy.setExperimentalRollPair(kbf.experimentalRollPair);
 			copy.setPressureThrustEnabled(isPressureThrustEnabled());
 			copy.setNozzleBaseReliefEnabled(kbf.nozzleBaseReliefEnabled);
 			copy.setBodyBaseCandidate(kbf.bodyBaseCandidate);
@@ -728,15 +729,21 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 	}
 
 	/**
-	 * Round 2 row 24 research switch (default off): roll forcing and roll damping
-	 * of canted fins corrected together, in FinSetCalc. Hybrid forwards it to both
-	 * endpoints.
+	 * Round 2 row 24: roll forcing and roll damping of canted fins corrected
+	 * together, in FinSetCalc. On by default (Eric, 2027-01-01); false flies the
+	 * 24.12 pair, for A/B research. Classic never reads it. Hybrid forwards it to
+	 * both endpoints.
 	 */
 	public void setExperimentalRollPair(boolean enabled) {
 		if (experimentalRollPair != enabled) {
 			experimentalRollPair = enabled;
 			calcMap = null;
 		}
+	}
+
+	/** Row 24: true when the fins take the corrected roll pair. Never in Classic. */
+	private boolean usesRollPair() {
+		return experimentalRollPair && (rogersKbf || supersonicAero);
 	}
 
 	/**
@@ -2664,7 +2671,7 @@ public class BarrowmanCalculator extends AbstractAerodynamicCalculator {
 			finCalc.setSupersonicAero(supersonicAero); // PATCH (feature #1 Phase 1)
 			finCalc.setExperimentalSweepWave(experimentalSweepWave);
 			finCalc.setExperimentalKbfSectionSweep(experimentalKbfSectionSweep);
-			finCalc.setExperimentalRollPair(experimentalRollPair);
+			finCalc.setRollPair(usesRollPair());
 			return finCalc;
 		}
 		if (comp instanceof TubeFinSet)

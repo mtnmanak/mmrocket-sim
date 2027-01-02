@@ -1,21 +1,58 @@
 # Patch ledger
 
-## Round 2 row 24: roll from canted fins, forcing and damping together (research switch, default OFF, 2026-12-31)
+## Round 2 row 24: roll from canted fins, forcing and damping corrected together, the non-Classic default (Tier 0 row 230, 2027-01-01)
 
+- **Ruling.** Eric, 1 January 2027: *"make the corrected roll the default in every model except Classic"*. Built on 31 December 2026 as a switch
+  that was off.
 - **Why.** 24.12's roll forcing uses `1 + tau`, the factor for a body at an angle of attack: 2.0 to 2.7 times the measured forcing below
   Mach 1 (Basic Finner, Allen's configuration 3, Arcas). Its damping strip uses the two-dimensional slope `2 pi / beta`: 4 to 14 times the measured
-  damping. The steady roll rate is their ratio, 0.34 to 0.52 of the measured one below Mach 1.4. OpenRocket's pull 3263 changed the forcing alone,
-  which lowers that further (0.50 to 0.35 at Mach 0.22). Found through @thzero's comparison of engines.
-- **Change (switch on only).** `FinSetCalc`: the forcing takes `kWIncidence1307`, equation 19 of NACA Report 1307; the damping strip takes the
-  slope `calculateFinCNa1` gives the same fin at zero angle, at every Mach number, with each strip limited at 15 degrees. That replaces
+  damping. The steady roll rate is their ratio, 0.33 to 0.51 of the measured one from Mach 0.22 to 1.38. OpenRocket's pull 3263 changed the forcing
+  alone, which lowers that further (0.50 to 0.35 at Mach 0.22). Found through @thzero's comparison of engines.
+- **Change.** `FinSetCalc`: the forcing takes `kWIncidence1307`, equation 19 of NACA Report 1307; the damping strip takes the slope
+  `calculateFinCNa1` gives the same fin at zero angle, at every Mach number, with each strip limited at 15 degrees. That replaces
   three branches, a linear blend from Mach 0.9 to 1.5 and a jump of 2.6 times at a tip angle of 15 degrees above Mach 1.5 (ROLL-15DEG-1).
-  Setter `setExperimentalRollPair`, simulate key `experimentalRollPair`. It acts in every model it is set on. Carved base files unchanged.
-- **Limits.** It works by cancellation: below Mach 1.4 both coefficients stay too high (1.3 to 2.2 and 1.2 to 2.3 times), so the spin-up is
-  too quick. On AEDC's swept fin of low aspect ratio the Supersonic damping goes from 7 to 17 % low to 21 to 33 % high (Mach 1.76 to 2.5). Report 1307
-  leaves differential incidence out of its scope. Only the Basic Finner has a measured roll rate.
-- **Who moves.** Nobody: off by default. On, only designs with cant, and the damping of any roll.
+- **Default and scope.** `experimentalRollPair` is true in `BarrowmanCalculator` and in `OrkEngine.RocketCtx`; `usesRollPair()` lets it act only when
+  `rogersKbf || supersonicAero`, so Rogers Kbf, Supersonic, both Hybrid endpoints and Auto take it and Classic never reads it. The model alone
+  decides, nothing is switched when the model changes, and each call builds its calculator afresh. For A/B research `setExperimentalRollPair(false)`
+  per rocket or `experimentalRollPair: false` per flight flies 24.12's pair. No UI, no file field. Carved base files unchanged.
+- **What is still wrong.** The rate is right because two errors cancel.
+  - Up to about Mach 1.3 each coefficient stays too high (forcing 1.2 to 2.2, damping 1.2 to 2.5 times the measured one): the spin-up is too quick.
+  - In Kbf above Mach 1.8 both are too low on the Basic Finner (forcing 0.43 to 0.56, damping 0.50 to 0.66): the spin-up is too slow. The forcing on
+    Arcas and Tomahawk went from 0.74 to 0.99 down to 0.54 to 0.69 there. In Supersonic and Hybrid it is 0.98 to 1.11 (was 1.33 to 1.55).
+  - AEDC's Modified Basic Finner (short, strongly swept): the Supersonic damping goes from 6 to 16 % low to 23 to 35 % high (Mach 1.76 to 2.5).
+  - Above about 10 degrees of cant the strips reach their 15 degree limit and the rate climbs steeply, because the forcing has no such limit:
+    at 15 degrees the 4 inch test rocket turns 326 times a second at Mach 1.7 (163 before). No measurement goes there.
+  - Report 1307 leaves differential incidence out of its scope. Only the Basic Finner has a measured roll rate at a known cant.
+  - Tube fins are untouched: their calculator has its own rule, and the bridge passes them no cant.
+- **Scored again on this build** (Basic Finner, steady rate over the measured one, Mach 0.22 to 3.78): Kbf, Supersonic and Hybrid 0.84 to 1.02 (before:
+  Kbf 0.33 to 1.26, Supersonic 0.37 to 2.29); Classic unchanged. A force sample flies at 20 degrees C, 343.4 m/s; the first table used 340.4 and
+  read about 1 % high.
+- **Who moves.** Every design with flat-fin cant in a non-Classic model. OpenRocket's two canted examples (Kbf, as opened): peak roll 6.5 to
+  21.9 and 2.9 to 10.7 rad/s, apogee +1.1 and +0.5 m of 2,413 m, landing distance 65 to 102 and 46 to 71 m, stability unchanged. Flight time of the
+  calculation: median 1.5 times at 1 degree (up to 2.7), 1.8 at 3, 1.7 at 5, 1.25 at 10 and 15 (longest 10 s). 558 flights with 1 to 8 fins
+  and 0 to 15 degrees of cant in Kbf, Supersonic and Hybrid: no stable rocket aborts, and every abort was one before too.
+  **Without cant a flight CAN move**, against the first version of this entry: hard pitching leaves a roll from the integration, and the
+  damping gate of 24.12 (0.1 rad/s) lets the new law act on it. Old against new kernel in one process, 133 files without cant times Kbf, Supersonic,
+  Hybrid and Auto: one flight moves (a three-stage .CDX1 in Hybrid, apogee +1 cm, landing distance +0.11 m). Random designs without cant in
+  wind: about one in 200, and with two fins the apogee can move by hundreds of metres, because such a rocket has no restoring moment in one plane and its
+  flight hangs on the roll angle. Classic: identical in every flight
+- **Golden JVM and artifact (2027-01-01, laptop, JDK 17).** All 558 earlier lines identical with the switch off and on: none of them rolls in a
+  non-Classic model. Nine rows appended: `aero.rollpair.{classic, kbf, supersonic, hybrid}.{20, 3000}` and `flight.rollpair.kbf`. `difftest.mjs` (Node 24):
+  2 of 567, the known flight.nozzleImpulse.default / reliefOff. Artifact: `usesRollPair` 2, `setRollPair` 4, both default initialisers read 1.
 - **Evidence.** `docs/research/roll-cant-2026-12-31/` (predictions in `verdict.md` before this was built; the kernel meets each within 0.02).
+- **App.** `PHYSICS_REVISIONS` `canted-fin-roll-v21` (flat fins with cant, every model except Classic) and `roll-damping-v20` (no cant, same models, a recorded
+  peak roll rate of 0.1 rad/s or more).
 - **Checks.** `packages/engine/src/rollPair.test.ts`.
+
+## CORD-25-1: a shock cord of exactly 25 mm keeps its length (2027-01-01)
+
+- **Why.** `ShockCord.setCordLength` returns early when the new length equals `this.length`, the PACKED length. A new cord is packed to 25 mm, so a cord of
+  exactly 25 mm kept the constructor's 400 mm: 0.72 g instead of 0.045 g at 1.8 g/m.
+- **Change.** Bridge only (`ComponentFactory.setStatedCordLength`), no carved file: when the setter did not take the length, the packed length steps aside
+  for one call and comes back. Every other cord takes the plain setter, as before. OpenRocket 24.12 itself still loses the length, and the
+  note on saving an `.ork` still says so.
+- **Who moves.** Designs with a cord of exactly 25 mm and no typed mass, in every model. None of the 135 tester and example files that fly moves. `PHYSICS_REVISIONS` `cord-length-25-mm-v19`.
+- **Checks.** `packages/engine/src/packedRecovery.test.ts`.
 
 ## SETTLE-1: ring walls, transition shoulders and fin tabs are set once every part has its place (2026-12-31)
 

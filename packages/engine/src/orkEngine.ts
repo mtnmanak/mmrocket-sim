@@ -185,8 +185,9 @@ export interface SimulationOptions extends NozzleTermOptions {
   /** Per-flight override of the boat-tail base law (default 'A16'; acts in Supersonic and Hybrid). */
   boatTailCandidate?: BoatTailCandidate;
   /**
-   * Research only (round 2 row 24): roll forcing and roll damping of canted fins corrected together.
-   * Absent or false = the kernel's default, bit-identical.
+   * Per-flight override of the corrected roll pair (round 2 row 24): roll forcing and roll damping of
+   * canted fins corrected together. Absent = the rocket's setting, which is on. `false` flies OpenRocket
+   * 24.12's pair, for A/B research. Classic never reads it.
    */
   experimentalRollPair?: boolean;
   /** Recovery-free target probe; keeps ignition, charges and separation active. */
@@ -1010,7 +1011,7 @@ export class OrkRocket {
     ork.setExperimentalKbfSectionSweep(this.handle, enabled);
   }
 
-  /** Row 13 research switch: Supersonic-model roll damping on the model's own fin slope. Off by default. */
+  /** The corrected roll pair (round 2 row 24): on by default in every model except Classic, which never reads it. `false` is for A/B research. */
   setExperimentalRollPair(enabled: boolean): void {
     ork.setExperimentalRollPair(this.handle, enabled);
   }

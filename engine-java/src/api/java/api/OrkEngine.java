@@ -608,9 +608,9 @@ public final class OrkEngine {
     }
 
     /**
-     * Round 2 row 24 research switch, OFF by default: roll from fin cant with the
-     * forcing AND the damping corrected together (FinSetCalc). Acts in every
-     * model it is set on. No UI, no app default, no .ork field.
+     * Round 2 row 24: roll from fin cant with the forcing AND the damping corrected
+     * together (FinSetCalc). On by default since 2027-01-01; false flies the 24.12
+     * pair, for A/B research. Classic never reads it. No UI, no .ork field.
      */
     @JSExport
     public static void setExperimentalRollPair(int rocketHandle, boolean enabled) {
@@ -1507,8 +1507,8 @@ public final class OrkEngine {
         boolean experimentalSupersonicBase = true;
         boolean experimentalSweepWave = true;
         boolean experimentalKbfSectionSweep = true;
-        /** Round 2 row 24 research switch; off by default, waits on Eric's ruling. */
-        boolean experimentalRollPair = false;
+        // Row 24 (Eric, 2027-01-01): the corrected roll pair is the default; Classic never reads it.
+        boolean experimentalRollPair = true;
         boolean pressureThrustEnabled = true;
         boolean nozzleBaseReliefEnabled = true;
         // C17 (Eric, 2026-12-14): candidate A is the default; "off" flies the pre-C17 law.

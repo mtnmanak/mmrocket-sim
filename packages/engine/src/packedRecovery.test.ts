@@ -81,3 +81,19 @@ describe('KB1 a recovery device flies its packed size', () => {
     expect(Math.abs(dIxx - expected) / expected).toBeLessThan(1e-6);
   });
 });
+
+describe('CORD-25-1 a shock cord weighs its own length, whatever its packed length', () => {
+  const LINE = 0.0018;
+  const mass = (cordLength: number, packed: Record<string, number> = {}) =>
+    build({ type: 'shockcord', cordLength, lineDensity: LINE, ...packed }).componentInfo('dev');
+  // 25 mm is the packed length a new cord starts with; the kernel dropped a cord of that length and kept 400 mm.
+  it.each([0, 0.01, 0.0249, 0.025, 0.025 * (1 + 1e-12), 0.0251, 0.3, 0.4, 1.5])('cord %s m', cordLength => {
+    expect(mass(cordLength).mass).toBeCloseTo(LINE * cordLength, 12);
+    expect(mass(cordLength).length).toBeCloseTo(0.025, 12);
+    for (const packedLength of [0.025, 0.08, cordLength || 0.05]) {
+      const info = mass(cordLength, { packedLength, packedRadius: 0.01 });
+      expect(info.mass, `packed ${packedLength}`).toBeCloseTo(LINE * cordLength, 12);
+      expect(info.length).toBeCloseTo(packedLength, 12);
+    }
+  });
+});

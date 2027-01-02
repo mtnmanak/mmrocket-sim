@@ -122,9 +122,9 @@ public class FinSetCalc extends RocketComponentCalc {
 	}
 	
 	/**
-	 * PATCH (round 2 row 24; research switch, default OFF, see LEDGER.md): roll
-	 * from fin cant, forcing and damping corrected TOGETHER. Off: bit-identical.
-	 * On: (1) the forcing takes the wing-incidence factor of NACA Report 1307,
+	 * PATCH (round 2 row 24, see LEDGER.md): roll from fin cant, forcing and
+	 * damping corrected TOGETHER. BarrowmanCalculator sets it in every model except
+	 * Classic Extended Barrowman. Off: bit-identical to 24.12. On: (1) the forcing takes the wing-incidence factor of NACA Report 1307,
 	 * equation 19, for (1 + tau), which is the factor for a body at an angle of
 	 * attack; (2) the damping strip takes the finite-span slope of the same fin
 	 * (calculateFinCNa1 at zero angle) at every Mach number, where 24.12 takes the
@@ -132,11 +132,12 @@ public class FinSetCalc extends RocketComponentCalc {
 	 * takes one surface of the section above; each strip is limited at 15 degrees.
 	 * Never use one of the two alone: the forcing is 2 to 2.7 times and the damping
 	 * 4 to 14 times too large below Mach 1, and the roll rate is their ratio.
+	 * Each coefficient alone still stays too high below Mach 1.4 (LEDGER.md).
 	 */
-	private boolean experimentalRollPair = false;
+	private boolean rollPair = false;
 
-	public void setExperimentalRollPair(boolean enabled) {
-		this.experimentalRollPair = enabled;
+	public void setRollPair(boolean enabled) {
+		this.rollPair = enabled;
 	}
 
 	/**
@@ -369,7 +370,7 @@ public class FinSetCalc extends RocketComponentCalc {
 		//		forces.CrollForce = fins * (macSpan+r) * cna1 * component.getCantAngle() / 
 		//			conditions.getRefLength();
 		// With body-fin interference effect:
-		double rollFactor = experimentalRollPair ? kWIncidence1307(tau) : 1 + tau;
+		double rollFactor = rollPair ? kWIncidence1307(tau) : 1 + tau;
 		forces.setCrollForce((macSpan + r) * cna1 * rollFactor * cantAngle / conditions.getRefLength());
 		
 		if (conditions.getAOA() > STALL_ANGLE) {
@@ -1018,7 +1019,7 @@ public class FinSetCalc extends RocketComponentCalc {
 				+ 8 / pow2(q - 1) * Math.log((q2 + 1) / (2 * q))) / pow2(Math.PI);
 	}
 
-	/** PATCH (round 2 row 24): see experimentalRollPair. */
+	/** PATCH (round 2 row 24): see rollPair. */
 	private double finSlopeDampingMoment(FlightConditions conditions) {
 		FlightConditions straight = conditions.clone();
 		straight.setAOA(0);
@@ -1041,7 +1042,7 @@ public class FinSetCalc extends RocketComponentCalc {
 		if (Math.abs(rollRate) < 0.1)
 			return 0;
 		
-		if (experimentalRollPair)
+		if (rollPair)
 			return finSlopeDampingMoment(conditions);
 		
 		double mach = conditions.getMach();

@@ -322,14 +322,14 @@ const ROLL_RATE_CHART_KEYS: readonly string[] = ['dΦ', 'rollPitchRatio'];
 
 /**
  * Round-2 decision 17 (Eric, 14 Dec 2026): a canted design's roll-rate charts say the roll
- * rate is a rough estimate, and keep saying so after the row-13 damping change. Measured on
- * the Basic Finner (AEDC-TR-76-58, DREV-TM-9703): steady roll rate 0.50 of measured at Mach
- * 0.22 in every model, and 2.0 to 2.35 times measured above Mach 1.8 in Supersonic.
+ * rate is a rough estimate. Eric kept the label with the corrected roll pair (Tier 0 row 230,
+ * 1 Jan 2027): on the Basic Finner (AEDC-TR-76-58, DREV-TM-9703), the only shape with a measured
+ * steady roll rate, every model but Classic now gives 0.84 to 1.02 of it, and Classic 0.33 to 1.26.
  */
 export const CANTED_ROLL_RATE_LIMIT = 'Rough estimate for canted fins';
 /** The same limit as a sentence, for the Stability diagnostics explanation. */
-export const CANTED_ROLL_RATE_NOTE = 'With canted fins the roll rate is a rough estimate: checked against '
-  + 'wind-tunnel and free-flight data, the simulated roll rate can be off by a factor of two or more.';
+export const CANTED_ROLL_RATE_NOTE = 'With canted fins the roll rate is a rough estimate: a measured roll rate '
+  + 'at a known cant exists for one fin shape only, and the simulated rate can be off by a factor of two or more.';
 
 /**
  * The model limit a chart's title carries (D7 section 5, R27: the limit rides in the title),

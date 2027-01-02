@@ -1,6 +1,6 @@
 import type { ComponentNode, RocketTree } from '@online-openrocket/engine';
 import { clusterCount } from '../tree/cluster.js';
-import { num } from '../tree/nodeNum.js';
+import { num, numOrNull } from '../tree/nodeNum.js';
 
 const fins = new Set(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset', 'tubefinset']);
 const asymmetricParts = new Set(['fairing', 'protuberance', 'launchlug', 'railbutton']);
@@ -36,6 +36,41 @@ export function hasRollForcing(tree: RocketTree): boolean {
   const canted = (node: ComponentNode): boolean =>
     (fins.has(node.type) && num(node, 'cant', 0) !== 0) || (node.children?.some(canted) ?? false);
   return tree.components.some(canted);
+}
+
+/** The fin sets whose cant reaches the kernel: its bridge passes no cant to tube fins. */
+const flatFins = new Set(['trapezoidfinset', 'ellipticalfinset', 'freeformfinset']);
+
+const someFlatFin = (tree: RocketTree, test: (node: ComponentNode) => boolean): boolean => {
+  const visit = (node: ComponentNode): boolean => (flatFins.has(node.type) && test(node)) || (node.children?.some(visit) ?? false);
+  return tree.components.some(visit);
+};
+export const hasFlatFins = (tree: RocketTree): boolean => someFlatFin(tree, () => true);
+/** A flat fin set with cant, in any stage or pod: each of its flights takes the corrected roll pair (round 2 row 24). */
+export const hasFlatFinCant = (tree: RocketTree): boolean => someFlatFin(tree, node => num(node, 'cant', 0) !== 0);
+
+/**
+ * Reach of the corrected roll damping in a flight WITHOUT cant. Nothing drives its roll, but the step-by-step
+ * integration of hard pitching leaves a small roll rate, and the kernel damps a roll from 0.1 rad/s up
+ * (FinSetCalc.calculateDampingMoment), so a run whose recorded peak reached that flew through the changed law.
+ * Measured against the kernel before it: of 133 design files without cant (each in four models) one flight moved,
+ * by 1 cm, and its record stayed under 0.1 (a step inside the integration crossed it). In random designs in
+ * wind every run with a record of 0.1 or more moved: by up to 1 cm, and with two fins by up to 430 m.
+ */
+const KERNEL_DAMPED_ROLL_RAD_S = 0.1;
+export function rollDampingRunReached(run: { maxRollRateRadS?: number | null }): boolean {
+  return typeof run.maxRollRateRadS === 'number' && run.maxRollRateRadS >= KERNEL_DAMPED_ROLL_RAD_S;
+}
+
+/**
+ * CORD-25-1: a shock cord as long as the kernel's default packed length, 25 mm. The bridge lost that
+ * length and flew 400 mm of cord. Same relative tolerance as the kernel's comparison; a typed mass
+ * replaces the cord's own.
+ */
+export function isCordOfDefaultPack(node: ComponentNode): boolean {
+  const pack = 0.025;
+  return node.type === 'shockcord' && Math.abs(num(node, 'cordLength', 0.3) - pack) < 1e-8 * pack
+    && numOrNull(node, 'overrideMass') === null;
 }
 
 export function affectsRollInertia(tree: RocketTree): boolean {

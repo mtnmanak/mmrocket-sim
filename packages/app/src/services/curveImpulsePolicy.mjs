@@ -25,7 +25,7 @@
  */
 
 /** Raise this whenever the rule or an entry below changes: motors stored in a session are then decided again. */
-export const CURVE_IMPULSE_POLICY = 1;
+export const CURVE_IMPULSE_POLICY = 2;
 
 /** No document backs the listed total although one exists, or a document backs the curve: the file is flown as it is. */
 export const HELD_TOTALS = Object.freeze({
@@ -76,6 +76,10 @@ export const HELD_TOTALS = Object.freeze({
 
 /** A document states the listed total: scaled also when more than 10 % off, or when the file looks like another loading. */
 export const CONFIRMED_TOTALS = Object.freeze({
+  // thrustcurve.org changed the propellant weights of these two on 1 January 2027 (H123W 128.7 to 122 g, J570W 535.8 to 524 g).
+  // Without an entry the difference to the file's propellant would read as another loading, and the curve would fly unscaled.
+  '5f4294d20002310000000080': { motor: "AeroTech H123W", listedNs: 223.6, evidence: "2009 list 223.6" },
+  '5f4294d20002310000000126': { motor: "AeroTech J570W", listedNs: 973.1, evidence: "Tripoli letter, tested 9 August 2003: 973.1 N·s" },
   '5f4294d200023100000000b2': { motor: "Cesaroni 382I170-14A", listedNs: 382, evidence: "2009 list 382, its designation says 382" },
   '5f4294d20002310000000064': { motor: "AeroTech G75J", listedNs: 135.6, evidence: "2009 list 135.6" },
   '5f4294d2000231000000019a': { motor: "AeroTech M845H", listedNs: 6159, evidence: "2009 list 6159" },

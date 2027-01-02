@@ -80,6 +80,7 @@ public final class GoldenMain {
         customSurfaceRoughnessScenario();
         pressureThrustScenarios(true);
         bodyRateScenario();
+        rollPairScenario();
     }
 
     // RATE-FLIP-1: the recorded pitch and yaw rates about the rocket's own axes. Appended rows.
@@ -108,6 +109,45 @@ public final class GoldenMain {
                         v.size(), Math.sqrt(sumSquares / v.size()), max);
             }
         }
+    }
+
+    // Round 2 row 24: roll forcing and damping per model, below and above 15 degrees at the tip, and a
+    // short rolling Kbf flight. Appended rows.
+    private static void rollPairScenario() {
+        String design = "{\"components\":["
+                + "{\"type\":\"nosecone\",\"length\":0.135,\"aftRadius\":0.0225,\"thickness\":0.001,\"shape\":\"ogive\",\"overrideMass\":0.05},"
+                + "{\"type\":\"bodytube\",\"length\":0.405,\"outerRadius\":0.0225,\"thickness\":0.0005,\"density\":950,\"children\":["
+                + "{\"type\":\"trapezoidfinset\",\"finCount\":4,\"rootChord\":0.06,\"tipChord\":0.04,\"sweep\":0.03,\"height\":0.045,\"thickness\":0.002,\"cant\":0.02},"
+                + "{\"type\":\"innertube\",\"id\":\"mount\",\"length\":0.07,\"outerRadius\":0.0095,\"thickness\":0.0005,\"motorMount\":true,\"position\":{\"method\":\"bottom\",\"offset\":0}}]}]}";
+        for (String model : new String[] {"classic", "kbf", "supersonic", "hybrid"}) {
+            int rocket = api.OrkEngine.buildRocket(design);
+            api.OrkEngine.setRogersModifiedBarrowman(rocket, !model.equals("classic"));
+            api.OrkEngine.setSupersonicAero(rocket, model.equals("supersonic"));
+            api.OrkEngine.setHybridAero(rocket, model.equals("hybrid"));
+            for (double rate : new double[] {20, 3000}) {
+                String json = api.OrkEngine.getForceSamples(rocket, new double[] {0.3, 1.1, 2}, 0, 0, 0, rate);
+                java.util.List<?> rows = (java.util.List<?>) api.JsonLite.parseObject("{\"rows\":" + json + "}").get("rows");
+                double[] v = new double[2 * rows.size()];
+                for (int i = 0; i < rows.size(); i++) {
+                    v[2 * i] = ((Number) ((java.util.List<?>) rows.get(i)).get(9)).doubleValue();
+                    v[2 * i + 1] = ((Number) ((java.util.List<?>) rows.get(i)).get(10)).doubleValue();
+                }
+                line("aero.rollpair." + model + "." + (int) rate, v);
+            }
+        }
+        int rocket = api.OrkEngine.buildRocket(design);
+        api.OrkEngine.setRogersModifiedBarrowman(rocket, true);
+        api.OrkEngine.setMotorById(rocket, "mount", "C6", 0.018, 0.070,
+                new double[] {0, 0.1, 0.3, 0.5, 1, 1.5, 1.85, 2}, new double[] {0, 12, 6, 5.1, 4.9, 4.8, 4.5, 0},
+                new double[] {0.024, 0.02346, 0.02238, 0.0213, 0.0186, 0.0159, 0.01401, 0.0132}, 0.035, 7);
+        java.util.Map<String, Object> s = api.JsonLite.obj(api.JsonLite.parseObject(api.OrkEngine.simulateJson(rocket,
+                "{\"launchRodLength\":1,\"windAverage\":0,\"windStdDeviation\":0,\"randomSeed\":7,\"timeStep\":0.01,\"maxTime\":1.5,\"series\":\"full\"}")), "series");
+        double max = 0;
+        java.util.List<?> v = (java.util.List<?>) s.get("d\u03a6");
+        for (Object o : v) {
+            if (o instanceof Number) max = Math.max(max, Math.abs(((Number) o).doubleValue()));
+        }
+        line("flight.rollpair.kbf", v.size(), max);
     }
 
     // Append these rows so the existing golden prefix can be compared byte-for-byte.

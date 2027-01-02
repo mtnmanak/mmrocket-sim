@@ -40,7 +40,7 @@ import { AERO_NAME, aeroOptionLabel } from '../prefs/aeroChoice.js';
 import { densityAltitudeM, padFieldsAsFlown, usesGeopotentialIsa, type AtmosphereModel } from './atmosphere.js';
 import { hasNoMotorsFiredAbort, knownIgnitionEvent, knownUnlitIgnition } from './ignitionEvent.js';
 import { flightLoads, type FlightLoads } from './flightLoads.js';
-import { affectsRollInertia, hasRecoveryRadialOffset, hasRollForcing } from './revisionInertia.js';
+import { affectsRollInertia, hasFlatFinCant, hasFlatFins, hasRecoveryRadialOffset, hasRollForcing, isCordOfDefaultPack, rollDampingRunReached } from './revisionInertia.js';
 import { affectsBurningNozzles, affectsNozzleFade, affectsPodsOnlyBase, affectsStrapOnNozzle } from './revisionNozzle.js';
 import { affectsSupersonicBoatTail, boatTailRunReached, usesSupersonicBoatTail } from './revisionBoatTail.js';
 import { tumbleGateReachedStaging, tumbleGateRunReached, type TumbleRunEvidence } from './revisionTumble.js';
@@ -1896,7 +1896,7 @@ export interface PhysicsRevision {
 }
 
 /** What a stored run recorded that a revision's {@link PhysicsRevision.affectsRun} may read. */
-export interface RevisionRunEvidence extends TumbleRunEvidence { maxMach?: number }
+export interface RevisionRunEvidence extends TumbleRunEvidence { maxMach?: number; maxRollRateRadS?: number | null }
 
 const MOTOR_RECOVERY_ORDER_REVISION = 'motor-recovery-order-v7a';
 
@@ -2040,6 +2040,16 @@ const PHYSICS_REVISIONS: readonly PhysicsRevision[] = [
   // events, not to the aerodynamics. Only a flight that tumbled can differ.
   { id: 'tumble-gate-v18', description: 'tumbling', affectsModel: () => true, affectsRun: tumbleGateRunReached,
     affectsStaging: tumbleGateReachedStaging },
+  // CORD-25-1: a shock cord of exactly 25 mm weighed as 400 mm. Every model, Classic too.
+  { id: 'cord-length-25-mm-v19', description: 'shock-cord mass', affects: isCordOfDefaultPack },
+  // Tier 0 row 230 (Eric, 2027-01-01: "make the corrected roll the default in every model except
+  // Classic"): roll force and roll damping of flat fins corrected together. Two entries, because its reach is
+  // read from two places. Every flight of a design with cant moves. Without cant only a flight that
+  // turned at 0.1 rad/s or more can: see rollDampingRunReached.
+  { id: 'roll-damping-v20', description: 'roll damping', affectsTree: tree => hasFlatFins(tree) && !hasFlatFinCant(tree),
+    affectsModel: usesGeopotentialIsa, affectsRun: rollDampingRunReached },
+  { id: 'canted-fin-roll-v21', description: 'canted-fin roll',
+    affectsTree: hasFlatFinCant, affectsModel: usesGeopotentialIsa },
 ];
 export const PHYSICS_REVISION = PHYSICS_REVISIONS[PHYSICS_REVISIONS.length - 1]!.id;
 

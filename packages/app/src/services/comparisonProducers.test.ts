@@ -1145,7 +1145,8 @@ it('requires inventory review and a boundary case or scope exemption for new pro
     // ("Under Classic Extended Barrowman ..."). Scope exemption: static help text, no threshold or
     // comparison of values; FlightCharts.diagnostics.test pins both sentences.
     'components/FlightCharts.tsx': reviewedCensus.app['components/FlightCharts.tsx'] - 1 + 1,
-    'flightChartModel.ts': reviewedCensus.app['flightChartModel.ts'] + 1,
+    // Tier 0 row 230: the canted-fin sentence no longer says "checked against" (only one fin shape has a measured roll
+    // rate), so flightChartModel is back at the reviewed count. Same copy gate, same charts, no threshold.
     // Dec21:S2-8 shows the existing canted-fin qualification on custom charts.
     // FlightCharts.diagnostics tests roll rate on each axis. No flight threshold changes.
     'components/ComparisonChart.tsx': reviewedCensus.app['components/ComparisonChart.tsx'] + 1,

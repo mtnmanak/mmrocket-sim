@@ -490,7 +490,7 @@ final class ComponentFactory {
                 ShockCord sc = new ShockCord();
                 sc.setRadialPosition(dbl(node, "radialPosition", 0));
                 sc.setRadialDirection(dbl(node, "radialDirection", 0));
-                sc.setCordLength(dbl(node, "cordLength", 0.3));
+                setStatedCordLength(sc, dbl(node, "cordLength", 0.3));
                 double cordLine = dbl(node, "lineDensity", Double.NaN);
                 if (!Double.isNaN(cordLine)) {
                     sc.setMaterial(Material.newMaterial(Material.Type.LINE,
@@ -1251,6 +1251,7 @@ final class ComponentFactory {
      * desktop's document order: ShockCord.setCordLength returns early when the
      * new cord length equals this.length - the PACKED length - so in desktop
      * order a cord as long as its own bundle keeps the previous cord length.
+     * setStatedCordLength covers the default bundle a new cord starts with.
      */
     private static void applyPackedSize(info.openrocket.core.rocketcomponent.MassObject m,
             Map<String, Object> node) {
@@ -1284,5 +1285,24 @@ final class ComponentFactory {
     private static void setStatedInnerRadius(CenteringRing ring, double r) {
         ring.setInnerRadiusAutomatic(false);
         ring.setInnerRadius(r);
+    }
+
+    /**
+     * A STATED cord length always stands (CORD-25-1, 2026-12-31).
+     * ShockCord.setCordLength compares the new length with the PACKED length and
+     * returns early when they are equal. A new cord is packed to 25 mm, so a cord
+     * of exactly 25 mm kept the constructor's 400 mm and weighed 16 times too
+     * much. Only then, the packed length steps aside for the one call and comes
+     * back; every other cord takes the plain setter, as before.
+     */
+    private static void setStatedCordLength(ShockCord cord, double length) {
+        cord.setCordLength(length);
+        double stated = Math.max(length, 0);
+        if (cord.getCordLength() != stated) {
+            double packed = cord.getLength();
+            cord.setLength(packed + 1);
+            cord.setCordLength(length);
+            cord.setLength(packed);
+        }
     }
 }

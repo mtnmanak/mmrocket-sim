@@ -41,7 +41,7 @@ it('marks delayed and sourced staged ignition as stale even in Classic', () => {
   const revision = 'delayed-thrust-knots-v13';
   // C17, C12 and C18 appended the body-base, damping and boat-tail revisions after v13 (model-scoped:
   // Classic never reaches them).
-  expect(PHYSICS_REVISION).toBe('tumble-gate-v18');
+  expect(PHYSICS_REVISION).toBe('canted-fin-roll-v21');
 
   expect(physicsRevisionsFor(single, [onPad])).not.toContain(revision);
   expect(physicsRevisionsFor(single, [delayed])).toContain(revision);
@@ -306,7 +306,7 @@ describe('ordered physics revision history', () => {
 describe('in-line pod base drag provenance', () => {
   it('stamps new runs and flags older Classic runs with a one-copy coaxial or free zero-offset pod', () => {
     const id = 'inline-pod-base-drag-v11';
-    expect(PHYSICS_REVISION).toBe('tumble-gate-v18');
+    expect(PHYSICS_REVISION).toBe('canted-fin-roll-v21');
     const old = { physicsRevision: 'radius-ring-instances-v10' };
     for (const instanceCount of [undefined, 1, 2]) {
       for (const radiusMethod of [undefined, 'coaxial', 'free', 'relative', 'surface']) {
@@ -657,5 +657,81 @@ describe('tumble gate provenance (TUMBLE-GATE-1)', () => {
     const run = { ...landed, deployments: opened(30), ...evidence } as Parameters<typeof physicsRevisionsMissed>[0];
     expect(physicsRevisionsMissed(run, cur).map(r => r.id)).toEqual(['tumble-gate-v18']);
     expect(physicsRevisionsMissed(run, cur, { includeModelRevisions: false }).map(r => r.id)).toEqual(stale ? ['tumble-gate-v18'] : []);
+  });
+});
+
+describe('corrected roll of canted fins provenance (Tier 0 row 230)', () => {
+  const revision = 'canted-fin-roll-v21';
+  const old = { physicsRevision: 'tumble-gate-v18' } as const;
+  const curFor = (tree: RocketTree, aeroMode: 'classic' | 'supersonic' | 'auto' | 'hybrid', effectiveKbf: boolean, autoSupersonic = false) =>
+    ({ aeroMode, effectiveKbf, autoSupersonic, physicsRevisions: physicsRevisionsFor(tree) });
+  const canted = (type: ComponentNode['type'], cant = 0.01) => treeWith({ type, cant });
+
+  it.each([
+    ['classic', 'classic', false, false, false],
+    ['classic', 'classic', true, false, true],
+    ['supersonic', 'supersonic', false, false, true],
+    ['hybrid', 'hybrid', true, false, true],
+    ['auto', 'classic', true, false, true],
+    ['auto', 'auto-supersonic', true, true, true],
+  ] as const)('%s set, flown as %s (Kbf %s): stale %s', (aeroMode, aeroModel, effectiveKbf, autoSupersonic, stale) => {
+    const run = { ...old, aeroModel, rogersKbf: effectiveKbf };
+    for (const type of ['trapezoidfinset', 'ellipticalfinset', 'freeformfinset'] as const) for (const cant of [0.01, -0.01]) {
+      const cur = curFor(canted(type, cant), aeroMode, effectiveKbf, autoSupersonic);
+      expect(physicsRevisionsMissed(run, cur).map(r => r.id)).toEqual(stale ? [revision] : []);
+      // The recorded Auto delays and recovery times moved with the apogee too.
+      expect(physicsRevisionsMissed(run, cur, { includeModelRevisions: false }).map(r => r.id)).toEqual(stale ? [revision] : []);
+      expect(physicsRevisionsMissed({ ...run, physicsRevision: PHYSICS_REVISION }, cur)).toEqual([]);
+    }
+    if (stale) expect(physicsChangeLabels(physicsRevisionsMissed(run, curFor(canted('trapezoidfinset'), aeroMode, effectiveKbf, autoSupersonic))))
+      .toEqual(['the canted-fin roll physics']);
+  });
+
+  it('names a canted set anywhere in the rocket, and no design whose flat fins have no cant', () => {
+    const pod: RocketTree = { components: [{ type: 'stage', children: [{ type: 'bodytube', children: [
+      { type: 'podset', children: [{ type: 'bodytube', children: [{ type: 'trapezoidfinset', cant: 0.02 }] }] }] }] }] };
+    expect(physicsRevisionsFor(pod)).toContain(revision);
+    // The kernel bridge passes no cant to tube fins.
+    for (const tree of [canted('trapezoidfinset', 0), treeWith({ type: 'freeformfinset' }), canted('tubefinset')]) {
+      expect(physicsRevisionsFor(tree)).not.toContain(revision);
+    }
+  });
+});
+
+describe('corrected roll damping of a flight without cant (Tier 0 row 230)', () => {
+  const revision = 'roll-damping-v20';
+  const plain = treeWith({ type: 'trapezoidfinset', cant: 0 });
+  const cur = (tree: RocketTree, effectiveKbf = true) => ({ ...classicModel, effectiveKbf, physicsRevisions: physicsRevisionsFor(tree) });
+  const run = (maxRollRateRadS?: number | null, rogersKbf = true) =>
+    ({ physicsRevision: 'tumble-gate-v18', aeroModel: 'classic', rogersKbf, maxRollRateRadS } as const);
+
+  it.each([[undefined, false], [null, false], [1e-7, false], [0.0999, false], [0.1, true], [0.29, true]] as const)(
+    'a recorded peak roll rate of %s rad/s is stale: %s', (peak, stale) => {
+      expect(physicsRevisionsMissed(run(peak), cur(plain)).map(r => r.id)).toEqual(stale ? [revision] : []);
+      // Classic keeps the damping it had.
+      expect(physicsRevisionsMissed(run(peak, false), cur(plain, false))).toEqual([]);
+    });
+
+  it('leaves tube fins alone, and names a canted design once', () => {
+    expect(physicsRevisionsMissed(run(5), cur(treeWith({ type: 'tubefinset' })))).toEqual([]);
+    expect(physicsRevisionsMissed(run(5), cur(treeWith({ type: 'trapezoidfinset', cant: 0.01 }))).map(r => r.id)).toEqual(['canted-fin-roll-v21']);
+  });
+});
+
+describe('shock cord of exactly 25 mm provenance (CORD-25-1)', () => {
+  const revision = 'cord-length-25-mm-v19';
+  it.each([
+    [{ cordLength: 0.025 }, true],
+    [{ cordLength: 0.025, packedLength: 0.08 }, true],
+    [{ cordLength: 0.025, overrideMass: 0.001 }, false],
+    [{ cordLength: 0.0251 }, false],
+    [{ packedLength: 0.025 }, false],
+  ])('a cord with %j: stale %s, in every model', (fields, stale) => {
+    const physicsRevisions = physicsRevisionsFor(treeWith({ type: 'shockcord', ...fields }));
+    expect(physicsRevisions.includes(revision)).toBe(stale);
+    for (const effectiveKbf of [false, true]) {
+      const run = { physicsRevision: 'tumble-gate-v18', aeroModel: 'classic', rogersKbf: effectiveKbf } as const;
+      expect(physicsRevisionsMissed(run, { ...classicModel, effectiveKbf, physicsRevisions }).map(r => r.id)).toEqual(stale ? [revision] : []);
+    }
   });
 });
